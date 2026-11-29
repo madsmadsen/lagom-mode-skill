@@ -485,17 +485,15 @@ fn spans_at(clean: &[char], open: usize) -> Vec<Span> {
 /// dispatch such as `#{` or `#(`.
 const PREFIXES: &[char] = &['\'', '`', '~', '@', '#'];
 
-/// True when the character at `index` starts a token: nothing before it, or a character that cannot be
+/// Characters, besides letters and digits, that a symbol can hold.
+const SYMBOL_PUNCTUATION: &str = "*+!-_?<>=.:/&%$";
+
+/// True when the character at `index` starts a token: nothing before it, or a character that is not
 /// part of a symbol. A quote in the middle of a symbol, as in `inc'`, is not a reader quote.
 fn starts_token(clean: &[char], index: usize) -> bool {
-    index.checked_sub(1).is_none_or(|before| {
-        let ch = clean[before];
-        ch.is_whitespace()
-            || ch == ','
-            || FORM_DELIMITERS.contains(&ch)
-            || ch == '^'
-            || PREFIXES.contains(&ch)
-    })
+    clean[..index]
+        .last()
+        .is_none_or(|ch| !(ch.is_alphanumeric() || SYMBOL_PUNCTUATION.contains(*ch)))
 }
 
 /// Index just after the form that starts at or after `at` in masked text. A reader prefix and the
@@ -542,7 +540,7 @@ fn nested_spans(clean: &[char]) -> Vec<Span> {
     while index < clean.len() {
         let ch = clean[index];
         if matches!(ch, '\'' | '`') && starts_token(clean, index) {
-            index = masked_form_end(clean, index + 1).max(index + 1);
+            index = masked_form_end(clean, index + 1);
         } else if ch == '(' && is_hidden_list(clean, index) {
             index = balanced_end(clean, index);
         } else {
@@ -1546,6 +1544,10 @@ mod tests {
             "'#{(fn inner [] 1)}",
             "'#(fn inner [] 1)",
             "''(fn inner [] 1)",
+            "['(fn inner [] 1)]",
+            "(f '(fn inner [] 1))",
+            "(f,'(fn inner [] 1))",
+            "~'(fn inner [] 1)",
             "'^:k (fn inner [] 1)",
             "'^{:a 1} (fn inner [] 1)",
             "(comment (fn inner [] 1))",
@@ -1570,6 +1572,8 @@ mod tests {
             "'\"text\" (fn inner [] 1)",
             "'\\a (fn inner [] 1)",
             "(inc' 1) (fn inner [] 1)",
+            "(inc' (fn inner [] 1))",
+            "(+' 1 (fn inner [] 1))",
             "(quote a) (fn inner [] 1)",
             "(comment 1) (fn inner [] 1)",
             "(commented (fn inner [] 1))",

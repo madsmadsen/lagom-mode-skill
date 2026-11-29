@@ -17,6 +17,10 @@
 (defn quote-twice [] ''(fn inner [] 1))
 (defn quote-meta [] '^:k (fn inner [] 1))
 (defn quote-meta-map [] '^{:a 1} (fn inner [] 1))
+(defn quote-after-bracket [] ['(fn inner [] 1)])
+(defn quote-after-paren [] (f '(fn inner [] 1)))
+(defn quote-after-comma [] (f,'(fn inner [] 1)))
+(defn unquote-then-quote [] ~'(fn inner [] 1))
 (defn comment-list [] (comment (fn inner [] 1)))
 (defn comment-defn []
   (comment
@@ -28,6 +32,8 @@
 (defn after-atom [] 'a (fn inner [] 1))
 (defn after-string [] '"text" (fn inner [] 1))
 (defn symbol-with-quote [] (inc' 1) (fn inner [] 1))
+(defn symbol-quote-call [] (inc' (fn inner [] 1)))
+(defn symbol-punctuation [] (+' 1 (fn inner [] 1)))
 (defn after-quote-form [] (quote a) (fn inner [] 1))
 (defn after-comment-list [] (comment 1) (fn inner [] 1))
 (defn like-comment [] (commented (fn inner [] 1)))
