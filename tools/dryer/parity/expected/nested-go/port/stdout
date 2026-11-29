@@ -1,0 +1,3 @@
+DUPLICATE score=0.61
+  src/a.go:4-13
+  src/b.go:3-10
