@@ -360,6 +360,19 @@ fn fix_ts_nested_functions_makes_named_nested_functions_their_own_entries() {
     });
 }
 
+// fix: java-nested-functions (CR-32, AC-43). A method of a local class and a method of an anonymous class
+// are their own rows, and their decision points stay out of the method around them. The recording is the
+// output of the port before CR-32.
+#[test]
+fn fix_java_nested_functions_makes_local_and_anonymous_class_methods_their_own_entries() {
+    check("java-nested-functions", |out| {
+        out.code == 0
+            && namespace_and_cc(out, "play") == Some(("demo.pkg.Board", "2"))
+            && namespace_and_cc(out, "play.Local.tick") == Some(("demo.pkg.Board", "2"))
+            && namespace_and_cc(out, "play.<anon>.run") == Some(("demo.pkg.Board", "2"))
+    });
+}
+
 // fix: jacoco-doctype-subset (CR-24, AC-33). A DOCTYPE with an internal subset gives 75.0 for place.
 #[test]
 fn fix_jacoco_doctype_subset_reads_a_report_with_an_internal_subset() {

@@ -1,0 +1,3 @@
+{:entries [
+  {:name "play", :namespace "demo.pkg.Board", :complexity 2, :coverage nil, :crap nil}
+]}
