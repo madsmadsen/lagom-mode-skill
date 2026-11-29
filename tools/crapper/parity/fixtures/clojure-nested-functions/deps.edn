@@ -1,0 +1,3 @@
+{:paths ["src" "test"]
+ :aliases {:cov {:extra-deps {cloverage/cloverage {:mvn/version "1.2.4"}}
+                 :main-opts ["-m" "cov.quiet" "-p" "src" "-s" "test" "-t" ".*-test"]}}}

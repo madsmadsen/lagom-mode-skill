@@ -644,3 +644,14 @@ setup = ["mv src/main/java/demo/pkg/Board.java.txt src/main/java/demo/pkg/Board.
 requires = []
 covers = []
 fix = "java-nested-functions"
+
+# CR-31: nested functions in Clojure (letfn bindings, named fn forms, inner defn forms)
+[[run]]
+id = "fix-clojure-nested-functions"
+fixture = "clojure-nested-functions"
+args = ["--no-coverage"]
+# The fixture keeps its Clojure source as core.clj.txt, so the quality gates do not score it as source of the port.
+setup = ["mv src/demo/core.clj.txt src/demo/core.clj"]
+requires = []
+covers = []
+fix = "clojure-nested-functions"
