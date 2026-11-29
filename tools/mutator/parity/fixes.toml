@@ -123,7 +123,7 @@ changed_behavior = "Before the mutants of a file run, a command that fails in a 
 fixture = "tests/mu27_worker_baseline.rs"
 test = "tests/mu27_worker_baseline.rs::mu_27_ac_21_a_command_that_fails_only_in_a_worker_gives_exit_2"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "worker-output-directories"
@@ -133,7 +133,7 @@ changed_behavior = "A worker does not link the directories test-results and play
 fixture = "tests/mu28_output_dirs.rs"
 test = "tests/mu28_output_dirs.rs::mu_28_ac_22_a_worker_does_not_write_test_results_into_the_project"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "worker-html-copies"
@@ -143,7 +143,7 @@ changed_behavior = "A worker holds a real copy of each .html file of the project
 fixture = "tests/mu29_html_copies.rs"
 test = "tests/mu29_html_copies.rs::mu_29_ac_23_a_worker_holds_real_copies_of_html_files"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "worker-config-module-copies"
@@ -160,7 +160,7 @@ changed_behavior = "A worker holds a real copy of each JavaScript and TypeScript
 fixture = "tests/mu30_config_copies.rs"
 test = "tests/mu30_config_copies.rs::mu_30_ac_24_a_worker_holds_real_copies_of_root_config_modules"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "nested-functions"
