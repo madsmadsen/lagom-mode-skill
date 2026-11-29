@@ -1,0 +1,4 @@
+export function outer(a: number): boolean {
+  return a > 1;
+}
+var shaped = (b: number): boolean => b > 2;

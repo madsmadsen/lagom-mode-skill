@@ -1,6 +1,6 @@
 CRAP Report
 ===========
-Languages: javascript, typescript
+Languages: typescript
 
 Function                       Namespace                             CC    Cov%     CRAP
 ----------------------------------------------------------------------------------------

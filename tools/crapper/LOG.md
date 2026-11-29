@@ -563,3 +563,9 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Dryer: no change for item 8 (c). DR-17 keeps the full structure of the outer function, so dryer has no complexity to prune.
 - Gates (scratch copy `/tmp/fixb-gate/repo`, never in the repo). In the crapper copy the entries of `parity/fixes.toml` got `approved_by`, and `src/coverage/` was renamed to `src/cover/` with a `#[path]` line, because a worker copy skips a directory named `coverage`. Nothing of this is in the repo. Crapper gate on `typescript.rs`, `golang.rs`, `rust.rs` (lines of `git diff -U0 6aebda2 HEAD`): exit 0, worst CRAP 10.0 (`functions_in_source`, which is at the limit and passes). Dryer gate on the three files: no candidates. Mutator gate (`--max-workers 2 --timeout-factor 600`, test command `cargo test --lib languages::`): `typescript.rs` has no site on the changed lines, `golang.rs` 2 killed, `rust.rs` 5 killed, 0 survivors, 0 uncovered.
 - Tests: `cargo test --no-fail-fast` fails only `ac_24_fixes_entries_approved`, by design. Clippy and `cargo fmt --check` are clean.
+
+## 2026-11-29: parity run against the pinned original (CR-PB-1, CR-PB-2)
+
+- Ran `python3.12 parity/run.py --workdir /tmp/crapper-work --record` with the original at `6fd92c4` and the pinned dependencies. Result: pass, 66 runs, 17 approved differences, 0 failures. `cr13-python` was skipped because the host has no coverage tool for it.
+- The run replaced the port recordings of the nested-function fixtures with the output of the original. `fix-python-nested-functions` is a new recording. `fix-ts-nested-functions` and `fix-clojure-hidden-forms` changed. The original names `typescript` in the Languages line and does not hide quoted forms.
+- The run also rewrote `recorded/cr13-clojure` and `recorded/cr13-java` with 0% coverage, because this host has no Clojure or Java coverage tool. I restored those two recordings with `git checkout`.

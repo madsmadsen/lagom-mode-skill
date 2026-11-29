@@ -1,0 +1,10 @@
+def build(app):
+    @app.get("")
+    def users(flag):
+        return 1 if flag else 0
+
+    return users
+
+
+def GET(flag):
+    return 1 if flag else 0

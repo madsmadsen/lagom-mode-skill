@@ -350,3 +350,41 @@ args = ["--scan", "--no-coverage"]
 expect_exit = 0
 covers = ["MU-31", "MU-32", "--scan", "exit 0"]
 fix = "nested-functions"
+
+# MU-33: the port names the entries as crapper does. The fixture holds a Python route handler and a TypeScript
+# var arrow function. The original gives the sites of the handler to its enclosing function and has no entry for
+# the var arrow function.
+[[run]]
+name = "fix-naming-parity"
+fixture = "fixtures/naming-differences"
+setup = [
+  "mv src/demo/routes.py.txt src/demo/routes.py",
+  "mv src/demo/shapes.ts.txt src/demo/shapes.ts",
+]
+args = ["--scan", "--no-coverage"]
+expect_exit = 0
+covers = ["MU-33", "--scan", "exit 0"]
+fix = "naming-parity"
+
+# MU-26, MU-31: a test function in the body of a production Rust function has no site. The original gives its
+# comparison to the production function.
+[[run]]
+name = "fix-rust-nested-test-code-no-sites"
+fixture = "fixtures/naming-differences"
+setup = ["mv src/lib.rs.txt src/lib.rs"]
+args = ["--scan", "--no-coverage"]
+expect_exit = 0
+covers = ["MU-26", "MU-31", "--scan", "exit 0"]
+fix = "rust-nested-test-code-no-sites"
+
+# MU-34: a route handler labelled GET and a function GET are two forms. The original has no route entry, so the
+# difference of the form ids shows in the scan output.
+[[run]]
+name = "fix-snapshot-storage-identity"
+fixture = "fixtures/naming-differences"
+setup = ["mv src/demo/routes.py.txt src/demo/routes.py"]
+args = ["--scan", "--no-coverage"]
+expect_exit = 0
+covers = ["MU-34", "--scan", "exit 0"]
+fix = ["snapshot-storage-identity", "naming-parity"]
+
