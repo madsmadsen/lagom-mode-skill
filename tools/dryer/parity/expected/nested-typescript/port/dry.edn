@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 0.621212121212
+  :language "typescript"
+  :left {:file "src/a.ts", :start-line 2, :end-line 11}
+  :right {:file "src/b.ts", :start-line 1, :end-line 8}
+  :left-nodes 111
+  :right-nodes 86}
+]}

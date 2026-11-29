@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 0.705882352941
+  :language "python"
+  :left {:file "src/a.py", :start-line 2, :end-line 9}
+  :right {:file "src/b.py", :start-line 1, :end-line 6}
+  :left-nodes 95
+  :right-nodes 71}
+]}

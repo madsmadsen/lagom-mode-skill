@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 0.666666666667
+  :language "java"
+  :left {:file "src/A.java", :start-line 4, :end-line 13}
+  :right {:file "src/B.java", :start-line 2, :end-line 9}
+  :left-nodes 98
+  :right-nodes 83}
+]}

@@ -73,3 +73,66 @@ original_behavior = "The original has no worker thread. It never exits 70. A run
 changed_behavior = "The port runs the scan on a worker thread with a large stack. When that thread does not start, the port prints the reason on standard error and exits 70. When the thread panics, the port exits 70, and the default panic hook of Rust may print its own message on standard error (DR-13)."
 test = "src/cli.rs::dr13_thread_start_failure_reports_error_and_exits_seventy, src/cli.rs::dr13_a_panicking_worker_thread_exits_seventy"
 approved_by = "Mads Madsen"
+
+[[fix]]
+id = "nested-python-function-own-form"
+requirement = "DR-17"
+fixture = "nested-python"
+upstream = "none: there is no upstream issue or pull request. The original compares only the outer function in python, and leaves out a function inside a function."
+original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
+changed_behavior = "The port compares a function inside a function as its own form (DR-17). On this fixture it prints DUPLICATE score=0.71 for src/a.py:2-9 and src/b.py:1-6."
+test = "tests/cli.rs::dr17_a_named_nested_python_function_is_compared"
+
+[[fix]]
+id = "nested-rust-fn-own-form"
+requirement = "DR-17"
+fixture = "nested-rust"
+upstream = "none: there is no upstream issue or pull request. The original compares only the outer function in rust, and leaves out a fn item inside a function."
+original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
+changed_behavior = "The port compares a fn item inside a function as its own form (DR-17). On this fixture it prints DUPLICATE score=0.68 for src/a.rs:2-15 and src/b.rs:1-12."
+test = "tests/cli.rs::dr17_a_nested_rust_fn_is_compared"
+
+[[fix]]
+id = "nested-typescript-function-own-form"
+requirement = "DR-17"
+fixture = "nested-typescript"
+upstream = "none: there is no upstream issue or pull request. The original compares only the outer function in typescript, and leaves out an arrow function that a name binds inside a function."
+original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
+changed_behavior = "The port compares an arrow function that a name binds inside a function as its own form (DR-17). On this fixture it prints DUPLICATE score=0.62 for src/a.ts:2-11 and src/b.ts:1-8."
+test = "tests/cli.rs::dr17_a_named_nested_typescript_arrow_function_is_compared"
+
+[[fix]]
+id = "nested-java-method-own-form"
+requirement = "DR-17"
+fixture = "nested-java"
+upstream = "none: there is no upstream issue or pull request. The original compares only the outer function in java, and leaves out a method of a local class inside a method."
+original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
+changed_behavior = "The port compares a method of a local class inside a method as its own form (DR-17). On this fixture it prints DUPLICATE score=0.67 for src/A.java:4-13 and src/B.java:2-9."
+test = "tests/cli.rs::dr17_a_method_of_a_local_java_class_is_compared"
+
+[[fix]]
+id = "nested-go-function-literal-own-form"
+requirement = "DR-17"
+fixture = "nested-go"
+upstream = "none: there is no upstream issue or pull request. The original compares only the outer function in go, and leaves out a function literal that a name binds inside a function."
+original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
+changed_behavior = "The port compares a function literal that a name binds inside a function as its own form (DR-17). On this fixture it prints DUPLICATE score=0.61 for src/a.go:4-13 and src/b.go:3-10."
+test = "tests/cli.rs::dr17_a_named_go_function_literal_is_compared"
+
+[[fix]]
+id = "nested-clojure-function-own-form"
+requirement = "DR-17"
+fixture = "nested-clojure"
+upstream = "none: there is no upstream issue or pull request. The original compares only the outer function in clojure, and leaves out a letfn binding inside a defn."
+original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
+changed_behavior = "The port compares a letfn binding inside a defn as its own form (DR-17). On this fixture it prints DUPLICATE score=0.68 for src/a.clj:4-9 and src/b.clj:3-7."
+test = "tests/cli.rs::dr17_a_letfn_binding_is_compared"
+
+[[fix]]
+id = "contained-forms-do-not-pair"
+requirement = "DR-18"
+fixture = "contained-python"
+upstream = "none: there is no upstream issue or pull request. The original scores a form against a form of the same file that holds it."
+original_behavior = "On this fixture, with --threshold 0.6, the original prints DUPLICATE score=0.87 for src/a.py:1-11 and src/a.py:3-9. The method sits inside the function."
+changed_behavior = "The port never pairs two forms of one file when the line range of one holds the line range of the other (DR-18). On this fixture it prints No duplicate candidates found."
+test = "tests/cli.rs::dr18_a_method_does_not_pair_with_the_function_that_holds_it"

@@ -1,0 +1,3 @@
+DUPLICATE score=0.68
+  src/a.clj:4-9
+  src/b.clj:3-7

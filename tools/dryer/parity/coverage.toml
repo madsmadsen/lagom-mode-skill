@@ -33,8 +33,6 @@ covers = [
   "row:java:candidate",
   "row:java:constructor-left-out",
   "row:java:abstract-method-left-out",
-  "row:java:anonymous-class-method-left-out",
-  "row:java:local-class-method-left-out",
 ]
 
 [[case]]
@@ -44,7 +42,6 @@ args = []
 covers = [
   "row:go:candidate",
   "row:go:method",
-  "row:go:function-literal-left-out",
 ]
 
 [[case]]
@@ -77,7 +74,6 @@ args = []
 covers = [
   "row:python:candidate",
   "row:python:method",
-  "row:python:nested-function-left-out",
 ]
 
 [[case]]
@@ -263,4 +259,83 @@ args = ["--threshold", "0.6"]
 fix = "rust-test-code-left-out"
 covers = [
   "row:rust:cfg-test-code-left-out",
+]
+
+# DR-17: the original leaves out a named function inside another function. The port compares it as
+# its own form. Each fixture holds one outer function with a named nested function and an unnamed
+# function with a similar body, and one top-level function that scores 0.61 to 0.71 with the nested
+# function. The run uses --threshold 0.6, which keeps each fixture below the 0.8 limit of the dryer
+# gate. The original prints No duplicate candidates found. The port prints the pair.
+# Each case carries the fix id, so the runner compares the port with
+# parity/expected/<case>/port/, not with the original.
+
+[[case]]
+name = "nested-python"
+fixture = "nested-python"
+args = ["--threshold", "0.6"]
+fix = "nested-python-function-own-form"
+covers = [
+  "row:python:nested-function",
+  "row:python:lambda-left-out",
+]
+
+[[case]]
+name = "nested-rust"
+fixture = "nested-rust"
+args = ["--threshold", "0.6"]
+fix = "nested-rust-fn-own-form"
+covers = [
+  "row:rust:nested-fn",
+  "row:rust:closure-left-out",
+]
+
+[[case]]
+name = "nested-typescript"
+fixture = "nested-typescript"
+args = ["--threshold", "0.6"]
+fix = "nested-typescript-function-own-form"
+covers = [
+  "row:typescript:nested-named-arrow",
+  "row:typescript:nested-callback-left-out",
+]
+
+[[case]]
+name = "nested-java"
+fixture = "nested-java"
+args = ["--threshold", "0.6"]
+fix = "nested-java-method-own-form"
+covers = [
+  "row:java:local-class-method",
+  "row:java:lambda-left-out",
+]
+
+[[case]]
+name = "nested-go"
+fixture = "nested-go"
+args = ["--threshold", "0.6"]
+fix = "nested-go-function-literal-own-form"
+covers = [
+  "row:go:named-function-literal",
+  "row:go:goroutine-literal-left-out",
+]
+
+[[case]]
+name = "nested-clojure"
+fixture = "nested-clojure"
+args = ["--threshold", "0.6"]
+fix = "nested-clojure-function-own-form"
+covers = [
+  "row:clojure:letfn-binding",
+  "row:clojure:anonymous-fn-left-out",
+]
+
+# DR-18: in the original, a Python method of a class inside a function pairs with that function,
+# which holds it (score 0.87 on this fixture). The port never pairs a form with a form that holds it.
+[[case]]
+name = "contained-python"
+fixture = "contained-python"
+args = ["--threshold", "0.6"]
+fix = "contained-forms-do-not-pair"
+covers = [
+  "row:python:contained-form-no-pair",
 ]
