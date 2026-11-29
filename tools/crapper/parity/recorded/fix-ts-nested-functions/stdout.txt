@@ -1,0 +1,8 @@
+CRAP Report
+===========
+Languages: javascript, typescript
+
+Function                       Namespace                             CC    Cov%     CRAP
+----------------------------------------------------------------------------------------
+open                           box.Box                                4   N/A       N/A
+pick                           util                                   2   N/A       N/A

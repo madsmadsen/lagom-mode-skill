@@ -10,7 +10,11 @@
 //! expressions in `var`, `let`, or `const`, methods of top-level object literals,
 //! class fields that hold arrow functions, and unnamed `export default` functions
 //! are entries. An inline Express route callback is its own entry, named like
-//! `GET /users`. Other nested callbacks stay inside the enclosing function.
+//! `GET /users`. A function declaration inside a function, and an arrow function
+//! or function expression that a variable declarator binds inside a function, are
+//! entries too (CR-30). The name lists the enclosing functions and classes, then
+//! the name of the function, joined by dots, for example `Box.open.helper`. The
+//! namespace is the module. Other nested callbacks stay inside the enclosing function.
 
 use std::collections::HashSet;
 
@@ -73,9 +77,16 @@ pub fn functions_in_source(source: &str, path: &str, project_root: &str) -> Vec<
     let module = module_namespace(path, project_root);
     let mut found = Vec::new();
     let mut routes = Vec::new();
+    let mut used = HashSet::new();
     for node in descendants(tree.root_node()) {
         match node.kind() {
-            "function_declaration" => append_function(&mut found, &data, node, &module, path),
+            "function_declaration" => {
+                append_function(&mut found, &data, node, &module, path);
+                append_nested(&mut found, &mut used, &data, node, &module, path);
+            }
+            "arrow_function" | "function_expression" => {
+                append_nested(&mut found, &mut used, &data, node, &module, path)
+            }
             "method_definition" => append_method(&mut found, &data, node, &module, path),
             "lexical_declaration" | "variable_declaration" => {
                 append_arrows(&mut found, &data, node, &module, path)
@@ -151,6 +162,62 @@ fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 
 fn inside_function(node: Node<'_>) -> bool {
     ancestors(node).any(|ancestor| FUNCTION_TYPES.contains(&ancestor.kind()))
+}
+
+/// The name that one enclosing node adds to the lexical name of a nested function.
+fn lexical_segment<'a>(data: &'a [u8], node: Node<'_>) -> Option<&'a str> {
+    let ident = match node.kind() {
+        "function_declaration" => child_of_type(node, &["identifier"]),
+        "method_definition" => child_of_type(node, &["property_identifier", "identifier"]),
+        "class_declaration" | "abstract_class_declaration" => {
+            child_of_type(node, &["type_identifier", "identifier"])
+        }
+        "arrow_function" | "function_expression" => bound_name_node(node),
+        _ => None,
+    };
+    ident.map(|ident| node_text(data, ident))
+}
+
+/// The name that a variable declarator or a class field gives to the function value `node`.
+fn bound_name_node(node: Node<'_>) -> Option<Node<'_>> {
+    let parent = node.parent()?;
+    match parent.kind() {
+        "variable_declarator" => child_of_type(parent, &["identifier"]),
+        "public_field_definition" | "field_definition" => {
+            child_of_type(parent, &["property_identifier"])
+        }
+        _ => None,
+    }
+}
+
+/// The lexical name and the entry node of a function declaration, or of an arrow function or function
+/// expression that a variable declarator binds, inside another function (CR-30). None for anything else,
+/// and for a function that no named function or class encloses.
+fn nested_name<'t>(data: &[u8], node: Node<'t>) -> Option<(String, Node<'t>)> {
+    let (own, entry) = match node.kind() {
+        "function_declaration" if has_body(node) => {
+            (node_text(data, child_of_type(node, &["identifier"])?), node)
+        }
+        "arrow_function" | "function_expression" => {
+            let declarator = node
+                .parent()
+                .filter(|p| p.kind() == "variable_declarator")?;
+            (node_text(data, bound_name_node(node)?), declarator)
+        }
+        _ => return None,
+    };
+    if !inside_function(node) {
+        return None;
+    }
+    let mut names: Vec<&str> = ancestors(node)
+        .filter_map(|ancestor| lexical_segment(data, ancestor))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    names.reverse();
+    names.push(own);
+    Some((names.join("."), entry))
 }
 
 fn has_body(node: Node<'_>) -> bool {
@@ -303,7 +370,9 @@ fn complexity_of(data: &[u8], node: Node<'_>) -> u32 {
     let root = node.id();
     complexity(node, is_decision, |current| {
         current.id() != root
-            && (SKIP_TYPES.contains(&current.kind()) || is_route_callback(data, current))
+            && (SKIP_TYPES.contains(&current.kind())
+                || is_route_callback(data, current)
+                || nested_name(data, current).is_some())
     })
 }
 
@@ -350,6 +419,22 @@ fn append_function(
         complexity,
         path,
     ));
+}
+
+fn append_nested(
+    found: &mut Vec<(usize, Function)>,
+    used: &mut HashSet<String>,
+    data: &[u8],
+    node: Node<'_>,
+    module: &str,
+    path: &str,
+) {
+    let Some((base, entry_node)) = nested_name(data, node) else {
+        return;
+    };
+    let name = claim(used, base);
+    let complexity = complexity_of(data, node);
+    found.push(entry(entry_node, &name, module, complexity, path));
 }
 
 fn append_method(
@@ -542,7 +627,7 @@ mod tests {
             .collect()
     }
 
-    // CR-8, CR-11
+    // CR-8, CR-11, CR-30
     #[test]
     fn cr_8_cr_11_function_class_method_and_arrow_are_separate_entries() {
         let source = r#"
@@ -582,7 +667,8 @@ function outer() {
                 ("demo.box", "choose", 7),
                 ("demo.box.Box", "open", 2),
                 ("demo.box", "arrow", 2),
-                ("demo.box", "outer", 2),
+                ("demo.box", "outer", 1),
+                ("demo.box", "outer.inner", 2),
             ]
         );
     }
@@ -714,7 +800,7 @@ app.get("/users", (req, res) => req.id ?? 0);
         assert_eq!(template_body("a"), None);
     }
 
-    // CR-11: a callback bound to a name is not a route, so its branches stay in the enclosing function.
+    // CR-11, CR-30: a callback bound to a name is not a route. It is a nested entry, so its branches leave the enclosing function.
     #[test]
     fn cr_11_a_callback_bound_to_a_name_is_not_a_route() {
         let source = r#"
@@ -724,7 +810,10 @@ function outer(a) {
 }
 "#;
         let functions = functions_in_source(source, "src/demo/box.ts", "/proj");
-        assert_eq!(located(&functions), vec![("demo.box", "outer", 2)]);
+        assert_eq!(
+            located(&functions),
+            vec![("demo.box", "outer", 1), ("demo.box", "outer.pick", 2)]
+        );
     }
 
     // CR-11: a callback passed to a non-route call, or to `new`, stays inside the enclosing function.
@@ -851,7 +940,8 @@ export default function (x) {
         assert_eq!(located(&functions), shapes_entries());
     }
 
-    // CR-21: a var, an object method, a class field, or a default export inside a function is not its own entry.
+    // CR-21, CR-30: an object method, a class field, or a default export inside a function is not its own entry.
+    // A var that holds a function is the nested entry of CR-30.
     #[test]
     fn cr_21_shapes_inside_a_function_stay_inside_it() {
         let source = r#"
@@ -863,7 +953,10 @@ function outer(a) {
 }
 "#;
         let functions = functions_in_source(source, "src/demo/box.ts", "/proj");
-        assert_eq!(located(&functions), vec![("demo.box", "outer", 3)]);
+        assert_eq!(
+            located(&functions),
+            vec![("demo.box", "outer", 2), ("demo.box", "outer.inner", 2)]
+        );
     }
 
     // CR-21: a var declaration holding no function, and a field holding no function, make no entry.
@@ -883,6 +976,182 @@ function outer(a) {
         assert_eq!(
             located(&functions),
             vec![("demo.box.a", "one", 2), ("demo.box.b", "two", 1)]
+        );
+    }
+
+    const NESTED_TS: &str = r#"
+export function outer(a: boolean) {
+  function inner(x: number) {
+    if (x) return 1;
+    return 0;
+  }
+  const arrow = (y: number) => (y > 0 ? y : 0);
+  const fn = function (z: number) {
+    if (z) return 1;
+    return 0;
+  };
+  const values = [1].map((n) => (n ? 1 : 0));
+  setTimeout(function () {
+    if (a) return;
+  }, 1);
+  const unbound = [() => {
+    if (a) return 1;
+    return 0;
+  }];
+  return a ? inner(1) : arrow(2);
+}
+"#;
+
+    // CR-30: a function declaration and a name-bound arrow or function expression inside a function are
+    // entries. A callback and a function value that no name binds stay inside the enclosing function.
+    #[test]
+    fn cr_30_named_functions_inside_a_function_are_their_own_entries() {
+        let functions = functions_in_source(NESTED_TS, "src/demo/box.ts", "/proj");
+        assert_eq!(
+            located(&functions),
+            vec![
+                ("demo.box", "outer", 5),
+                ("demo.box", "outer.inner", 2),
+                ("demo.box", "outer.arrow", 2),
+                ("demo.box", "outer.fn", 2),
+            ]
+        );
+    }
+
+    // CR-30: the nested entry has its own lines, and the enclosing function keeps its full range.
+    #[test]
+    fn cr_30_a_nested_entry_has_its_own_lines() {
+        let functions = functions_in_source(NESTED_TS, "src/demo/box.ts", "/proj");
+        let lines: Vec<_> = functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.start_line, f.end_line))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("outer", 2, 21),
+                ("outer.inner", 3, 6),
+                ("outer.arrow", 7, 7),
+                ("outer.fn", 8, 11),
+            ]
+        );
+    }
+
+    // CR-30: the name lists enclosing functions and classes. A repeated name takes the lowest free number.
+    #[test]
+    fn cr_30_names_list_enclosing_classes_and_functions_and_repeats_get_numbers() {
+        let source = r#"
+export class Box {
+  open(flag: boolean) {
+    function helper(x: number) {
+      const leaf = () => (x ? 1 : 0);
+      return leaf();
+    }
+    if (flag) {
+      function helper() { return 1; }
+    }
+    return helper(1);
+  }
+}
+const top = () => {
+  function deep() { return 1; }
+  return deep();
+};
+"#;
+        let functions = functions_in_source(source, "src/demo/box.ts", "/proj");
+        assert_eq!(
+            located(&functions),
+            vec![
+                ("demo.box.Box", "open", 2),
+                ("demo.box", "Box.open.helper", 1),
+                ("demo.box", "Box.open.helper.leaf", 2),
+                ("demo.box", "Box.open.helper#2", 1),
+                ("demo.box", "top", 1),
+                ("demo.box", "top.deep", 1),
+            ]
+        );
+    }
+
+    // CR-30, CR-22: a route callback keeps its route label. A function declared in it takes the name of the
+    // enclosing function. With no named function around it, the function stays inside the callback.
+    #[test]
+    fn cr_30_a_function_in_a_route_callback_names_the_enclosing_function() {
+        let source = r#"
+export function mount(app) {
+  app.get("/users", (req, res) => {
+    function pick(x) {
+      if (x) return 1;
+      return 0;
+    }
+    return pick(req.id);
+  });
+}
+app.get("/top", (req, res) => {
+  function stay(x) {
+    if (x) return 1;
+    return 0;
+  }
+  return stay(req.id);
+});
+"#;
+        let functions = functions_in_source(source, "src/demo/box.ts", "/proj");
+        assert_eq!(
+            located(&functions),
+            vec![
+                ("demo.box", "mount", 1),
+                ("demo.box", "GET /users", 1),
+                ("demo.box", "mount.pick", 2),
+                ("demo.box", "GET /top", 2),
+            ]
+        );
+    }
+
+    // CR-30: a method of a class in a function keeps its entry, and a function declared in it takes the class name.
+    // An anonymous callback or an unbound function around a function makes no name.
+    #[test]
+    fn cr_30_a_function_in_a_local_class_method_and_in_an_anonymous_callback() {
+        let source = r#"
+function outer() {
+  class Local {
+    run() {
+      function h(x) { if (x) return 1; return 0; }
+      return h(1);
+    }
+  }
+  return [1].map(() => {
+    const g = () => 1;
+    return g();
+  });
+}
+[1].forEach(() => {
+  const gone = () => 1;
+});
+export default function () {
+  function lost() { return 1; }
+  return lost();
+}
+"#;
+        let functions = functions_in_source(source, "src/demo/box.ts", "/proj");
+        assert_eq!(
+            located(&functions),
+            vec![
+                ("demo.box", "outer", 1),
+                ("demo.box.Local", "run", 1),
+                ("demo.box", "outer.Local.run.h", 2),
+                ("demo.box", "outer.g", 1),
+                ("demo.box", "default", 1),
+            ]
+        );
+    }
+
+    // CR-30: JavaScript files use the same rule.
+    #[test]
+    fn cr_30_javascript_files_give_nested_entries_too() {
+        let source = "export function outer(a) {\n  function inner(x) { if (x) return 1; return 0; }\n  return inner(a);\n}\n";
+        let functions = functions_in_source(source, "src/demo/app.js", "/proj");
+        assert_eq!(
+            located(&functions),
+            vec![("demo.app", "outer", 1), ("demo.app", "outer.inner", 2)]
         );
     }
 }

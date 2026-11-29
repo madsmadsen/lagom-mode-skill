@@ -346,6 +346,20 @@ fn fix_go_nested_functions_makes_bound_function_literals_their_own_entries() {
     });
 }
 
+// fix: ts-nested-functions (CR-30, AC-41). A function declaration or a name-bound arrow function
+// inside a function is its own row, in TypeScript and in JavaScript. The recording is the output of the
+// port before CR-30.
+#[test]
+fn fix_ts_nested_functions_makes_named_nested_functions_their_own_entries() {
+    check("ts-nested-functions", |out| {
+        out.code == 0
+            && namespace_and_cc(out, "open") == Some(("box.Box", "3"))
+            && namespace_and_cc(out, "Box.open.helper") == Some(("box", "2"))
+            && namespace_and_cc(out, "pick") == Some(("util", "1"))
+            && namespace_and_cc(out, "pick.sign") == Some(("util", "2"))
+    });
+}
+
 // fix: jacoco-doctype-subset (CR-24, AC-33). A DOCTYPE with an internal subset gives 75.0 for place.
 #[test]
 fn fix_jacoco_doctype_subset_reads_a_report_with_an_internal_subset() {
