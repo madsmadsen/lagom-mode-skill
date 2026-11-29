@@ -106,10 +106,15 @@ fn nested_entries(
     let mut found = Vec::new();
     let mut scopes = vec![root_name.to_string()];
     let mut stack: Vec<Visit> = Vec::new();
-    push_forms(&mut stack, top.children.iter(), 1, Role::Plain);
+    push_forms(
+        &mut stack,
+        unquoted_children(top).into_iter(),
+        1,
+        Role::Plain,
+    );
     while let Some(visit) = stack.pop() {
         scopes.truncate(visit.depth);
-        if is_data(visit.node) {
+        if is_data(visit.node, visit.role, source) {
             continue;
         }
         let own = local_name(visit.node, visit.role, source);
@@ -127,12 +132,15 @@ fn nested_entries(
             None => visit.depth,
         };
         let roles = child_roles(visit.node, visit.role, source);
+        let hidden = after_dangling_quote(visit.node);
         let mut items: Vec<Visit> = visit
             .node
             .children
             .iter()
             .zip(roles)
-            .map(|(node, role)| Visit { node, depth, role })
+            .zip(hidden)
+            .filter(|(_, after_quote)| !after_quote)
+            .map(|((node, role), _)| Visit { node, depth, role })
             .collect();
         items.reverse();
         stack.extend(items);
@@ -175,15 +183,44 @@ fn head<'s>(node: &CNode, source: &'s str) -> Option<&'s str> {
     Some(text_of(first, source))
 }
 
-/// True for a form that holds no function: data, text, a comment, and a list that a quote or a
-/// syntax quote starts (CR-31). A quote in front of another form does not hide the forms in it.
-fn is_data(node: &CNode) -> bool {
+/// For each child of `node`: true when it is the form that a quote before it takes, and the reader
+/// has put it next to that quote because a comment or a discarded form came between them (CR-34). A
+/// quote that holds a comment or a discard only takes the next form that the reader keeps.
+fn after_dangling_quote(node: &CNode) -> Vec<bool> {
+    let mut pending = false;
+    node.children
+        .iter()
+        .map(|child| {
+            if is_ignored(child) {
+                return false;
+            }
+            let taken = pending;
+            pending = matches!(child.kind, "quoting_lit" | "syn_quoting_lit")
+                && parts(child).next().is_none();
+            taken
+        })
+        .collect()
+}
+
+/// The children of `node` that no quote hides by standing before them with a comment between.
+fn unquoted_children(node: &CNode) -> Vec<&CNode> {
+    node.children
+        .iter()
+        .zip(after_dangling_quote(node))
+        .filter(|(_, after_quote)| !after_quote)
+        .map(|(child, _)| child)
+        .collect()
+}
+
+/// True for a form that holds no function (CR-34): data, text, a comment, a discarded form, any form
+/// after a quote or a syntax quote, and a list that starts with `quote` or `comment`. A letfn binding
+/// is never one, whatever its name.
+fn is_data(node: &CNode, role: Role, source: &str) -> bool {
     DATA_KINDS.contains(&node.kind)
-        || (matches!(node.kind, "quoting_lit" | "syn_quoting_lit")
-            && node
-                .children
-                .first()
-                .is_some_and(|child| child.kind == "list_lit"))
+        || matches!(node.kind, "quoting_lit" | "syn_quoting_lit")
+        || (role != Role::Binding
+            && is_listlike(node)
+            && matches!(head(node, source), Some("quote" | "comment")))
 }
 
 /// The symbol text without its leading metadata, or None for an empty name.
@@ -985,14 +1022,84 @@ mod tests {
         );
     }
 
-    // MU-33 (CR-31): a list that a quote or a syntax quote starts is data, so it is not an entry. A
-    // `(quote ...)` list, a `(comment ...)` list, and a quote in front of a vector are not data.
+    fn names_of(source: &str) -> Vec<String> {
+        functions_in_source(source, "src/demo/core.clj", None)
+            .into_iter()
+            .map(|f| f.name)
+            .collect()
+    }
+
+    // MU-33 (CR-34): a hidden form holds no entry. A quote before a form hides the form, a list, a vector,
+    // a map, or a set, with or without white space, a comment, or a discard between them. A `(quote ...)`
+    // list, a `(comment ...)` list, and a `#_` form are hidden too.
     #[test]
-    fn mu_33_only_a_quoted_list_is_data() {
-        let source = "(defn g []\n  '(fn a [x] x)\n  `(fn b [x] x)\n  '[(fn c [x] x)]\n  (comment (fn d [x] x))\n  (quote (fn e [y] y))\n  (fn real [z] z))\n";
-        let found = functions_in_source(source, "src/demo/core.clj", None);
-        let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["g", "g.c", "g.d", "g.e", "g.real"]);
+    fn mu_33_cr_34_each_hidden_form_holds_no_entry() {
+        let hidden = [
+            "'(fn inner [] 1)",
+            "' (fn inner [] 1)",
+            "'\n  (fn inner [] 1)",
+            "' ;; note\n (fn inner [] 1)",
+            "' #_x (fn inner [] 1)",
+            "(quote (fn inner [] 1))",
+            "( quote (fn inner [] 1))",
+            "`(fn inner [] 1)",
+            "` (fn inner [] 1)",
+            "`(a ~(fn inner [] 1))",
+            "'[(fn inner [] 1)]",
+            "' [(fn inner [] 1)]",
+            "'{:a (fn inner [] 1)}",
+            "'#{(fn inner [] 1)}",
+            "'#(fn inner [] 1)",
+            "''(fn inner [] 1)",
+            "(comment (fn inner [] 1))",
+            "(comment\n  (defn inner [] 1))",
+            "#_(fn inner [] 1)",
+            "#_ (fn inner [] 1)",
+        ];
+        for text in hidden {
+            let source = format!("(defn outer [] {text})\n");
+            assert_eq!(names_of(&source), ["outer"], "{text}");
+        }
+    }
+
+    // MU-33 (CR-34): a form next to a hidden form, a quoted atom or string, and a name with a `'` in it do
+    // not hide anything. Only the next form after the quote is hidden.
+    #[test]
+    fn mu_33_cr_34_only_the_form_after_the_quote_is_hidden() {
+        let shown = [
+            "(fn inner [] 1)",
+            "[(fn inner [] 1)]",
+            "'a (fn inner [] 1)",
+            "'\"text\" (fn inner [] 1)",
+            "'\\a (fn inner [] 1)",
+            "(inc' 1) (fn inner [] 1)",
+            "(quote a) (fn inner [] 1)",
+            "(comment 1) (fn inner [] 1)",
+            "(commented (fn inner [] 1))",
+            "(quoted (fn inner [] 1))",
+            "#_x (fn inner [] 1)",
+        ];
+        for text in shown {
+            let source = format!("(defn outer [] {text})\n");
+            assert_eq!(names_of(&source), ["outer", "outer.inner"], "{text}");
+        }
+    }
+
+    // MU-33 (CR-34): a `letfn` binding that is named `comment` or `quote` is a binding, not a hidden list.
+    #[test]
+    fn mu_33_cr_34_a_letfn_binding_named_comment_is_an_entry() {
+        let source = "(defn outer [] (letfn [(comment [] 1) (quote [] 2)] 3))\n";
+        assert_eq!(names_of(source), ["outer", "outer.comment", "outer.quote"]);
+    }
+
+    // MU-33 (CR-31): a top-level name keeps its name. A nested function that would take the same dotted
+    // name gets `#2`, whichever of the two comes first in the file.
+    #[test]
+    fn mu_33_a_top_level_name_is_never_taken_by_a_nested_function() {
+        let after = "(defn outer.inner [] 1)\n(defn outer [] (fn inner [] 2))\n";
+        assert_eq!(names_of(after), ["outer.inner", "outer", "outer.inner#2"]);
+        let before = "(defn outer [] (fn inner [] 2))\n(defn outer.inner [] 1)\n";
+        assert_eq!(names_of(before), ["outer", "outer.inner#2", "outer.inner"]);
     }
 
     // MU-33 (CR-31): a discarded form or a comment between the parts of a form does not move the
