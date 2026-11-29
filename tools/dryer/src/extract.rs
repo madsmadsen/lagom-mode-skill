@@ -10,10 +10,12 @@ use crate::model::{Entry, Language};
 use crate::shape::{self, Interner};
 use crate::treesitter::{self, child_of_type, descendants, end_line, node_text, start_line};
 
+// DR-17: the nodes that bind a function value to a name. The TypeScript grammar calls a class field
+// `public_field_definition`, and the JavaScript grammar calls it `field_definition`.
 const DEFINITION_PARENTS: &[&str] = &[
     "variable_declarator",
     "public_field_definition",
-    "property_definition",
+    "field_definition",
 ];
 // DR-15: the attributes that mark Rust test code, written without white space.
 const CFG_TEST: &str = "#[cfg(test)]";
@@ -184,15 +186,15 @@ fn python_nodes(root: Node) -> Vec<Node> {
         .collect()
 }
 
-/// DR-17: a function or method with a body, or the declaration that binds an arrow function or a
-/// function expression to a name. The form can sit at any depth. A callback or another unnamed
-/// function stays inside its function.
+/// DR-17: a function, generator, or method with a body, or the declaration that binds an arrow
+/// function, a function expression, or a generator expression to a name. The form can sit at any
+/// depth. A callback or another unnamed function stays inside its function.
 fn typescript_form(node: Node) -> Option<Node> {
     match node.kind() {
-        "function_declaration" | "method_definition" => {
+        "function_declaration" | "generator_function_declaration" | "method_definition" => {
             has(node, &["statement_block"]).then_some(node)
         }
-        "arrow_function" | "function_expression" => node
+        "arrow_function" | "function_expression" | "generator_function" => node
             .parent()
             .filter(|parent| DEFINITION_PARENTS.contains(&parent.kind())),
         _ => None,
@@ -658,6 +660,49 @@ export function outer(ws: number[]): number[] {
         assert_eq!(
             spans(Language::TypeScript, "a.js", source),
             vec![(1, 3), (5, 7)]
+        );
+    }
+
+    // DR-17: a generator is a function. A generator declaration, an async generator, and a generator
+    // expression that a name binds are candidates, at any depth. A generator callback stays inside.
+    #[test]
+    fn dr17_javascript_generators_are_candidates() {
+        let source = r#"function* gen(xs) {
+  yield xs;
+}
+async function* feed(xs) {
+  const each = function* () { yield 1; };
+  run(function* () { yield 2; });
+  yield xs;
+}
+"#;
+        assert_eq!(
+            spans(Language::TypeScript, "a.js", source),
+            vec![(1, 3), (4, 8), (5, 5)]
+        );
+    }
+
+    // DR-17: the JavaScript grammar names a class field `field_definition`. A field that binds an
+    // arrow function is a candidate, also in a local class. A field that holds no function is not.
+    #[test]
+    fn dr17_javascript_class_field_with_an_arrow_function_is_a_candidate() {
+        let source = r#"class Box {
+  size = 3;
+  grow = (n) => {
+    return n + 1;
+  };
+  walk = function* () { yield 1; };
+}
+function outer() {
+  class Local {
+    step = (n) => n * 2;
+  }
+  return Local;
+}
+"#;
+        assert_eq!(
+            spans(Language::TypeScript, "a.js", source),
+            vec![(3, 5), (6, 6), (8, 13), (10, 10)]
         );
     }
 
