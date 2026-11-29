@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use tree_sitter::Node;
 
-use super::{claim, dotted, named_ancestors, strip_src};
+use super::{children, claim, dotted, named_ancestors, strip_src};
 use crate::model::Function;
 use crate::ts::{child_of_type, descendants, end_line, node_text, parse, start_line};
 
@@ -22,6 +22,12 @@ const ROUTE_METHODS: &[&str] = &[
     "get", "post", "put", "patch", "delete", "head", "options", "all", "use",
 ];
 const CALLBACKS: &[&str] = &["arrow_function", "function_expression"];
+const DEFAULT_FUNCTIONS: &[&str] = &[
+    "function_declaration",
+    "function_expression",
+    "generator_function",
+    "generator_function_declaration",
+];
 const JS_SUFFIXES: &[&str] = &[".jsx", ".mjs", ".cjs", ".js"];
 const SCRIPT_SUFFIXES: &[&str] = &[".tsx", ".mts", ".cts", ".jsx", ".mjs", ".cjs", ".ts", ".js"];
 
@@ -32,14 +38,9 @@ struct Route<'t> {
     path: Option<String>,
 }
 
-/// A named function inside a function, which gets its name after the route labels (MU-31).
-struct Nested<'t> {
-    node: Node<'t>,
-    own: String,
-}
-
-/// Functions, class methods, arrow declarators, Express route callbacks, and named functions
-/// inside functions, by start byte.
+/// Functions, class methods, arrow declarators, class fields, object methods, `export default`
+/// functions, Express route callbacks, and named functions inside functions, by start byte
+/// (MU-33 gives the rules of crapper for each of these).
 pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>) -> Vec<Function> {
     let Some(tree) = parse(source, grammar(path)) else {
         return Vec::new();
@@ -48,14 +49,11 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
     let module = module_namespace(path, project_root);
     let mut found = Vec::new();
     let mut routes = Vec::new();
-    let mut nested = Vec::new();
-    for node in descendants(tree.root_node()) {
-        visit(&mut found, &mut routes, &mut nested, data, &module, node);
-    }
     let mut used = HashSet::new();
-    append_routes(&mut found, routes, &module, &mut used);
-    used.extend(found.iter().map(|(_, function)| function.name.clone()));
-    append_nested(&mut found, nested, (data, &module), &mut used);
+    for node in descendants(tree.root_node()) {
+        visit(&mut found, &mut routes, &mut used, data, &module, node);
+    }
+    append_routes(&mut found, routes, &module);
     found.sort_by_key(|(start, _)| *start);
     found.into_iter().map(|(_, function)| function).collect()
 }
@@ -63,17 +61,27 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
 fn visit<'t>(
     found: &mut Found,
     routes: &mut Vec<Route<'t>>,
-    nested: &mut Vec<Nested<'t>>,
+    used: &mut HashSet<String>,
     data: &[u8],
     module: &str,
     node: Node<'t>,
 ) {
     match node.kind() {
-        "function_declaration" => append_function(found, nested, data, node, module),
+        "function_declaration" => {
+            append_function(found, data, node, module);
+            append_nested(found, used, data, node, module);
+        }
+        "arrow_function" | "function_expression" => {
+            append_nested(found, used, data, node, module);
+        }
         "method_definition" => append_method(found, data, node, module),
         "lexical_declaration" | "variable_declaration" => {
-            append_arrows(found, nested, data, node, module);
+            append_arrows(found, data, node, module);
         }
+        "public_field_definition" | "field_definition" => {
+            append_field(found, data, node, module);
+        }
+        "export_statement" => append_default_export(found, node, module),
         "call_expression" => collect_routes(routes, data, node),
         _ => {}
     }
@@ -112,11 +120,6 @@ fn strip_script_suffix(relative: &str) -> &str {
         .unwrap_or(relative)
 }
 
-fn child_nodes(node: Node) -> Vec<Node> {
-    let mut cursor = node.walk();
-    node.children(&mut cursor).collect()
-}
-
 fn inside_function(node: Node) -> bool {
     std::iter::successors(node.parent(), |ancestor| ancestor.parent())
         .any(|ancestor| FUNCTION_TYPES.contains(&ancestor.kind()))
@@ -140,28 +143,44 @@ fn push(found: &mut Found, node: Node, name: &str, namespace: &str) {
     ));
 }
 
-fn append_function<'t>(
-    found: &mut Found,
-    nested: &mut Vec<Nested<'t>>,
-    data: &[u8],
-    node: Node<'t>,
-    module: &str,
-) {
-    if !has_body(node) {
+/// A function declaration with a body that no function encloses (CR-8).
+fn append_function(found: &mut Found, data: &[u8], node: Node, module: &str) {
+    if inside_function(node) || !has_body(node) {
         return;
     }
-    let Some(ident) = child_of_type(node, &["identifier"]) else {
-        return;
-    };
-    let name = node_text(data, ident);
-    if inside_function(node) {
-        nested.push(Nested {
-            node,
-            own: name.to_owned(),
-        });
-    } else {
-        push(found, node, name, module);
+    if let Some(ident) = child_of_type(node, &["identifier"]) {
+        push(found, node, node_text(data, ident), module);
     }
+}
+
+fn class_namespace(data: &[u8], node: Node, module: &str) -> Option<String> {
+    let classes = named_ancestors(
+        data,
+        node,
+        &["class_declaration", "abstract_class_declaration"],
+        &["type_identifier", "identifier"],
+    );
+    (!classes.is_empty()).then(|| format!("{module}.{}", classes.join(".")))
+}
+
+/// The namespace of a method in an object literal that a declaration outside a function holds,
+/// such as `shapes.store` (CR-21).
+fn object_namespace(data: &[u8], method: Node, module: &str) -> Option<String> {
+    let object = method.parent().filter(|parent| parent.kind() == "object")?;
+    let declarator = object
+        .parent()
+        .filter(|parent| parent.kind() == "variable_declarator")?;
+    let declaration = declarator.parent().filter(|parent| {
+        matches!(
+            parent.kind(),
+            "lexical_declaration" | "variable_declaration"
+        )
+    })?;
+    if inside_function(declaration) {
+        return None;
+    }
+    let variable = child_of_type(declarator, &["identifier"])?;
+    Some(format!("{module}.{}", node_text(data, variable)))
 }
 
 fn append_method(found: &mut Found, data: &[u8], node: Node, module: &str) {
@@ -171,60 +190,67 @@ fn append_method(found: &mut Found, data: &[u8], node: Node, module: &str) {
     let Some(ident) = child_of_type(node, &["property_identifier", "identifier"]) else {
         return;
     };
-    let classes = named_ancestors(
-        data,
-        node,
-        &["class_declaration", "abstract_class_declaration"],
-        &["type_identifier", "identifier"],
-    );
-    if classes.is_empty() {
+    let Some(namespace) =
+        class_namespace(data, node, module).or_else(|| object_namespace(data, node, module))
+    else {
         return;
-    }
-    let namespace = format!("{module}.{}", classes.join("."));
+    };
     push(found, node, node_text(data, ident), &namespace);
 }
 
 fn arrow_name<'a>(data: &'a [u8], declarator: Node) -> Option<&'a str> {
     let ident = child_of_type(declarator, &["identifier"])?;
-    child_of_type(declarator, &["arrow_function", "function_expression"])?;
+    child_of_type(declarator, CALLBACKS)?;
     Some(node_text(data, ident))
 }
 
-/// A `const` or `let` declarator that names an arrow function or function expression is an
-/// entry. Inside a function, a `var` declarator is a nested entry too (MU-31).
-fn append_arrows<'t>(
-    found: &mut Found,
-    nested: &mut Vec<Nested<'t>>,
-    data: &[u8],
-    node: Node<'t>,
-    module: &str,
-) {
-    let inside = inside_function(node);
-    if node.kind() == "variable_declaration" && !inside {
+/// A `var`, `const`, or `let` declarator that names an arrow function or function expression,
+/// when no function encloses the declaration (CR-21).
+fn append_arrows(found: &mut Found, data: &[u8], node: Node, module: &str) {
+    if inside_function(node) {
         return;
     }
-    for declarator in child_nodes(node)
+    for declarator in children(node)
         .into_iter()
         .filter(|child| child.kind() == "variable_declarator")
     {
-        let Some(name) = arrow_name(data, declarator) else {
-            continue;
-        };
-        if inside {
-            nested.push(Nested {
-                node: declarator,
-                own: name.to_owned(),
-            });
-        } else {
+        if let Some(name) = arrow_name(data, declarator) {
             push(found, declarator, name, module);
         }
+    }
+}
+
+/// A class field that holds an arrow function or a function expression, when no function
+/// encloses the field. The namespace is the class namespace (CR-21).
+fn append_field(found: &mut Found, data: &[u8], node: Node, module: &str) {
+    if inside_function(node) || child_of_type(node, CALLBACKS).is_none() {
+        return;
+    }
+    let Some(ident) = child_of_type(node, &["property_identifier"]) else {
+        return;
+    };
+    if let Some(namespace) = class_namespace(data, node, module) {
+        push(found, node, node_text(data, ident), &namespace);
+    }
+}
+
+/// An `export default` function with no name is the entry `default` (CR-21).
+fn append_default_export(found: &mut Found, node: Node, module: &str) {
+    if child_of_type(node, &["default"]).is_none() {
+        return;
+    }
+    let Some(function) = child_of_type(node, DEFAULT_FUNCTIONS) else {
+        return;
+    };
+    if child_of_type(function, &["identifier"]).is_none() && has_body(function) {
+        push(found, function, "default", module);
     }
 }
 
 fn expression(node: Node) -> Option<Node> {
     let mut current = node;
     while current.kind() == "parenthesized_expression" {
-        current = child_nodes(current)
+        current = children(current)
             .into_iter()
             .find(|child| !matches!(child.kind(), "(" | ")"))?;
     }
@@ -232,7 +258,7 @@ fn expression(node: Node) -> Option<Node> {
 }
 
 fn call_callee(call: Node) -> Option<Node> {
-    child_nodes(call)
+    children(call)
         .into_iter()
         .find(|child| child.kind() != "arguments")
 }
@@ -253,7 +279,7 @@ fn route_method(data: &[u8], call: Node) -> Option<&'static str> {
 fn literal_text(data: &[u8], node: Node) -> Option<String> {
     match node.kind() {
         "string" => Some(
-            child_nodes(node)
+            children(node)
                 .into_iter()
                 .filter(|child| child.kind() == "string_fragment")
                 .map(|child| node_text(data, child))
@@ -269,7 +295,7 @@ fn literal_text(data: &[u8], node: Node) -> Option<String> {
 
 fn string_argument(data: &[u8], call: Node) -> Option<String> {
     let arguments = child_of_type(call, &["arguments"])?;
-    child_nodes(arguments)
+    children(arguments)
         .into_iter()
         .filter_map(expression)
         .find_map(|expr| literal_text(data, expr))
@@ -280,7 +306,7 @@ fn path_from_route(data: &[u8], start: Option<Node>) -> Option<String> {
     let mut current = start?;
     loop {
         match current.kind() {
-            "member_expression" => current = child_nodes(current).into_iter().next()?,
+            "member_expression" => current = children(current).into_iter().next()?,
             "call_expression" => {
                 let callee = call_callee(current);
                 if property_name(data, callee) == Some("route") {
@@ -297,7 +323,7 @@ fn callbacks(call: Node) -> Vec<Node> {
     let Some(arguments) = child_of_type(call, &["arguments"]) else {
         return Vec::new();
     };
-    child_nodes(arguments)
+    children(arguments)
         .into_iter()
         .filter_map(expression)
         .filter(|expr| CALLBACKS.contains(&expr.kind()))
@@ -330,23 +356,33 @@ fn route_label(method: &str, path: Option<&str>) -> String {
     }
 }
 
-/// Claims each route label in start-byte order.
-fn append_routes(
-    found: &mut Found,
-    mut routes: Vec<Route>,
-    module: &str,
-    used: &mut HashSet<String>,
-) {
+/// Claims each route label in start-byte order. The labels have their own claim set: a nested
+/// name always holds a dot, and no route label does (CR-30).
+fn append_routes(found: &mut Found, mut routes: Vec<Route>, module: &str) {
     routes.sort_by_key(|route| route.callback.start_byte());
+    let mut used = HashSet::new();
     for route in &routes {
         let label = route_label(route.method, route.path.as_deref());
-        let name = claim(used, label);
+        let name = claim(&mut used, label);
         push(found, route.callback, &name, module);
     }
 }
 
+/// The name node that a variable declarator or a class field gives to the function value `node`.
+fn bound_name_node(node: Node) -> Option<Node> {
+    let parent = node.parent()?;
+    match parent.kind() {
+        "variable_declarator" => child_of_type(parent, &["identifier"]),
+        "public_field_definition" | "field_definition" => {
+            child_of_type(parent, &["property_identifier"])
+        }
+        _ => None,
+    }
+}
+
 /// The name that `ancestor` gives to the functions inside it: a class, a function, a method, or
-/// an arrow or function expression that a declarator names. Other callbacks give no name.
+/// an arrow or function expression that a declarator or a class field names. Other callbacks give
+/// no name.
 fn scope_name(data: &[u8], ancestor: Node) -> Option<String> {
     let name_of = |node: Node, kinds: &[&str]| {
         child_of_type(node, kinds).map(|ident| node_text(data, ident).to_owned())
@@ -358,32 +394,53 @@ fn scope_name(data: &[u8], ancestor: Node) -> Option<String> {
         "function_declaration" => name_of(ancestor, &["identifier"]),
         "method_definition" => name_of(ancestor, &["property_identifier", "identifier"]),
         "arrow_function" | "function_expression" => {
-            let declarator = ancestor
-                .parent()
-                .filter(|parent| parent.kind() == "variable_declarator")?;
-            name_of(declarator, &["identifier"])
+            bound_name_node(ancestor).map(|ident| node_text(data, ident).to_owned())
         }
         _ => None,
     }
 }
 
-/// Names the nested functions in start-byte order. A name that an entry or a route label
-/// holds gets the lowest free `#N` (MU-31).
+/// The lexical name and the entry node of a function declaration, or of an arrow function or
+/// function expression that a declarator binds, inside a function (MU-31). None for anything
+/// else, and for a function that only anonymous callbacks enclose: the name needs one named
+/// function, method, or class around it (MU-33).
+fn nested_name<'t>(data: &[u8], node: Node<'t>) -> Option<(String, Node<'t>)> {
+    let (own, entry) = match node.kind() {
+        "function_declaration" if has_body(node) => {
+            (node_text(data, child_of_type(node, &["identifier"])?), node)
+        }
+        "arrow_function" | "function_expression" => {
+            let declarator = node
+                .parent()
+                .filter(|parent| parent.kind() == "variable_declarator")?;
+            (node_text(data, bound_name_node(node)?), declarator)
+        }
+        _ => return None,
+    };
+    if !inside_function(node) {
+        return None;
+    }
+    let mut scopes: Vec<String> =
+        std::iter::successors(node.parent(), |ancestor| ancestor.parent())
+            .filter_map(|ancestor| scope_name(data, ancestor))
+            .collect();
+    if scopes.is_empty() {
+        return None;
+    }
+    scopes.reverse();
+    Some((dotted(&scopes, own), entry))
+}
+
+/// Gives a nested function its name, in source order. A repeated name gets the lowest free `#N`.
 fn append_nested(
     found: &mut Found,
-    mut nested: Vec<Nested>,
-    (data, module): (&[u8], &str),
     used: &mut HashSet<String>,
+    data: &[u8],
+    node: Node,
+    module: &str,
 ) {
-    nested.sort_by_key(|item| item.node.start_byte());
-    for item in nested {
-        let mut scopes: Vec<String> =
-            std::iter::successors(item.node.parent(), |ancestor| ancestor.parent())
-                .filter_map(|ancestor| scope_name(data, ancestor))
-                .collect();
-        scopes.reverse();
-        let name = claim(used, dotted(&scopes, &item.own));
-        push(found, item.node, &name, module);
+    if let Some((name, entry)) = nested_name(data, node) {
+        push(found, entry, &claim(used, name), module);
     }
 }
 
@@ -646,15 +703,68 @@ app.get((req, res) => 2);
         }
     }
 
-    /// MU-9: an object-literal method outside any class is not an entry.
+    /// MU-33 (CR-21): a method of an object literal that a declaration outside a function holds is an
+    /// entry in the namespace `module.variable`. A method of an object literal in a function is not.
     #[test]
-    fn mu_9_object_methods_outside_a_class_are_not_entries() {
-        let functions = functions_in_source(
-            "\nconst o = { m() { return 1; } };\n",
-            "src/demo/obj.ts",
+    fn mu_33_object_methods_of_top_level_declarations_are_entries() {
+        let source = "const o = { m() { return 1; } };\nvar v = { w() { return 2; } };\nfunction f() {\n  const p = { n() { return 3; } };\n}\n";
+        let functions = functions_in_source(source, "src/demo/obj.ts", Some("/proj"));
+        assert_eq!(
+            entries(&functions),
+            [("demo.obj.o", "m"), ("demo.obj.v", "w"), ("demo.obj", "f")]
+        );
+        assert_eq!(lines(&functions), [(1, 1), (2, 2), (3, 5)]);
+    }
+
+    /// MU-33 (CR-21): a `var` declarator of an arrow function or a function expression is an entry,
+    /// and a field of a class that holds one is an entry in the namespace of the class. A field in a
+    /// class in a function, and a field that holds no function, are not.
+    #[test]
+    fn mu_33_var_declarators_and_class_fields_are_entries() {
+        let source = "var a = () => 1;\nvar b = function () { return 2; };\nvar c = 3;\nclass Box {\n  go = () => 4;\n  by = function () { return 5; };\n  n = 6;\n}\nfunction f() {\n  class Local {\n    field = () => 7;\n  }\n}\n";
+        let functions = functions_in_source(source, "src/demo/shape.ts", Some("/proj"));
+        assert_eq!(
+            entries(&functions),
+            [
+                ("demo.shape", "a"),
+                ("demo.shape", "b"),
+                ("demo.shape.Box", "go"),
+                ("demo.shape.Box", "by"),
+                ("demo.shape", "f")
+            ]
+        );
+        assert_eq!(lines(&functions), [(1, 1), (2, 2), (5, 5), (6, 6), (9, 13)]);
+    }
+
+    /// MU-33 (CR-21): an `export default` function with no name is the entry `default`. A named one
+    /// keeps its name, and an `export default` of another kind makes no entry.
+    #[test]
+    fn mu_33_unnamed_default_export_is_the_entry_default() {
+        let unnamed = functions_in_source(
+            "export default function () {\n  return 1;\n}\n",
+            "src/demo/a.ts",
             Some("/proj"),
         );
-        assert!(functions.is_empty());
+        assert_eq!(entries(&unnamed), [("demo.a", "default")]);
+        assert_eq!(lines(&unnamed), [(1, 3)]);
+        let named = functions_in_source(
+            "export default function run() {\n  return 1;\n}\nexport const k = 2;\nexport default 3;\n",
+            "src/demo/b.ts",
+            Some("/proj"),
+        );
+        assert_eq!(entries(&named), [("demo.b", "run")]);
+    }
+
+    /// MU-33 (CR-30): a function that only anonymous callbacks enclose is no entry, and a class field
+    /// that holds a function adds its name to the functions inside it.
+    #[test]
+    fn mu_33_nested_name_needs_a_named_scope_and_counts_fields() {
+        let source = "[1].forEach(() => {\n  function lost() {}\n  const gone = () => 1;\n});\nclass Box {\n  go = () => {\n    function step() {}\n  };\n}\n";
+        let functions = functions_in_source(source, "src/demo/app.ts", Some("/proj"));
+        assert_eq!(
+            entries(&functions),
+            [("demo.app.Box", "go"), ("demo.app", "Box.go.step")]
+        );
     }
 
     const NESTED_ENTRIES: &str = r#"
@@ -696,8 +806,8 @@ function helper() {}
 
     /// MU-31: a function declaration, and an arrow or function expression that a declarator
     /// names, inside a function are entries named by the enclosing names. Callbacks stay inside,
-    /// and an anonymous callback adds no name, also when it is a route handler. A name that a
-    /// top-level entry holds gets `#2`.
+    /// and an anonymous callback adds no name, also when it is a route handler. A function that
+    /// only anonymous callbacks enclose is no entry (MU-33).
     #[test]
     fn mu_31_nested_named_functions_are_entries() {
         let functions = functions_in_source(NESTED_ENTRIES, "src/demo/nested.ts", Some("/proj"));
@@ -715,7 +825,6 @@ function helper() {}
                 ("demo.nested.Box.Local", "run"),
                 ("demo.nested", "Box.open.Local.run.go"),
                 ("demo.nested", "helper"),
-                ("demo.nested", "helper#2"),
             ]
         );
         assert_eq!(
@@ -732,7 +841,6 @@ function helper() {}
                 (25, 27),
                 (26, 26),
                 (32, 32),
-                (34, 34),
             ]
         );
     }
@@ -746,18 +854,23 @@ function helper() {}
         assert_eq!(names(&functions), ["outer", "outer.inner"]);
     }
 
-    /// MU-31: a route label keeps its name when a nested function would take the same name,
-    /// also when the nested function comes first in the source.
+    /// MU-33: a route label and a nested name never meet. A function that only an anonymous callback
+    /// encloses is no entry, so the label `GET` stays alone, and the repeated label gets `#2`.
     #[test]
-    fn mu_31_route_label_keeps_priority_over_a_nested_name() {
-        let source = "[1].forEach(() => {\n  function GET() {}\n});\napp.get((req, res) => 1);\n";
+    fn mu_33_route_labels_have_their_own_claims() {
+        let source = "[1].forEach(() => {\n  function GET() {}\n});\napp.get((req, res) => 1);\napp.get((req, res) => 2);\nfunction GET() {\n  function inner() {}\n}\n";
         let functions = functions_in_source(source, "src/demo/app.js", None);
         assert_eq!(
             lines(&functions)
                 .into_iter()
                 .zip(names(&functions))
                 .collect::<Vec<_>>(),
-            [((2, 2), "GET#2"), ((4, 4), "GET")]
+            [
+                ((4, 4), "GET"),
+                ((5, 5), "GET#2"),
+                ((6, 8), "GET"),
+                ((7, 7), "GET.inner")
+            ]
         );
     }
 
