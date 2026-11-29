@@ -157,8 +157,8 @@ fn go_names_and_values(node: Node) -> Option<(Vec<Node>, Vec<Node>)> {
 }
 
 /// DR-17 (CR-33): the forms of a Go declaration inside a function or a method. Each function literal
-/// that gets a name other than `_` is a form. A declaration of one name and one value is the form
-/// itself, so it starts at the name. In a declaration of several names, the form is the literal.
+/// that gets a name other than `_` is a form. A declaration of one name is the form itself, so it
+/// starts at the name. In a declaration of several names, the form is the literal.
 fn go_declaration_forms<'a>(data: &[u8], node: Node<'a>) -> Vec<Node<'a>> {
     let Some((names, values)) = go_names_and_values(node) else {
         return Vec::new();
@@ -166,7 +166,7 @@ fn go_declaration_forms<'a>(data: &[u8], node: Node<'a>) -> Vec<Node<'a>> {
     if !inside(node, GO_FUNCTIONS) {
         return Vec::new();
     }
-    let single = names.len() == 1 && values.len() == 1;
+    let single = names.len() == 1;
     names
         .iter()
         .zip(&values)
@@ -598,6 +598,25 @@ func alpha(xs []int) int {
             spans(Language::Go, "a.go", source),
             vec![(8, 21), (9, 9), (13, 13), (16, 19), (17, 17)]
         );
+    }
+
+    // DR-17: a declaration of one name is the form itself, so its structure holds the name and the
+    // `:=`. In a declaration of several names, each form is the literal alone.
+    #[test]
+    fn dr17_go_one_name_gives_the_declaration_and_several_names_give_the_literals() {
+        let node_counts = |source: &str| -> Vec<usize> {
+            let mut interner = Interner::new();
+            let (entries, _) =
+                entries_in_source(Language::Go, source, "a.go", "a.go", &mut interner);
+            entries.iter().map(|entry| entry.nodes).collect()
+        };
+        let one =
+            "package demo\n\nfunc alpha() {\n    f := func() int { return 1 }\n    println(f)\n}\n";
+        let several = "package demo\n\nfunc alpha() {\n    f, g := func() int { return 1 }, func() int { return 1 }\n    println(f, g)\n}\n";
+        let (one, several) = (node_counts(one), node_counts(several));
+        assert_eq!((one.len(), several.len()), (2, 3));
+        assert!(one[1] > several[1], "{one:?} {several:?}");
+        assert_eq!(several[1], several[2]);
     }
 
     // DR-17 (CR-33): a blank name binds nothing, and a declaration of several names makes one form
