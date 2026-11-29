@@ -156,7 +156,6 @@ fn mu_33_ac_31_rust_names_the_same_functions_as_crapper() {
 }
 
 #[test]
-#[ignore = "MU-33 pending"]
 fn mu_33_ac_31_typescript_names_the_same_functions_as_crapper() {
     check(Language::TypeScript);
 }
