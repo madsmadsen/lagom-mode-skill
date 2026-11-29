@@ -10,11 +10,19 @@
 //! variants, `and`, `or`, `loop`, `catch`, and each clause of `cond`, `condp`,
 //! `case`, `cond->`, `cond->>`, `some->`, and `some->>`. Clojure has no
 //! tree-sitter grammar here, so this module reads the forms itself.
+//!
+//! A function in the body of a `defn` is its own entry (CR-31): a `letfn` binding,
+//! a named `(fn name [...])`, and an inner `(defn name ...)`. Its name lists the
+//! enclosing functions, then its own name, joined by dots, for example
+//! `outer.helper`. Its decision points do not count for the enclosing function.
+//! An anonymous `(fn [...])` and `#(...)` stay inside.
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::languages::ts::claim;
 use crate::model::Function;
 
 macro_rules! static_regex {
@@ -48,13 +56,15 @@ const NAME_STOPS: &[char] = &[' ', '\t', '\n', '\r', '(', ')', '[', ']', '{', '}
 /// Source file suffixes removed when a namespace is taken from a path.
 const SOURCE_SUFFIXES: &[&str] = &[".clj", ".cljs", ".cljc", ".bb"];
 
-/// A top-level `defn`-style form and its complexity.
+/// A top-level `defn`-style form and its complexity, or a function nested in one (CR-31).
+/// A nested function has a dotted name that lists the enclosing functions.
 #[derive(Debug, PartialEq)]
 struct Found {
     name: String,
     start_line: u32,
     end_line: u32,
     complexity: u32,
+    nested: bool,
 }
 
 fn chars_of(text: &str) -> Vec<char> {
@@ -408,6 +418,154 @@ fn defn_name(form: &[char]) -> Option<String> {
     read_name(form, skip_leading_metadata(form, keyword_at))
 }
 
+/// A function nested in a form: a `defn`, a named `fn`, or a `letfn` binding. `start` and `end` are
+/// character positions in the form, and `end` is just after the closing bracket.
+struct Span {
+    start: usize,
+    end: usize,
+    name: String,
+}
+
+/// The name that follows the head of the form at `open`, after its metadata.
+fn name_after_head(clean: &[char], head_end: usize) -> Option<String> {
+    read_name(clean, skip_leading_metadata(clean, head_end))
+}
+
+/// The `letfn` binding forms of the form at `open`. Each is a list that starts with its name.
+fn letfn_spans(clean: &[char], head_end: usize) -> Vec<Span> {
+    let vector = skip_space(clean, head_end);
+    if clean.get(vector) != Some(&'[') {
+        return Vec::new();
+    }
+    let vector_end = balanced_end(clean, vector);
+    let mut spans = Vec::new();
+    let mut at = skip_space(clean, vector + 1);
+    while at < vector_end && clean[at] == '(' {
+        let end = balanced_end(clean, at);
+        if let Some(name) = read_name(clean, skip_space(clean, at + 1)) {
+            spans.push(Span {
+                start: at,
+                end,
+                name,
+            });
+        }
+        at = skip_space(clean, end);
+    }
+    spans
+}
+
+/// The nested functions that start at the bracket `open`, from its head symbol.
+fn spans_at(clean: &[char], open: usize) -> Vec<Span> {
+    let head_start = skip_space(clean, open + 1);
+    let head_end = skip_to_name_stop(clean, head_start);
+    let head: String = clean[head_start..head_end].iter().collect();
+    let named = match head.as_str() {
+        "defn" | "defn-" | "fn" => name_after_head(clean, head_end),
+        "letfn" => return letfn_spans(clean, head_end),
+        _ => None,
+    };
+    named
+        .map(|name| Span {
+            start: open,
+            end: balanced_end(clean, open),
+            name,
+        })
+        .into_iter()
+        .collect()
+}
+
+/// The nested functions of a form, in source order. A list that a quote or a syntax quote starts is
+/// data or a template, so it holds none. The form itself is not one.
+fn nested_spans(clean: &[char]) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut resume = 1;
+    for index in 1..clean.len() {
+        if index < resume || clean[index] != '(' {
+            continue;
+        }
+        if matches!(clean[index - 1], '\'' | '`') {
+            resume = balanced_end(clean, index);
+            continue;
+        }
+        spans.extend(spans_at(clean, index));
+    }
+    spans.sort_by_key(|span| span.start);
+    spans
+}
+
+/// The spans that lie inside `holder` and in no other span inside it. With no holder, the spans
+/// of the whole form.
+fn direct_spans<'s>(spans: &'s [Span], holder: Option<&Span>) -> Vec<&'s Span> {
+    let (lo, hi) = holder.map_or((0, usize::MAX), |h| (h.start, h.end));
+    let mut direct: Vec<&Span> = Vec::new();
+    for span in spans.iter().filter(|s| s.start > lo && s.end <= hi) {
+        if direct.last().is_none_or(|last| span.start >= last.end) {
+            direct.push(span);
+        }
+    }
+    direct
+}
+
+/// Complexity of the form of `holder` (or of the whole `form`) with each direct nested function replaced
+/// by one atom. A nested function is one form for the clauses of the `cond` around it, and its decisions
+/// are not decisions of the form around it.
+fn score(form: &[char], spans: &[Span], holder: Option<&Span>) -> u32 {
+    let (lo, hi) = holder.map_or((0, form.len()), |h| (h.start, h.end));
+    let mut text = String::new();
+    let mut at = lo;
+    for span in direct_spans(spans, holder) {
+        text.extend(&form[at..span.start]);
+        text.push('0');
+        blank_span(span.start + 1, span.end, &mut text);
+        at = span.end;
+    }
+    text.extend(&form[at..hi]);
+    to_u32(cyclomatic_complexity(&text))
+}
+
+/// The dotted names of `spans`: the name of the form, the names of the spans around each, then its own.
+fn dotted_names(root: &str, spans: &[Span]) -> Vec<String> {
+    let mut around: Vec<&Span> = Vec::new();
+    spans
+        .iter()
+        .map(|span| {
+            while around.last().is_some_and(|last| last.end <= span.start) {
+                around.pop();
+            }
+            let mut parts = vec![root];
+            parts.extend(around.iter().map(|a| a.name.as_str()));
+            parts.push(&span.name);
+            around.push(span);
+            parts.join(".")
+        })
+        .collect()
+}
+
+fn line_of(form: &[char], at: usize, first_line: u32) -> u32 {
+    first_line + newlines(&form[..at])
+}
+
+/// The form `name`, then each function nested in it, in source order.
+fn entries_of(form: &[char], name: String, start_line: u32, end_line: u32) -> Vec<Found> {
+    let spans = nested_spans(&chars_of(&without_strings_and_comments(form)));
+    let names = dotted_names(&name, &spans);
+    let nested = spans.iter().zip(names).map(|(span, name)| Found {
+        complexity: score(form, &spans, Some(span)),
+        name,
+        start_line: line_of(form, span.start, start_line),
+        end_line: line_of(form, span.end, start_line),
+        nested: true,
+    });
+    let whole = Found {
+        complexity: score(form, &spans, None),
+        name,
+        start_line,
+        end_line,
+        nested: false,
+    };
+    std::iter::once(whole).chain(nested).collect()
+}
+
 /// Scans the source for top-level forms, tracking parenthesis depth.
 #[derive(Default)]
 struct TopLevelScan {
@@ -437,13 +595,8 @@ impl TopLevelScan {
         let Some(name) = defn_name(form) else {
             return;
         };
-        let text: String = form.iter().collect();
-        self.found.push(Found {
-            name,
-            start_line,
-            end_line,
-            complexity: to_u32(cyclomatic_complexity(&text)),
-        });
+        self.found
+            .extend(entries_of(form, name, start_line, end_line));
     }
 }
 
@@ -523,10 +676,15 @@ fn namespace_from_path(path: &str, source_root: &str) -> String {
 pub fn functions_in_source(source: &str, path: &str, project_root: &str) -> Vec<Function> {
     let namespace =
         declared_namespace(source).unwrap_or_else(|| namespace_from_path(path, project_root));
+    let mut used = HashSet::new();
     extract_functions(source)
         .into_iter()
         .map(|found| Function {
-            name: found.name,
+            name: if found.nested {
+                claim(&mut used, found.name)
+            } else {
+                found.name
+            },
             namespace: namespace.clone(),
             complexity: found.complexity,
             start_line: found.start_line,
@@ -815,6 +973,7 @@ mod tests {
                 start_line: 2,
                 end_line: 2,
                 complexity: 1,
+                nested: false,
             }]
         );
     }
@@ -879,6 +1038,7 @@ mod tests {
                 start_line: 1,
                 end_line: 1,
                 complexity: 1,
+                nested: false,
             }]
         );
     }
@@ -894,12 +1054,14 @@ mod tests {
                     start_line: 1,
                     end_line: 1,
                     complexity: 1,
+                    nested: false,
                 },
                 Found {
                     name: "kept".to_string(),
                     start_line: 2,
                     end_line: 2,
                     complexity: 1,
+                    nested: false,
                 },
             ]
         );
@@ -915,6 +1077,7 @@ mod tests {
                 start_line: 1,
                 end_line: 1,
                 complexity: 1,
+                nested: false,
             }]
         );
     }
@@ -930,12 +1093,14 @@ mod tests {
                     start_line: 1,
                     end_line: 1,
                     complexity: 1,
+                    nested: false,
                 },
                 Found {
                     name: "b".to_string(),
                     start_line: 4,
                     end_line: 4,
                     complexity: 1,
+                    nested: false,
                 },
             ]
         );
@@ -952,12 +1117,14 @@ mod tests {
                     start_line: 1,
                     end_line: 3,
                     complexity: 1,
+                    nested: false,
                 },
                 Found {
                     name: "b".to_string(),
                     start_line: 4,
                     end_line: 4,
                     complexity: 1,
+                    nested: false,
                 },
             ]
         );
@@ -1000,6 +1167,7 @@ mod tests {
                 start_line: 1,
                 end_line: 1,
                 complexity: 0,
+                nested: false,
             }]
         );
     }
@@ -1111,14 +1279,130 @@ mod tests {
                 start_line: 1,
                 end_line: 1,
                 complexity: 1,
+                nested: false,
             },
             Found {
                 name: "real-b".to_string(),
                 start_line: 4,
                 end_line: 4,
                 complexity: 1,
+                nested: false,
             },
         ];
         assert_eq!(extract_functions(source), expected);
+    }
+
+    fn rows(source: &str) -> Vec<(String, u32, u32, u32)> {
+        functions_in_source(source, "src/demo/core.clj", "/proj")
+            .into_iter()
+            .map(|f| (f.name, f.complexity, f.start_line, f.end_line))
+            .collect()
+    }
+
+    fn row(name: &str, complexity: u32, start: u32, end: u32) -> (String, u32, u32, u32) {
+        (name.to_string(), complexity, start, end)
+    }
+
+    const NESTED_CLJ: &str = r#"(ns demo.core)
+
+(defn outer [x]
+  (letfn [(helper [y]
+            (if (pos? y) 1 0))
+          (other [z] z)]
+    (let [f (fn named [v] (when v 1))
+          g (fn [w] (if w 1 0))
+          h #(if % 1 0)]
+      (if x (helper x) (other 1)))))
+"#;
+
+    // CR-31: a letfn binding and a named `fn` are their own entries in the namespace of the file. An
+    // anonymous `fn` and `#(...)` stay inside. The enclosing function keeps its full lines.
+    #[test]
+    fn cr_31_letfn_bindings_and_named_fn_forms_are_their_own_entries() {
+        assert_eq!(
+            rows(NESTED_CLJ),
+            vec![
+                row("outer", 4, 3, 10),
+                row("outer.helper", 2, 4, 5),
+                row("outer.other", 1, 6, 6),
+                row("outer.named", 2, 7, 7),
+            ]
+        );
+        let found = functions_in_source(NESTED_CLJ, "src/demo/core.clj", "/proj");
+        assert!(found.iter().all(|f| f.namespace == "demo.core"));
+    }
+
+    // CR-31: an inner `defn` is an entry. An entry in an entry lists both names. A repeated name takes the
+    // lowest free number, and a name in another function does not count as a repeat.
+    #[test]
+    fn cr_31_inner_defn_nested_names_and_repeats() {
+        let source = r#"(defn outer []
+  (defn inner [x] (if x 1 0))
+  (letfn [(deep [] (fn leaf [] (and 1 2)))]
+    (fn go [] 1)
+    (fn go [] 2)
+    (deep)))
+
+(defn other []
+  (fn go [] 3))
+"#;
+        assert_eq!(
+            rows(source),
+            vec![
+                row("outer", 1, 1, 6),
+                row("outer.inner", 2, 2, 2),
+                row("outer.deep", 1, 3, 3),
+                row("outer.deep.leaf", 2, 3, 3),
+                row("outer.go", 1, 4, 4),
+                row("outer.go#2", 1, 5, 5),
+                row("other", 1, 8, 9),
+                row("other.go", 1, 9, 9),
+            ]
+        );
+    }
+
+    // CR-31: a nested form takes the place of one form in the clauses of a `cond`, so the clause count of
+    // the enclosing function does not change.
+    #[test]
+    fn cr_31_a_nested_entry_counts_as_one_form_in_a_cond() {
+        let source = "(defn outer [a]\n  (cond a (fn f [] 1) :else 2))\n";
+        assert_eq!(
+            rows(source),
+            vec![row("outer", 3, 1, 2), row("outer.f", 1, 2, 2)]
+        );
+    }
+
+    // CR-31: quoted forms, strings, comments, discarded forms, and a form that is no function body make no entry.
+    #[test]
+    fn cr_31_quoted_text_and_top_level_forms_make_no_nested_entry() {
+        let source = r#"(defn outer []
+  '(fn q [] (if x 1 0))
+  `(defn m [] (when x 1))
+  "(fn s [] 1)"
+  ;; (fn c [] 1)
+  #_(fn d [] 1)
+  (fn [] 1)
+  #(+ % 1))
+
+(def top (fn g [] (if x 1 0)))
+(letfn [(h [] 1)] (h))
+(comment (defn c [] 1))
+"#;
+        assert_eq!(rows(source), vec![row("outer", 3, 1, 8)]);
+    }
+
+    // CR-31: a `letfn` with no bracket, a `fn` with metadata before the name, and a binding with no name give
+    // no extra entry or the right one.
+    #[test]
+    fn cr_31_odd_shapes_of_fn_and_letfn() {
+        let source = "(defn outer []\n  (letfn)\n  (fn ^:once once [] 1)\n  (letfn [() (x [] 1)]\n    1)\n  (fn))\n";
+        assert_eq!(
+            rows(source),
+            vec![
+                row("outer", 1, 1, 6),
+                row("outer.once", 1, 3, 3),
+                row("outer.x", 1, 4, 4)
+            ]
+        );
     }
 }

@@ -44,6 +44,13 @@ Orchestrated by `CrapperOrchestrator`. Every Rust file was written by an impleme
 - Updated the doc comment of `java.rs` and the test `cr_11_anonymous_class_methods_do_not_raise_the_complexity_of_the_method_around_them`.
 - Added the fixture `java-nested-functions` (source kept as `Board.java.txt`), the run `fix-java-nested-functions`, the entry `java-nested-functions` in `parity/fixes.toml` (no `approved_by`), the test `fix_java_nested_functions_makes_local_and_anonymous_class_methods_their_own_entries`, PRD CR-32 and AC-43, and the README line. Recorded `parity/recorded/fix-java-nested-functions/` with the port before the change. Same caveat as CR-29. [INFERENCE]
 
+## Nested functions in Clojure (CR-31)
+
+- Wrote the failing tests first in `src/languages/clojure.rs` (five `cr_31_*` tests). I added the field `nested` to `Found` and to each `Found` literal of the old tests first, so the tests compiled. They failed because the reader gave only the top-level row.
+- Changed `src/languages/clojure.rs`: `entries_of` reads the nested functions of each top-level `defn` from the text with strings and comments blanked (`nested_spans`): a `letfn` binding, a named `(fn name [...])`, and an inner `(defn name ...)`. A list that starts after `'` or a backquote holds none. `score` replaces each direct nested function by one atom (`0`) before it counts the decisions, so the clause count of a `cond` around it does not change. `dotted_names` joins the names. `functions_in_source` gives `#N` with `claim`. Reason: the contract. The reader still does not read EDN.
+- Chose: the entry lines of a `letfn` binding are the lines of the binding list. A `letfn` or `fn` at the top level (outside a `defn`) is no entry.
+- Added the fixture `clojure-nested-functions` (source kept as `core.clj.txt`), the run `fix-clojure-nested-functions`, the entry `clojure-nested-functions` in `parity/fixes.toml` (no `approved_by`), the test `fix_clojure_nested_functions_makes_letfn_bindings_and_named_fn_forms_their_own_entries`, PRD CR-31 and AC-42, and the README line. Recorded `parity/recorded/fix-clojure-nested-functions/` with the port before the change. Same caveat as CR-29. [INFERENCE]
+
 ## Method (ub-mode)
 
 1. Make it work: data shape first (`Function`, `Entry`), tests ported from the Python tests before code, smallest change.

@@ -373,6 +373,18 @@ fn fix_java_nested_functions_makes_local_and_anonymous_class_methods_their_own_e
     });
 }
 
+// fix: clojure-nested-functions (CR-31, AC-42). A letfn binding and a named fn form are their own rows,
+// and their decision points leave the defn around them. The recording is the output of the port before CR-31.
+#[test]
+fn fix_clojure_nested_functions_makes_letfn_bindings_and_named_fn_forms_their_own_entries() {
+    check("clojure-nested-functions", |out| {
+        out.code == 0
+            && namespace_and_cc(out, "total") == Some(("demo.nested", "2"))
+            && namespace_and_cc(out, "total.positive") == Some(("demo.nested", "2"))
+            && namespace_and_cc(out, "total.named") == Some(("demo.nested", "2"))
+    });
+}
+
 // fix: jacoco-doctype-subset (CR-24, AC-33). A DOCTYPE with an internal subset gives 75.0 for place.
 #[test]
 fn fix_jacoco_doctype_subset_reads_a_report_with_an_internal_subset() {

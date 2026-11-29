@@ -1,0 +1,3 @@
+{:entries [
+  {:name "total", :namespace "demo.nested", :complexity 4, :coverage nil, :crap nil}
+]}
