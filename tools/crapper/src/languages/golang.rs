@@ -82,8 +82,12 @@ fn bound_name<'d>(data: &'d [u8], literal: Node) -> Option<&'d str> {
         .filter(|name| *name != "_")
 }
 
+/// The named children of `node` that are not comments. A comment between the items of a list
+/// must not move the pairing of a name with its value.
 fn named_children(node: Node) -> impl Iterator<Item = Node> {
-    (0..node.named_child_count()).filter_map(move |index| node.named_child(index))
+    (0..node.named_child_count())
+        .filter_map(move |index| node.named_child(index))
+        .filter(|child| child.kind() != "comment")
 }
 
 /// The names that one enclosing function, method, or bound literal gives to a nested name, outermost first.
@@ -436,5 +440,45 @@ func Outer() {
 }
 ";
         assert_eq!(named(source), vec![("Outer".to_string(), 3)]);
+    }
+
+    // CR-33: a comment inside a declaration does not move the pairing of a name with its literal.
+    // The comment can stand in the list of names or in the list of values, and a blank name keeps
+    // its place.
+    #[test]
+    fn cr_33_a_comment_in_a_multiline_list_does_not_shift_the_names() {
+        let source = "package sample
+
+func Outer() {
+	a, b := func() int { if true {} return 1 }, // first
+		// second follows
+		func() int { return 2 }
+	var c, d = func() int { return 3 },
+		/* note */ func() int { return 4 }
+	_, e := func() {}, func() int { return 5 }
+	f, // one
+		g := func() int { return 6 }, func() int { return 7 }
+	a()
+	b()
+	c()
+	d()
+	e()
+	f()
+	g()
+}
+";
+        assert_eq!(
+            named(source),
+            vec![
+                ("Outer".to_string(), 1),
+                ("Outer.a".to_string(), 2),
+                ("Outer.b".to_string(), 1),
+                ("Outer.c".to_string(), 1),
+                ("Outer.d".to_string(), 1),
+                ("Outer.e".to_string(), 1),
+                ("Outer.f".to_string(), 1),
+                ("Outer.g".to_string(), 1),
+            ]
+        );
     }
 }
