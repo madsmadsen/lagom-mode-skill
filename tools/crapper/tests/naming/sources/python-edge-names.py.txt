@@ -1,0 +1,52 @@
+import functools
+
+
+def decorated(fn):
+    @functools.wraps(fn)
+    def wrapper(*args):
+        def inner_wrapper():
+            return fn(*args)
+
+        return inner_wrapper
+
+    return wrapper
+
+
+class Box:
+    @property
+    def size(self):
+        def compute():
+            return 1
+
+        return compute()
+
+    @staticmethod
+    def make():
+        class Local:
+            def method(self):
+                def deeper():
+                    return 2
+
+                return deeper
+
+        return Local
+
+
+if True:
+    def conditional():
+        def nested():
+            return 1
+
+        return nested
+else:
+    def conditional():
+        return 0
+
+try:
+    def guarded():
+        def nested():
+            return 2
+
+        return nested
+except Exception:
+    pass

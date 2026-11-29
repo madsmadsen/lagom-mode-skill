@@ -1,0 +1,4 @@
+class Board {
+  Object field = (Runnable) () -> new Object() { void v() { } };
+  void f() { Runnable r = () -> new Object() { void g() { if (true) { } } }; }
+}

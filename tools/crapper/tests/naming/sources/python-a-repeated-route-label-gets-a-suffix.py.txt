@@ -1,0 +1,9 @@
+
+def build(router):
+    @router.get("/users")
+    def first():
+        return 1
+
+    @router.get("/users")
+    def second():
+        return 1

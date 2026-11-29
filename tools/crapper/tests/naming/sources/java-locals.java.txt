@@ -1,0 +1,108 @@
+package demo.pkg;
+
+import java.util.function.Supplier;
+
+public class Board {
+    private final Object field = new Object() {
+        int inField() {
+            return 1;
+        }
+    };
+
+    private Supplier<Integer> lambdaField = () -> 2;
+
+    static {
+        Object o = new Object() {
+            int inStatic() {
+                return 3;
+            }
+        };
+    }
+
+    Board() {
+        class InCtor {
+            int made() {
+                return 4;
+            }
+        }
+    }
+
+    int run(int a) {
+        class Local {
+            int step() {
+                return 5;
+            }
+
+            int step(int b) {
+                class Deeper {
+                    int leaf() {
+                        return 6;
+                    }
+                }
+                return b;
+            }
+        }
+        Object p = new Object() {
+            int step() {
+                return 7;
+            }
+        };
+        Object q = new Object() {
+            int step() {
+                return 8;
+            }
+        };
+        Supplier<Object> s = () -> new Object() {
+            int inLambda() {
+                return 9;
+            }
+        };
+        return a;
+    }
+
+    int run(String a) {
+        class Local {
+            int step() {
+                return 10;
+            }
+        }
+        return 1;
+    }
+
+    static class Nested {
+        int run() {
+            return 11;
+        }
+
+        class Deep {
+            int run() {
+                return 12;
+            }
+        }
+    }
+
+    enum Kind {
+        ONE {
+            int value() {
+                return 13;
+            }
+        },
+        TWO;
+
+        int value() {
+            return 0;
+        }
+    }
+
+    interface Greeter {
+        default String greet() {
+            return "hi";
+        }
+    }
+
+    record Point(int x, int y) {
+        int sum() {
+            return x + y;
+        }
+    }
+}

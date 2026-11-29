@@ -1,0 +1,50 @@
+package calc
+
+type Stack[T any] struct{ items []T }
+
+type Plain struct{}
+
+func (s *Stack[T]) Push(v T) {
+	helper := func(x T) T { return x }
+	s.items = append(s.items, helper(v))
+}
+
+func (p Plain) Run() {
+	helper := func() int { return 1 }
+	helper()
+	helper2 := func() int { return 2 }
+	helper2()
+}
+
+func (p *Plain) Other() {
+	helper := func() int { return 3 }
+	helper()
+	go func() {}()
+	defer func() {}()
+}
+
+func Outer() {
+	helper := func() int { return 4 }
+	helper = func() int { return 5 }
+	var other = func() int {
+		deep := func() int { return 6 }
+		return deep()
+	}
+	a, b := func() int { return 7 }, func() int { return 8 }
+	_ = other
+	_, _, _ = helper, a, b
+}
+
+func Another() {
+	helper := func() int { return 9 }
+	helper()
+}
+
+func Outer() {
+}
+
+var topLevel = func() int { return 10 }
+
+var (
+	grouped = func() int { return 11 }
+)

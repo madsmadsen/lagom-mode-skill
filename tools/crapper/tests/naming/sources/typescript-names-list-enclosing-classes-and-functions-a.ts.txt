@@ -1,0 +1,17 @@
+
+export class Box {
+  open(flag: boolean) {
+    function helper(x: number) {
+      const leaf = () => (x ? 1 : 0);
+      return leaf();
+    }
+    if (flag) {
+      function helper() { return 1; }
+    }
+    return helper(1);
+  }
+}
+const top = () => {
+  function deep() { return 1; }
+  return deep();
+};

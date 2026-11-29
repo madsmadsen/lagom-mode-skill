@@ -2,24 +2,30 @@
 // SPDX-License-Identifier: MIT
 //! AC-31 (MU-9, MU-31, MU-32, MU-33): `mutator --lines` and `crapper --lines` name the same function.
 //!
-//! `tests/naming/expected.txt` holds one block for each source in `tests/naming/sources/`. The
-//! rows of a block are the entries that the crapper scanner gives for that source: name,
-//! namespace, first line, and last line. CR-8 gives the names and namespaces of the entries, CR-22
-//! the route labels of Python, and CR-28 to CR-33 the nested entries of the six languages. The
-//! sources are the fixtures of CR-28 to CR-33, the sources of the unit tests of the crapper
-//! language readers, and cases for repeated names, route labels, anonymous callbacks, trait
-//! impls, local and anonymous Java classes, and Go methods. The port does not depend on crapper.
-//! The rows are data, made by running the `functions_in_file` of crapper on each block header.
+//! Both crates keep the same corpus in `tests/naming/`: the file `expected.txt` and the directory
+//! `sources/`. The two copies are byte for byte the same, and `crapper` checks its copy against its own
+//! scanner in `tools/crapper/tests/naming_parity.rs`. `crapper` is the reference, and it makes the rows.
+//! No crate depends on the other. `ci/naming-corpus.sh` checks and syncs the two copies.
+//!
+//! `expected.txt` holds one block for each source in `tests/naming/sources/`. The rows of a block are
+//! the entries that the crapper scanner gives for that source: name, namespace, first line, and last
+//! line. CR-8 gives the names and namespaces of the entries, CR-22 the route labels of Python, CR-28 to
+//! CR-33 the nested entries of the six languages, and CR-34 the hidden forms of Clojure. The sources are
+//! the fixtures of CR-28 to CR-33, the sources of the unit tests of the crapper language readers, and
+//! cases for repeated names, route labels, anonymous callbacks, trait impls, local and anonymous Java
+//! classes, Go methods, top-level names that a nested name would take, hidden forms, and test code in a
+//! production Rust function.
 //!
 //! A block header is `== <source file> <path> <root> [cargo=<package> | gomod=<module>]`. The path
 //! is the project-relative path of the file. The root is `-` for no root, `@tmp` for a temporary
 //! project root that holds a `Cargo.toml` or a `go.mod`, or a literal root. A row has tabs
-//! between its fields.
+//! between its fields. To add a case or to make the rows again, read `ci/naming-corpus.sh`.
 
 use mutator::functions::functions_in_file;
 use mutator::model::Language;
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 struct Case {
     file: String,
@@ -29,7 +35,7 @@ struct Case {
     rows: Vec<String>,
 }
 
-fn data_dir() -> std::path::PathBuf {
+fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/naming")
 }
 
@@ -173,4 +179,70 @@ fn mu_33_ac_31_java_names_the_same_functions_as_crapper() {
 #[test]
 fn mu_33_ac_31_go_names_the_same_functions_as_crapper() {
     check(Language::Go);
+}
+
+fn source_files() -> BTreeSet<String> {
+    fs::read_dir(data_dir().join("sources"))
+        .expect("sources directory")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+// AC-31 (MU-33): each source file on disk has a block in `expected.txt`, and each block has a source
+// file. A file that no block lists is never checked, so it is an error.
+#[test]
+fn mu_33_ac_31_the_sources_on_disk_are_the_sources_in_the_expected_file() {
+    let listed: Vec<String> = cases().into_iter().map(|case| case.file).collect();
+    let unique: BTreeSet<String> = listed.iter().cloned().collect();
+    assert_eq!(unique.len(), listed.len(), "a source has two blocks");
+    let on_disk = source_files();
+    let unlisted: Vec<&String> = on_disk.difference(&unique).collect();
+    let missing: Vec<&String> = unique.difference(&on_disk).collect();
+    assert!(
+        unlisted.is_empty() && missing.is_empty(),
+        "sources with no block: {unlisted:?}\nblocks with no source: {missing:?}"
+    );
+}
+
+/// Every file below `dir`, as a path relative to `dir` and the bytes of the file.
+fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        for entry in fs::read_dir(&current).expect("read dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let name = path.strip_prefix(dir).expect("below dir");
+                found.push((
+                    name.to_string_lossy().into_owned(),
+                    fs::read(&path).expect("read file"),
+                ));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+// AC-31 (MU-33): when the `crapper` crate sits beside this one, its copy of the corpus is byte for byte
+// the same. The test reads files only. This crate does not depend on `crapper`. `ci/naming-corpus.sh
+// check` makes the same check outside of cargo. A crate that is alone has nothing to compare.
+#[test]
+fn mu_33_ac_31_the_copy_of_the_corpus_in_crapper_is_identical() {
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crapper/tests/naming");
+    if !reference.is_dir() {
+        return;
+    }
+    assert!(
+        tree(&data_dir()) == tree(&reference),
+        "tools/mutator/tests/naming differs from tools/crapper/tests/naming. Run ci/naming-corpus.sh sync."
+    );
 }

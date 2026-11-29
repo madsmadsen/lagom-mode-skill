@@ -146,8 +146,17 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    method of a top-level object literal, a class field that holds a function, and an unnamed
    `export default` function are entries, and a function that only anonymous callbacks enclose is
    not. In Go, a literal at package level is not an entry. In Rust, a comment between `#[test]`
-   and the function keeps the function out as test code. In Clojure, a `comment` list and a
-   `(quote ...)` list are ordinary lists. The original has none of these rules.
+   and the function keeps the function out as test code. In Clojure, a function in a hidden form
+   is not an entry: the form after a quote or a syntax quote, a `(quote ...)` list, a `(comment ...)`
+   list, and a form that `#_` discards. A nested Clojure function never takes the name of a top-level
+   `defn`. It gets `#2` or the next free number. The original has none of these rules. The
+   sources and the expected rows of the test `tests/naming_parity.rs` are the same files in
+   `tools/crapper/tests/naming/`. `ci/naming-corpus.sh check` compares the two copies, and
+   `ci/naming-corpus.sh sync` copies the corpus from `crapper`.
+15. `rust-nested-test-code-no-sites` (MU-26, MU-31). A `#[test]` function, a `#[cfg(test)]`
+   function, or a `#[cfg(test)]` module inside a production Rust function gives no site. The
+   production function keeps only its own sites. The original gives them to the production
+   function.
 
 ## Coverage installs and the network
 

@@ -1,0 +1,1 @@
+class Board { void f() { new java.util.ArrayList<>() { void g() { } }; } }

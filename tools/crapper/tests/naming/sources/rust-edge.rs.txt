@@ -1,0 +1,56 @@
+mod outer_mod {
+    fn outer() {
+        mod inner_mod {
+            fn deep() {
+                fn deeper() {}
+            }
+        }
+        const C: () = {
+            fn in_const() {}
+        };
+    }
+}
+
+#[test]
+fn checked() {
+    struct S;
+    impl S {
+        fn method() {}
+    }
+    fn helper() {}
+}
+
+#[test]
+// a note
+fn commented() {
+    fn helper() {}
+}
+
+trait Tr {
+    fn d() {
+        fn n() {}
+    }
+}
+
+fn holder() {
+    trait Local {
+        fn d() {
+            fn n() {}
+        }
+    }
+    struct Thing;
+    impl Local for Thing {
+        fn d() {
+            fn n() {}
+        }
+    }
+    fn n() {}
+}
+
+fn dup() {
+    fn n() {}
+}
+
+fn dup() {
+    fn n() {}
+}

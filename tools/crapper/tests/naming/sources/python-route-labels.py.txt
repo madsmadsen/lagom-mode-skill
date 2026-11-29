@@ -1,0 +1,77 @@
+from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/top")
+def top():
+    return 1
+
+
+class Service:
+    def setup(self, app):
+        @app.get("/svc/{id}")
+        def handler(id):
+            return id
+
+        @app.route("/svc", methods=["post", "put"])
+        def writer():
+            return 1
+
+        @app.route("/svc", methods=["post", "put"])
+        def writer():
+            return 2
+
+        @app.websocket("/ws")
+        async def sock():
+            return 3
+
+        @app.get(f"/dyn/{self}")
+        def dynamic():
+            return 4
+
+        @app.get("relative")
+        def relative():
+            return 5
+
+        @app.get(PATH)
+        def by_name():
+            return 6
+
+        @app.get(path="/kw")
+        def by_keyword():
+            return 7
+
+        @app.get("")
+        def empty():
+            return 8
+
+
+def GET():
+    @app.get("/x")
+    def inner():
+        return 1
+
+    def helper():
+        @app.get("/x")
+        def again():
+            return 2
+
+        return again
+
+    return inner, helper
+
+
+def clash(app):
+    @app.get("", name="x")
+    def a():
+        return 1
+
+    @app.get("")
+    def b():
+        return 2
+
+    def GET():
+        return 3
+
+    return a, b

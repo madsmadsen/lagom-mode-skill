@@ -1,0 +1,17 @@
+
+export function mount(app) {
+  app.get("/users", (req, res) => {
+    function pick(x) {
+      if (x) return 1;
+      return 0;
+    }
+    return pick(req.id);
+  });
+}
+app.get("/top", (req, res) => {
+  function stay(x) {
+    if (x) return 1;
+    return 0;
+  }
+  return stay(req.id);
+});

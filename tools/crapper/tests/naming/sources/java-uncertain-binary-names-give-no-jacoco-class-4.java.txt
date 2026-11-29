@@ -1,0 +1,1 @@
+class Board { Object o = new Object() { void f() { class L { void m() { } } } }; }

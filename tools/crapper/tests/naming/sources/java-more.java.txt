@@ -1,0 +1,56 @@
+import java.util.function.Supplier;
+
+class Outer {
+    Supplier<Object> field = () -> new Object() {
+        int inFieldLambda() {
+            return 1;
+        }
+    };
+
+    void run() {
+        Runnable r = () -> {
+            class InLambda {
+                void act() {}
+            }
+        };
+        new Thread(new Runnable() {
+            public void run() {
+                new Object() {
+                    void deeper() {}
+                };
+            }
+        }).start();
+    }
+
+    class Inner {
+        void run() {
+            class Local {
+                void run() {}
+            }
+        }
+    }
+
+    void run(int x) {
+        class Local {
+            void run() {}
+        }
+    }
+}
+
+interface Api {
+    default void go() {
+        Object o = new Object() {
+            void go() {}
+        };
+    }
+}
+
+enum Mode {
+    A, B;
+
+    void apply() {
+        Runnable r = new Runnable() {
+            public void run() {}
+        };
+    }
+}

@@ -1,0 +1,5 @@
+fn keep() {}
+mod tests {
+    fn hidden() {}
+}
+fn neighbor() {}

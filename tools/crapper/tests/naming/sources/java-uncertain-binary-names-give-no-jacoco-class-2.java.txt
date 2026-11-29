@@ -1,0 +1,1 @@
+class Board { enum E { A { void h() { } }; void f() { class L { void m() { } } } } }

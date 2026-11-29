@@ -1,0 +1,8 @@
+fn keep() {}
+#[cfg(test)]
+mod unit_tests {
+    #[test]
+    fn b() { if true {} }
+    fn helper() {}
+    mod inner { fn deep() {} }
+}

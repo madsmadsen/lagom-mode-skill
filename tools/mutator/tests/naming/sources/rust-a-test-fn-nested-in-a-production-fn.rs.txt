@@ -1,0 +1,20 @@
+pub fn prod(a: bool) -> bool {
+    #[cfg(test)]
+    fn helper() -> bool {
+        true
+    }
+    #[test]
+    fn check() {
+        if true {}
+    }
+    #[cfg(test)]
+    mod inner_tests {
+        fn deep() -> bool {
+            true
+        }
+    }
+    fn kept() -> bool {
+        false
+    }
+    a && kept()
+}

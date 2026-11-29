@@ -1,0 +1,26 @@
+
+impl Widget {
+    pub fn run(&self, a: bool) -> i32 {
+        fn helper(x: i32) -> i32 {
+            if x > 0 && x < 9 { 1 } else { 0 }
+        }
+        let add = |y: i32| if y > 0 { y } else { 0 };
+        if a { helper(1) } else { add(2) }
+    }
+}
+
+fn outer(a: bool) -> i32 {
+    fn inner(x: i32) -> i32 {
+        fn leaf() -> i32 {
+            for _ in 0..3 {}
+            1
+        }
+        if x > 0 { leaf() } else { 0 }
+    }
+    if a {
+        fn inner(z: i32) -> i32 { z }
+        inner(2)
+    } else {
+        inner(1)
+    }
+}
