@@ -437,10 +437,9 @@ fn letfn_spans(clean: &[char], head_end: usize) -> Vec<Span> {
     if clean.get(vector) != Some(&'[') {
         return Vec::new();
     }
-    let vector_end = balanced_end(clean, vector);
     let mut spans = Vec::new();
     let mut at = skip_space(clean, vector + 1);
-    while at < vector_end && clean[at] == '(' {
+    while clean.get(at) == Some(&'(') {
         let end = balanced_end(clean, at);
         if let Some(name) = read_name(clean, skip_space(clean, at + 1)) {
             spans.push(Span {
@@ -474,31 +473,35 @@ fn spans_at(clean: &[char], open: usize) -> Vec<Span> {
         .collect()
 }
 
-/// The nested functions of a form, in source order. A list that a quote or a syntax quote starts is
-/// data or a template, so it holds none. The form itself is not one.
+/// The functions of a form, in source order: the form itself, then each function nested in it. A list
+/// that a quote or a syntax quote starts is data or a template, so it holds none.
 fn nested_spans(clean: &[char]) -> Vec<Span> {
     let mut spans = Vec::new();
-    let mut resume = 1;
-    for index in 1..clean.len() {
-        if index < resume || clean[index] != '(' {
-            continue;
+    let mut index = 0;
+    while index < clean.len() {
+        if clean[index] != '(' {
+            index += 1;
+        } else if matches!(
+            index.checked_sub(1).map(|before| clean[before]),
+            Some('\'' | '`')
+        ) {
+            index = balanced_end(clean, index);
+        } else {
+            spans.extend(spans_at(clean, index));
+            index += 1;
         }
-        if matches!(clean[index - 1], '\'' | '`') {
-            resume = balanced_end(clean, index);
-            continue;
-        }
-        spans.extend(spans_at(clean, index));
     }
     spans.sort_by_key(|span| span.start);
     spans
 }
 
-/// The spans that lie inside `holder` and in no other span inside it. With no holder, the spans
-/// of the whole form.
-fn direct_spans<'s>(spans: &'s [Span], holder: Option<&Span>) -> Vec<&'s Span> {
-    let (lo, hi) = holder.map_or((0, usize::MAX), |h| (h.start, h.end));
+/// The spans that start inside `holder` and in no other span inside it.
+fn direct_spans<'s>(spans: &'s [Span], holder: &Span) -> Vec<&'s Span> {
     let mut direct: Vec<&Span> = Vec::new();
-    for span in spans.iter().filter(|s| s.start > lo && s.end <= hi) {
+    for span in spans
+        .iter()
+        .filter(|s| s.start > holder.start && s.start < holder.end)
+    {
         if direct.last().is_none_or(|last| span.start >= last.end) {
             direct.push(span);
         }
@@ -506,25 +509,23 @@ fn direct_spans<'s>(spans: &'s [Span], holder: Option<&Span>) -> Vec<&'s Span> {
     direct
 }
 
-/// Complexity of the form of `holder` (or of the whole `form`) with each direct nested function replaced
-/// by one atom. A nested function is one form for the clauses of the `cond` around it, and its decisions
-/// are not decisions of the form around it.
-fn score(form: &[char], spans: &[Span], holder: Option<&Span>) -> u32 {
-    let (lo, hi) = holder.map_or((0, form.len()), |h| (h.start, h.end));
+/// Complexity of the form of `holder` with each direct nested function replaced by one atom. A nested
+/// function is one form for the clauses of the `cond` around it, and its decisions are not decisions of
+/// the form around it.
+fn score(form: &[char], spans: &[Span], holder: &Span) -> u32 {
     let mut text = String::new();
-    let mut at = lo;
+    let mut at = holder.start;
     for span in direct_spans(spans, holder) {
         text.extend(&form[at..span.start]);
-        text.push('0');
-        blank_span(span.start + 1, span.end, &mut text);
+        text.push_str("0 ");
         at = span.end;
     }
-    text.extend(&form[at..hi]);
+    text.extend(&form[at..holder.end]);
     to_u32(cyclomatic_complexity(&text))
 }
 
-/// The dotted names of `spans`: the name of the form, the names of the spans around each, then its own.
-fn dotted_names(root: &str, spans: &[Span]) -> Vec<String> {
+/// The dotted name of each span: the names of the spans around it, outermost first, then its own.
+fn dotted_names(spans: &[Span]) -> Vec<String> {
     let mut around: Vec<&Span> = Vec::new();
     spans
         .iter()
@@ -532,11 +533,9 @@ fn dotted_names(root: &str, spans: &[Span]) -> Vec<String> {
             while around.last().is_some_and(|last| last.end <= span.start) {
                 around.pop();
             }
-            let mut parts = vec![root];
-            parts.extend(around.iter().map(|a| a.name.as_str()));
-            parts.push(&span.name);
             around.push(span);
-            parts.join(".")
+            let names: Vec<&str> = around.iter().map(|a| a.name.as_str()).collect();
+            names.join(".")
         })
         .collect()
 }
@@ -545,25 +544,21 @@ fn line_of(form: &[char], at: usize, first_line: u32) -> u32 {
     first_line + newlines(&form[..at])
 }
 
-/// The form `name`, then each function nested in it, in source order.
-fn entries_of(form: &[char], name: String, start_line: u32, end_line: u32) -> Vec<Found> {
+/// The form of a top-level `defn`, then each function nested in it, in source order.
+fn entries_of(form: &[char], start_line: u32) -> Vec<Found> {
     let spans = nested_spans(&chars_of(&without_strings_and_comments(form)));
-    let names = dotted_names(&name, &spans);
-    let nested = spans.iter().zip(names).map(|(span, name)| Found {
-        complexity: score(form, &spans, Some(span)),
-        name,
-        start_line: line_of(form, span.start, start_line),
-        end_line: line_of(form, span.end, start_line),
-        nested: true,
-    });
-    let whole = Found {
-        complexity: score(form, &spans, None),
-        name,
-        start_line,
-        end_line,
-        nested: false,
-    };
-    std::iter::once(whole).chain(nested).collect()
+    dotted_names(&spans)
+        .into_iter()
+        .zip(&spans)
+        .enumerate()
+        .map(|(index, (name, span))| Found {
+            complexity: score(form, &spans, span),
+            name,
+            start_line: line_of(form, span.start, start_line),
+            end_line: line_of(form, span.end, start_line),
+            nested: index > 0,
+        })
+        .collect()
 }
 
 /// Scans the source for top-level forms, tracking parenthesis depth.
@@ -582,21 +577,19 @@ impl TopLevelScan {
         self.depth += 1;
     }
 
-    fn close_paren(&mut self, source: &[char], index: usize, line: u32) {
+    fn close_paren(&mut self, source: &[char], index: usize) {
         if self.depth == 1 {
             if let Some((start, start_line)) = self.open.take() {
-                self.remember(&source[start..=index], start_line, line);
+                self.remember(&source[start..=index], start_line);
             }
         }
         self.depth = self.depth.saturating_sub(1);
     }
 
-    fn remember(&mut self, form: &[char], start_line: u32, end_line: u32) {
-        let Some(name) = defn_name(form) else {
-            return;
-        };
-        self.found
-            .extend(entries_of(form, name, start_line, end_line));
+    fn remember(&mut self, form: &[char], start_line: u32) {
+        if defn_name(form).is_some() {
+            self.found.extend(entries_of(form, start_line));
+        }
     }
 }
 
@@ -615,7 +608,7 @@ fn extract_top_level_defns(source: &[char]) -> Vec<Found> {
         }
         match source[index] {
             '(' => scan.open_paren(index, line),
-            ')' => scan.close_paren(source, index, line),
+            ')' => scan.close_paren(source, index),
             '\n' => line += 1,
             _ => {}
         }
@@ -1369,6 +1362,52 @@ mod tests {
         assert_eq!(
             rows(source),
             vec![row("outer", 3, 1, 2), row("outer.f", 1, 2, 2)]
+        );
+    }
+
+    // CR-31: functions that touch each other are separate: the second is no child of the first, and its
+    // decisions leave the function around them. Two top-level forms with one name keep the name.
+    #[test]
+    fn cr_31_adjacent_nested_functions_are_siblings() {
+        let source = "(defn outer []\n  [(fn a [] 1)(fn b [] (if x 1 0))])\n(defn outer [] 2)\n";
+        assert_eq!(
+            rows(source),
+            vec![
+                row("outer", 1, 1, 2),
+                row("outer.a", 1, 2, 2),
+                row("outer.b", 2, 2, 2),
+                row("outer", 1, 3, 3),
+            ]
+        );
+    }
+
+    // CR-31: letfn bindings come in source order with the functions inside them, and a quoted list holds no
+    // function at any depth.
+    #[test]
+    fn cr_31_letfn_bindings_keep_source_order_and_quotes_hide_inner_functions() {
+        let source = "(defn outer []\n  (letfn [(a [] (fn x [] 1))\n          (b [] 2)]\n    '(list (fn q [] 1))\n    (a)))\n";
+        assert_eq!(
+            rows(source),
+            vec![
+                row("outer", 1, 1, 5),
+                row("outer.a", 1, 2, 2),
+                row("outer.a.x", 1, 2, 2),
+                row("outer.b", 1, 3, 3),
+            ]
+        );
+    }
+
+    // CR-31: the first nested function of a form takes the number too when its name repeats.
+    #[test]
+    fn cr_31_the_first_nested_function_can_repeat_a_name() {
+        let source = "(defn a [] (fn go [] 1) (fn go [] 2))\n";
+        assert_eq!(
+            rows(source),
+            vec![
+                row("a", 1, 1, 1),
+                row("a.go", 1, 1, 1),
+                row("a.go#2", 1, 1, 1)
+            ]
         );
     }
 

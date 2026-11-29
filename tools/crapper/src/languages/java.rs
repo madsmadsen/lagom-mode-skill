@@ -222,10 +222,10 @@ fn in_source_order(root: Node) -> bool {
     !descendants(root).into_iter().any(|node| match node.kind() {
         "lambda_expression" => true,
         "enum_constant" => child_of_type(node, &["class_body"]).is_some(),
-        "object_creation_expression" => node.child_by_field_name("type").is_some_and(|t| {
-            t.kind() == "generic_type"
-                && child_of_type(t, &["type_arguments"]).is_some_and(|a| a.named_child_count() == 0)
-        }),
+        "object_creation_expression" => node
+            .child_by_field_name("type")
+            .and_then(|t| child_of_type(t, &["type_arguments"]))
+            .is_some_and(|arguments| arguments.named_child_count() == 0),
         _ => false,
     })
 }
@@ -630,6 +630,14 @@ class Board {
             assert!(last.1.contains('.'), "{rows:?}");
             assert_eq!(last.3, None, "{rows:?}");
         }
+    }
+
+    // CR-32: an anonymous class with explicit type arguments keeps the binary name.
+    #[test]
+    fn cr_32_explicit_type_arguments_keep_the_jacoco_class() {
+        let source = "package demo.pkg;\nclass Board { void f() { new java.util.ArrayList<String>() { void g() { } }; } }\n";
+        let rows = nested_rows(source);
+        assert_eq!(rows[1].3.as_deref(), Some("demo.pkg.Board$1"));
     }
 
     // CR-32: a method in an anonymous class in a lambda in a method is an entry. A method in a lambda in a

@@ -128,6 +128,33 @@ fn function_complexity(data: &[u8], node: Node) -> u32 {
     })
 }
 
+/// The name and the namespace of a function, a method, or a bound function literal.
+fn identity(
+    data: &[u8],
+    node: Node,
+    package_ns: &str,
+    used: &mut HashSet<String>,
+) -> Option<(String, String)> {
+    match node.kind() {
+        "function_declaration" => Some((
+            named_child_text(data, node, "identifier")?.to_string(),
+            package_ns.to_string(),
+        )),
+        "method_declaration" => {
+            let receiver = receiver_type(data, node)?;
+            Some((
+                named_child_text(data, node, "field_identifier")?.to_string(),
+                format!("{package_ns}.{receiver}"),
+            ))
+        }
+        "func_literal" => Some((
+            claim(used, lexical_name(data, node)?),
+            package_ns.to_string(),
+        )),
+        _ => None,
+    }
+}
+
 fn function_entry(
     data: &[u8],
     node: Node,
@@ -135,27 +162,8 @@ fn function_entry(
     path: &str,
     used: &mut HashSet<String>,
 ) -> Option<Function> {
-    let (name, namespace) = match node.kind() {
-        "function_declaration" => (
-            named_child_text(data, node, "identifier")?.to_string(),
-            package_ns.to_string(),
-        ),
-        "method_declaration" => {
-            let receiver = receiver_type(data, node)?;
-            (
-                named_child_text(data, node, "field_identifier")?.to_string(),
-                format!("{package_ns}.{receiver}"),
-            )
-        }
-        "func_literal" => (
-            claim(used, lexical_name(data, node)?),
-            package_ns.to_string(),
-        ),
-        _ => return None,
-    };
-    if node.kind() != "func_literal" {
-        child_of_type(node, &["block"])?;
-    }
+    let (name, namespace) = identity(data, node, package_ns, used)?;
+    child_of_type(node, &["block"])?;
     Some(Function {
         name,
         namespace,
