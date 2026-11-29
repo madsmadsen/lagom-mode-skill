@@ -584,4 +584,11 @@ trait Shape {
             ]
         );
     }
+
+    #[test]
+    // MU-31: a block that no fn encloses, such as an associated const in an impl, makes no entry
+    fn mu_31_rust_fn_in_a_block_outside_any_fn_is_not_an_entry() {
+        let source = "struct S;\nimpl S {\n    const C: i32 = {\n        fn helper() -> i32 { 1 }\n        helper()\n    };\n}\n";
+        assert!(in_lib(source).is_empty());
+    }
 }
