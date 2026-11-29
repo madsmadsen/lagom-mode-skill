@@ -49,3 +49,4 @@ The approved differences from the original are listed in `parity/fixes.toml`. Ea
 - CR-25: In Rust, test code is left out. A function in a `#[cfg(test)]` module, or a function with `#[test]` or `#[cfg(test)]`, is not scored.
 - CR-26: The option `--lines <n,n,...>` scores only the functions that hold the listed lines.
 - CR-27: The `Languages:` line names `javascript` for `.js`, `.jsx`, `.mjs`, and `.cjs` files. The original names `typescript` for them. The snapshot does not change.
+- CR-28 and CR-29: In Python and in Rust, a named function inside another function is its own entry, for example `decorate.patched` and `Widget.run.helper`. The original leaves it inside the enclosing function. These entries wait for approval in `parity/fixes.toml`.

@@ -8,6 +8,15 @@ Orchestrated by `CrapperOrchestrator`. Every Rust file was written by an impleme
 - Route labels are assigned before lexical names, so a route handler keeps its historical label in both declaration orders. The patch has three CR-22 collision tests for this.
 - Added the fixture `python-nested-functions` and the entry `python-nested-functions` in `parity/fixes.toml`. The entry has no `approved_by` and stays pending until Mads Madsen approves it. AC-24 refuses the entry until then.
 
+## Nested functions in Rust (CR-29)
+
+- Context: Mads Madsen asked for one contract in every language and tool. A named function declared in a function body is its own entry. Its name lists the enclosing functions and types. Its decision points leave the enclosing function. A repeated name gets `#2`, `#3`. This unit does Rust. The other languages follow in CR-30 to CR-33.
+- Wrote the failing tests first in `src/languages/rust.rs`. They failed on their assertions: for example the left side held `("demo", "outer", 2)` and no `outer.inner` row, and `cr_29_a_nested_fn_has_its_own_lines_and_the_outer_range_still_holds_them` found two rows where it expected six.
+- Changed `src/languages/rust.rs`: `record_function` now takes the nested `fn` item of a function body as an entry. `lexical_name` joins the names of the enclosing functions, `impl` types, and traits. `claim` gives the `#N` suffix. `function_complexity` skips the `fn` items that sit in a block, so their decisions leave the enclosing function. A function that no function encloses (a `const` block) and a function nested in test code (CR-25) are not entries. Reason: the contract in the task, and CR-25 still applies.
+- Updated the existing unit test `cr_8_cr_11_functions_methods_and_skipped_tests`, because `outer` is now CC 1 and `outer.inner` is its own row.
+- Added the fixture `rust-nested-functions`, the run `fix-rust-nested-functions`, the entry `rust-nested-functions` in `parity/fixes.toml` (no `approved_by`), the test `fix_rust_nested_functions_makes_nested_fn_items_their_own_entries`, PRD CR-29 and AC-40.
+- Recorded `parity/recorded/fix-rust-nested-functions/` with the port before the change (`/tmp/crapper-base-nested`, built from commit 4beb7cd). Caveat as for CR-27: the original could not run here, so the recording is not the output of the original. That the original leaves a nested function inside comes from its code and from the task. [INFERENCE]
+
 ## Method (ub-mode)
 
 1. Make it work: data shape first (`Function`, `Entry`), tests ported from the Python tests before code, smallest change.

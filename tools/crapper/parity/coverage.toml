@@ -600,3 +600,14 @@ setup = ["mv src/demo/api.py.txt src/demo/api.py"]
 requires = []
 covers = []
 fix = "python-nested-functions"
+
+# CR-29: nested functions in Rust
+[[run]]
+id = "fix-rust-nested-functions"
+fixture = "rust-nested-functions"
+args = ["--no-coverage"]
+# The fixture keeps its Rust source as lib.rs.txt, so the quality gates do not treat it as source of the port.
+setup = ["mkdir src && mv lib.rs.txt src/lib.rs"]
+requires = []
+covers = []
+fix = "rust-nested-functions"

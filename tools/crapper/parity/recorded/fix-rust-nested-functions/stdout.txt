@@ -1,0 +1,7 @@
+CRAP Report
+===========
+Languages: rust
+
+Function                       Namespace                             CC    Cov%     CRAP
+----------------------------------------------------------------------------------------
+run                            rustnested::Widget                     3   N/A       N/A

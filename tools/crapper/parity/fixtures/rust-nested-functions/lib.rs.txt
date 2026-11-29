@@ -1,0 +1,19 @@
+pub struct Widget;
+
+impl Widget {
+    pub fn run(&self, flag: bool) -> i32 {
+        fn helper(x: i32) -> i32 {
+            if x > 0 {
+                1
+            } else {
+                0
+            }
+        }
+        let twice = |y: i32| y * 2;
+        if flag {
+            helper(1)
+        } else {
+            twice(2)
+        }
+    }
+}

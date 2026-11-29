@@ -317,6 +317,24 @@ fn fix_python_nested_functions_makes_ordinary_nested_functions_their_own_entries
     );
 }
 
+/// Namespace and CC columns of the row for `name`.
+fn namespace_and_cc<'a>(outcome: &'a Outcome, name: &str) -> Option<(&'a str, &'a str)> {
+    let mut cells = row_of(outcome, name)?.split_whitespace().skip(1);
+    Some((cells.next()?, cells.next()?))
+}
+
+// fix: rust-nested-functions (CR-29, AC-40). A nested fn item is its own row, and its
+// decision points leave the enclosing method. The recording is the output of the port
+// before CR-29, which matches the original.
+#[test]
+fn fix_rust_nested_functions_makes_nested_fn_items_their_own_entries() {
+    check("rust-nested-functions", |out| {
+        out.code == 0
+            && namespace_and_cc(out, "run") == Some(("rustnested::Widget", "2"))
+            && namespace_and_cc(out, "Widget.run.helper") == Some(("rustnested", "2"))
+    });
+}
+
 // fix: jacoco-doctype-subset (CR-24, AC-33). A DOCTYPE with an internal subset gives 75.0 for place.
 #[test]
 fn fix_jacoco_doctype_subset_reads_a_report_with_an_internal_subset() {
