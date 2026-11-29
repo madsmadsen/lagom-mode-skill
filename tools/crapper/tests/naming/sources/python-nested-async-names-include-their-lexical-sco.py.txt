@@ -1,0 +1,15 @@
+
+class Box:
+    def open(self):
+        @wrap(debug or verbose)
+        async def helper(x):
+            if x:
+                def leaf():
+                    return 1 if x else 0
+                return leaf()
+        async def helper():
+            return 0
+
+    def close(self):
+        async def helper():
+            return 0

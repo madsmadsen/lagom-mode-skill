@@ -1,0 +1,15 @@
+#[cfg(not(test))]
+mod prod {
+    fn a() {}
+}
+#[cfg(all(test, unix))]
+mod both {
+    fn b() {}
+}
+#[tokio::test]
+fn c() {}
+#[cfg(not(test))]
+fn d() {}
+#[cfg(test)]
+struct Marker;
+fn e() {}

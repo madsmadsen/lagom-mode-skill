@@ -1,0 +1,18 @@
+package demo.pkg;
+
+class Board {
+    void f() {
+        class L {
+            void hit() { }
+            class M {
+                void hit() { }
+            }
+        }
+        new Object() {
+            class N {
+                void hit() { }
+            }
+        };
+        java.util.List<String> list = new java.util.ArrayList<>();
+    }
+}

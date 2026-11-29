@@ -1,0 +1,7 @@
+fn keep() {}
+#[test]
+// a note
+fn check() { if true {} }
+#[cfg(test)]
+/* a block note */
+fn helper() {}

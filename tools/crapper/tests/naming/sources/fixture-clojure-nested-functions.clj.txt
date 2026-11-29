@@ -1,0 +1,10 @@
+(ns demo.nested)
+
+(defn total [items]
+  (letfn [(positive [x]
+            (if (pos? x) x 0))]
+    (let [double-it (fn [y] (* 2 y))
+          check (fn named [z] (when (pos? z) z))]
+      (if (seq items)
+        (reduce + (map (comp double-it positive check) items))
+        0))))

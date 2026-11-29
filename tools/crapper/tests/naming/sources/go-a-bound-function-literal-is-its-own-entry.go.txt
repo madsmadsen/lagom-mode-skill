@@ -1,0 +1,27 @@
+package sample
+
+func Outer(items []int) int {
+	check := func(x int) bool {
+		if x > 0 && x < 9 {
+			return true
+		}
+		return false
+	}
+	var each = func(f func(int)) {
+		for _, i := range items {
+			f(i)
+		}
+	}
+	go func() {
+		if len(items) > 0 {
+		}
+	}()
+	each(func(i int) {
+		if i > 0 {
+		}
+	})
+	if check(1) {
+		return 1
+	}
+	return 0
+}

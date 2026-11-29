@@ -1,0 +1,6 @@
+mod inner {
+    pub fn f() { fn g() {} }
+}
+trait T {
+    fn d(&self) { fn e() {} }
+}

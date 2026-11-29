@@ -1,0 +1,10 @@
+fn keep() { fn kept() { if true {} } }
+#[test]
+fn check() { fn helper() { if true {} } }
+#[cfg(test)]
+mod unit_tests {
+    fn setup() { fn deep() {} }
+}
+mod tests {
+    fn setup() { fn deep() {} }
+}

@@ -1,0 +1,15 @@
+package sample
+
+type Widget struct{}
+
+func (w *Widget) Run() {
+	step := func() {
+		inner := func() { if true {} }
+		inner()
+	}
+	go func() {
+		late := func() {}
+		late()
+	}()
+	step()
+}

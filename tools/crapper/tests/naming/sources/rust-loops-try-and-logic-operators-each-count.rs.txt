@@ -1,0 +1,8 @@
+pub fn spin(v: &[i32]) -> Result<i32, String> {
+    for _ in v {}
+    while v.is_empty() {}
+    loop { break; }
+    let n = v.first().ok_or(String::new())?;
+    if *n > 0 || *n < -5 { return Ok(1); }
+    Ok(0)
+}

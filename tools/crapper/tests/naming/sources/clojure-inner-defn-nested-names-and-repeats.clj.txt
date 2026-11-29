@@ -1,0 +1,9 @@
+(defn outer []
+  (defn inner [x] (if x 1 0))
+  (letfn [(deep [] (fn leaf [] (and 1 2)))]
+    (fn go [] 1)
+    (fn go [] 2)
+    (deep)))
+
+(defn other []
+  (fn go [] 3))

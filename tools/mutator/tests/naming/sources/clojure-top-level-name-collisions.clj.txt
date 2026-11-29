@@ -1,0 +1,8 @@
+(ns demo.collide)
+
+(defn outer.inner [] 1)
+(defn outer [] (fn inner [] 2))
+
+(defn other [] (fn inner [] 3))
+(defn other.inner [] 4)
+(defn other.inner#2 [] 5)

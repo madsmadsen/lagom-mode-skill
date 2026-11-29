@@ -1,0 +1,30 @@
+(ns demo.more
+  (:require [clojure.string :as str]))
+
+(defn ^:private hidden
+  "Doc string."
+  [x]
+  (letfn [(a [y] (inc y))
+          (b [y] (a y))]
+    (b x)))
+
+(letfn [(top [x] x)]
+  (top 1))
+
+(def f (fn named [x] x))
+
+(defn run [x]
+  #_(defn discarded [y] y)
+  '(defn quoted [y] y)
+  `(defn syntax-quoted [y] y)
+  (cond
+    (pos? x) (letfn [(p [y] y)] (p x))
+    :else (fn neg [y] (- y)))
+  (->> x (fn thread [y] y))
+  #?(:clj (defn reader [y] y)))
+
+(defmulti dispatch :type)
+(defmethod dispatch :a [x] (defn from-method [y] y))
+(defn run2 [x]
+  (defn run2 [y] y)
+  (fn run2 [y] y))

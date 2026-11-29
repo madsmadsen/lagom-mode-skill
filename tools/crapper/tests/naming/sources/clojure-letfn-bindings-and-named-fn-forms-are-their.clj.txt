@@ -1,0 +1,10 @@
+(ns demo.core)
+
+(defn outer [x]
+  (letfn [(helper [y]
+            (if (pos? y) 1 0))
+          (other [z] z)]
+    (let [f (fn named [v] (when v 1))
+          g (fn [w] (if w 1 0))
+          h #(if % 1 0)]
+      (if x (helper x) (other 1)))))

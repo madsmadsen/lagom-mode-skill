@@ -1,0 +1,18 @@
+package demo.pkg;
+public class Board {
+    int play(boolean a) {
+        class Local {
+            int tick(int x) {
+                if (x > 0 && a) { return 1; }
+                return 0;
+            }
+        }
+        Runnable r = new Runnable() {
+            public void run() {
+                if (a) { }
+            }
+        };
+        Runnable lam = () -> { if (a) { } };
+        return a ? 1 : 0;
+    }
+}
