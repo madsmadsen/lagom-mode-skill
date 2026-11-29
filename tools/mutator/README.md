@@ -139,6 +139,15 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    function. The original gives every site of a nested function to the enclosing function. A change
    in a nested function also changes the digest of the enclosing function, so a differential run
    repeats the sites of both.
+14. `naming-parity` (MU-33). The entries of the port are the entries of `crapper` for the same file,
+   with the same names, namespaces, and lines, so `crapper --lines` and `mutator --lines` name the
+   same function. A Python function in a function that a route call decorates has its route label,
+   for example `GET /users/{user_id}`. In TypeScript and JavaScript, a `var` arrow function, a
+   method of a top-level object literal, a class field that holds a function, and an unnamed
+   `export default` function are entries, and a function that only anonymous callbacks enclose is
+   not. In Go, a literal at package level is not an entry. In Rust, a comment between `#[test]`
+   and the function keeps the function out as test code. In Clojure, a `comment` list and a
+   `(quote ...)` list are ordinary lists. The original has none of these rules.
 
 ## Coverage installs and the network
 
