@@ -148,8 +148,18 @@ fn push(found: &mut Found, node: Node, name: &str, namespace: &str) {
             end_line: end_line(node),
             start_byte: Some(node.start_byte()),
             end_byte: Some(node.end_byte()),
+            declared: None,
+            storage: None,
         },
     ));
+}
+
+/// A route callback has no name of its own, so its declared identifier is empty (MU-34).
+fn push_route(found: &mut Found, node: Node, label: &str, namespace: &str) {
+    push(found, node, label, namespace);
+    if let Some((_, entry)) = found.last_mut() {
+        entry.declared = Some(String::new());
+    }
 }
 
 /// A function declaration with a body that no function encloses (CR-8).
@@ -373,7 +383,7 @@ fn append_routes(found: &mut Found, mut routes: Vec<Route>, module: &str) {
     for route in &routes {
         let label = route_label(route.method, route.path.as_deref());
         let name = claim(&mut used, label);
-        push(found, route.callback, &name, module);
+        push_route(found, route.callback, &name, module);
     }
 }
 

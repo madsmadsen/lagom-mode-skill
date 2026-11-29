@@ -157,6 +157,13 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    function, or a `#[cfg(test)]` module inside a production Rust function gives no site. The
    production function keeps only its own sites. The original gives them to the production
    function.
+16. `snapshot-storage-identity` (MU-34). The form id of an entry holds a storage name, and the
+   reports show the display name. A route entry and a function that have one display name, such as
+   `GET`, are two forms: the route is `defn/[route] GET`. A route entry without such a clash keeps
+   its form id. The privacy of a route entry reads the declared identifier of its handler and
+   never the route label, so a URL that ends in `._internal` gives a public form. A snapshot of an
+   earlier version stays valid. The forms that keep their id and their digest keep their outcomes.
+   The original has no route entries.
 
 ## Coverage installs and the network
 

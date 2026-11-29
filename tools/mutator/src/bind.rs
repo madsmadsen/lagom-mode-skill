@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! Port of src/mutator/functions.py.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
@@ -244,12 +244,31 @@ fn canonical(path: &Path) -> String {
         .into_owned()
 }
 
-/// The functions of one source file, as the crapper function scanner reports them.
+/// The functions of one source file, as the crapper function scanner reports them. A route entry
+/// that would share a form id with another entry gets its own storage name (MU-34).
 pub fn project_functions(source: &str, path: &Path, root: &Path) -> Vec<Function> {
     let Some(language) = language_of(path) else {
         return Vec::new();
     };
-    functions_in_file(language, source, &canonical(path), &canonical(root))
+    let mut functions = functions_in_file(language, source, &canonical(path), &canonical(root));
+    separate_route_forms(language, source, &mut functions);
+    functions
+}
+
+/// Gives each route entry whose form id equals the form id of a plain entry the storage name
+/// `[route] <label>`. A label never starts with `[`, and no name of a function does, so the new
+/// name clashes with no other entry. Entries without a clash keep the form id of earlier versions.
+fn separate_route_forms(language: Language, source: &str, functions: &mut [Function]) {
+    let plain: HashSet<(String, String)> = functions
+        .iter()
+        .filter(|function| function.declared.is_none())
+        .map(|function| form_key(language, source, function).0)
+        .collect();
+    for function in functions.iter_mut() {
+        if function.declared.is_some() && plain.contains(&form_key(language, source, function).0) {
+            function.storage = Some(format!("[route] {}", function.name));
+        }
+    }
 }
 
 /// True when the function spans the line and, when byte offsets are known, the byte.
@@ -289,14 +308,7 @@ fn bind_site(
     raw: RawSite,
 ) -> Option<Site> {
     let owner = owner_of(functions, raw.line, Some(raw.start))?;
-    let private = is_private(
-        language,
-        &owner.name,
-        source,
-        owner.start_line,
-        owner.end_line,
-    );
-    let form = form_id(&owner.name, private);
+    let ((_, form), _) = form_key(language, source, owner);
     let mutation_id = mutation_id(
         file_key,
         &owner.namespace,
@@ -335,17 +347,21 @@ pub fn sites_in_file(source: &str, path: &Path, root: &Path, file_key: &str) -> 
         .collect()
 }
 
-/// `(namespace, form id)` of a function, and whether that form is private.
+/// `(namespace, form id)` of a function, and whether that form is private. The privacy rules read
+/// the declared identifier, and the form id holds the storage name (MU-34).
 fn form_key(language: Language, source: &str, function: &Function) -> ((String, String), bool) {
     let private = is_private(
         language,
-        &function.name,
+        function.declared_name(),
         source,
         function.start_line,
         function.end_line,
     );
     (
-        (function.namespace.clone(), form_id(&function.name, private)),
+        (
+            function.namespace.clone(),
+            form_id(function.form_name(), private),
+        ),
         private,
     )
 }
@@ -426,6 +442,8 @@ mod tests {
             end_line: end,
             start_byte: None,
             end_byte: None,
+            declared: None,
+            storage: None,
         }
     }
 
@@ -1143,5 +1161,77 @@ mod tests {
         assert_eq!(own_name("a#"), "a#");
         assert_eq!(own_name("a#2"), "a");
         assert_eq!(own_name("#2"), "#2");
+    }
+
+    fn form_ids(source: &str, relative: &str) -> Vec<(String, String)> {
+        let root = TempDir::new().expect("tempdir");
+        let path = write_source(root.path(), relative, source);
+        form_spans(source, &path, root.path())
+            .into_iter()
+            .map(|((_, form), span)| (form, span.name))
+            .collect()
+    }
+
+    // MU-34: a route entry and a function that have the same name make two forms. The function keeps
+    // its form id, and the route gets its own storage identity. The display name stays the label.
+    #[test]
+    fn mu_34_a_route_entry_and_a_function_with_one_name_stay_two_forms() {
+        let typescript = "function GET() {\n  return 1 + 2;\n}\napp.get((req, res) => 3 + 4);\n";
+        assert_eq!(
+            form_ids(typescript, "src/demo/app.ts"),
+            [
+                ("defn/GET".to_string(), "GET".to_string()),
+                ("defn/[route] GET".to_string(), "GET".to_string()),
+            ]
+        );
+        let python = "def GET():\n    return 1 + 2\n\ndef factory(app):\n    @app.get(\"\")\n    def handler():\n        return 3 + 4\n";
+        assert_eq!(
+            form_ids(python, "src/demo/app.py"),
+            [
+                ("defn/GET".to_string(), "GET".to_string()),
+                ("defn/factory".to_string(), "factory".to_string()),
+                ("defn/[route] GET".to_string(), "GET".to_string()),
+            ]
+        );
+        let sites = sites_of("src/demo/app.ts", typescript);
+        assert!(has(&sites, "defn/GET", "+", "-"));
+        assert!(has(&sites, "defn/[route] GET", "+", "-"));
+    }
+
+    // MU-34: a route entry whose name no function takes keeps the form id of earlier versions.
+    #[test]
+    fn mu_34_a_route_entry_without_a_name_clash_keeps_its_form_id() {
+        let typescript = "function other() {\n  return 1 + 2;\n}\napp.get((req, res) => 3 + 4);\napp.get(\"/users\", (req, res) => 5 + 6);\n";
+        let ids: Vec<String> = form_ids(typescript, "src/demo/app.ts")
+            .into_iter()
+            .map(|(form, _)| form)
+            .collect();
+        assert_eq!(ids, ["defn/other", "defn/GET", "defn/GET /users"]);
+    }
+
+    // MU-34: privacy reads the declared identifier of a route handler, never the route label. A URL
+    // that ends in `._internal` or `.#x` does not make a handler private, and a handler that is
+    // declared with a leading underscore is private.
+    #[test]
+    fn mu_34_privacy_of_a_route_entry_reads_the_declared_identifier() {
+        let python = "def factory(app):\n    @app.get(\"/files/x._internal\")\n    def read():\n        return 1 + 2\n    @app.get(\"/y\")\n    def _secret():\n        return 3 + 4\n";
+        let ids: Vec<String> = form_ids(python, "src/demo/app.py")
+            .into_iter()
+            .map(|(form, _)| form)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "defn/factory",
+                "defn/GET /files/x._internal",
+                "defn-/GET /y"
+            ]
+        );
+        let typescript = "app.get(\"/a.#b\", (req, res) => 1 + 2);\n";
+        let ids: Vec<String> = form_ids(typescript, "src/demo/app.ts")
+            .into_iter()
+            .map(|(form, _)| form)
+            .collect();
+        assert_eq!(ids, ["defn/GET /a.#b"]);
     }
 }

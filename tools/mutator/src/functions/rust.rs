@@ -142,6 +142,8 @@ fn record_function(
         end_line: end_line(node),
         start_byte: Some(node.start_byte()),
         end_byte: Some(node.end_byte()),
+        declared: None,
+        storage: None,
     })
 }
 

@@ -52,6 +52,8 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
             end_line: form.end_line,
             start_byte: Some(form.start_byte),
             end_byte: Some(form.end_byte),
+            declared: None,
+            storage: None,
         });
         found.extend(nested.into_iter().flatten().map(|entry| Function {
             namespace: namespace.clone(),
@@ -59,6 +61,8 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
             end_line: line_at(&newlines, entry.end),
             start_byte: Some(entry.start),
             end_byte: Some(entry.end),
+            declared: None,
+            storage: None,
             name: entry.name,
         }));
     }

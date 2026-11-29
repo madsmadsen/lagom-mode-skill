@@ -46,7 +46,8 @@ pub fn functions_in_source(source: &str, path: &str, source_root: Option<&str>) 
 
 /// The name and namespace of a function entry. A nested function lives in the module namespace.
 /// Its name is its route label (MU-33), else the names of its enclosing functions and classes,
-/// then its own name (MU-31).
+/// then its own name (MU-31). A route entry keeps the name of its handler as its declared
+/// identifier (MU-34).
 fn function_entry(
     data: &[u8],
     node: Node,
@@ -55,6 +56,7 @@ fn function_entry(
     labels: &HashMap<usize, String>,
 ) -> Option<Function> {
     let own = node_text(data, child_of_type(node, &["identifier"])?);
+    let route = is_nested_function(node) && labels.contains_key(&node.id());
     let (name, namespace) = if is_nested_function(node) {
         let name = match labels.get(&node.id()) {
             Some(label) => label.clone(),
@@ -84,6 +86,8 @@ fn function_entry(
         end_line: end_line(node),
         start_byte: None,
         end_byte: None,
+        declared: route.then(|| own.to_string()),
+        storage: None,
     })
 }
 

@@ -204,6 +204,19 @@ test = "tests/rust_test_code.rs::mu_26_mu_31_scan_makes_no_site_in_a_test_fn_nes
 changes_snapshot_keys_or_shape = false
 approved = false
 
+[[fix]]
+id = "snapshot-storage-identity"
+requirement = "MU-34"
+description = """Difference from the original, not from an upstream issue (MU-34). The form id of an entry held its
+display name, so a route entry and a function with one display name made one form, and the privacy of a route
+entry came from its route label. The port keeps a declared identifier and a storage name next to the display name.
+The form id holds the storage name, and the privacy rules read the declared identifier."""
+changed_behavior = "A route entry whose form id would equal the form id of a function gets the storage name `[route] <label>`, so the two stay two forms. A route entry without a clash keeps its form id. A route label never makes a form private, and a Python handler with a leading underscore gives a private form. A snapshot of an earlier version stays valid: unchanged forms keep their outcomes and the forms with a new id run again."
+fixture = "tests/mu34_storage_identity.rs"
+test = "tests/mu34_storage_identity.rs::mu_34_ac_32_an_old_snapshot_keeps_unchanged_outcomes_and_renames_the_others"
+changes_snapshot_keys_or_shape = true
+approved = false
+
 # Not listed on purpose (MU-PB-5): `bugs/python-tests-run-with-mutators-virtualenv.md` comes from
 # Python only. The port has no interpreter of its own and uses the project's `.venv` or `venv`
 # Python, else `python3` on the PATH.
