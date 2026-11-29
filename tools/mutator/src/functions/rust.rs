@@ -1,7 +1,9 @@
 // Copyright (C) 2026 Mads Madsen <mads@onmadsen.com>
 // SPDX-License-Identifier: MIT
-//! Port of crapper languages/rust.py without complexity.
+//! Port of crapper languages/rust.py without complexity. A fn item inside a fn body is its own
+//! entry (MU-31).
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -9,7 +11,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use tree_sitter::Node;
 
-use super::named_ancestors;
+use super::{claim, dotted, named_ancestors};
 use crate::model::Function;
 use crate::ts::{
     absolute_path, child_of_type, descendants, end_line, node_text, parse, start_line,
@@ -31,23 +33,54 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
     let located = absolute_path(path, project_root);
     let (crate_name, crate_root) = package_root(Path::new(&located));
     let modules = file_modules(Path::new(&located), &crate_name, crate_root.as_deref());
+    let mut used = HashSet::new();
     descendants(tree.root_node())
         .into_iter()
-        .filter_map(|node| record_function(data, node, &modules))
+        .filter_map(|node| record_function(data, node, &modules, &mut used))
         .collect()
 }
 
-/// A function item with a body that is not nested directly in a block.
-fn is_recordable(node: Node) -> bool {
-    node.kind() == "function_item"
-        && child_of_type(node, &["block"]).is_some()
-        && !node.parent().is_some_and(|parent| parent.kind() == "block")
+fn ancestors(node: Node) -> impl Iterator<Item = Node> {
+    std::iter::successors(node.parent(), |ancestor| ancestor.parent())
 }
 
-/// Test code (MU-26): a fn marked `#[test]` or `#[cfg(test)]`, or a fn in a module named `tests` or marked `#[cfg(test)]`.
+/// A fn item with a body. A fn directly in a block is recorded only when a fn encloses it (MU-31).
+fn is_recordable(node: Node) -> bool {
+    node.kind() == "function_item" && child_of_type(node, &["block"]).is_some()
+}
+
+fn in_block(node: Node) -> bool {
+    node.parent().is_some_and(|parent| parent.kind() == "block")
+}
+
+/// Names of the fns, impl types, and traits around `node` up to the nearest module, outermost
+/// first, and whether a fn is among them.
+fn enclosing(data: &[u8], node: Node) -> (Vec<String>, bool) {
+    let scopes: Vec<Node> = ancestors(node)
+        .take_while(|ancestor| ancestor.kind() != "mod_item")
+        .collect();
+    let mut names: Vec<String> = scopes
+        .iter()
+        .filter_map(|scope| match scope.kind() {
+            "function_item" => child_of_type(*scope, &["identifier"])
+                .map(|ident| node_text(data, ident).to_string()),
+            "impl_item" => impl_type(data, *scope),
+            "trait_item" => child_of_type(*scope, &["type_identifier"])
+                .map(|ident| node_text(data, ident).to_string()),
+            _ => None,
+        })
+        .collect();
+    names.reverse();
+    let has_function = scopes.iter().any(|scope| scope.kind() == "function_item");
+    (names, has_function)
+}
+
+/// Test code (MU-26): a fn marked `#[test]` or `#[cfg(test)]`, a fn inside such a fn, or a fn in a module named `tests` or marked `#[cfg(test)]`.
 fn is_test_code(data: &[u8], function: Node) -> bool {
-    has_attribute(data, function, &["#[test]", "#[cfg(test)]"])
-        || std::iter::successors(function.parent(), |ancestor| ancestor.parent())
+    std::iter::once(function)
+        .chain(ancestors(function).filter(|ancestor| ancestor.kind() == "function_item"))
+        .any(|item| has_attribute(data, item, &["#[test]", "#[cfg(test)]"]))
+        || ancestors(function)
             .filter(|ancestor| ancestor.kind() == "mod_item")
             .any(|module| is_test_module(data, module))
 }
@@ -68,23 +101,33 @@ fn has_attribute(data: &[u8], item: Node, wanted: &[&str]) -> bool {
         })
 }
 
-fn record_function(data: &[u8], node: Node, modules: &[String]) -> Option<Function> {
-    if !is_recordable(node) {
-        return None;
-    }
-    if is_test_code(data, node) {
+fn record_function(
+    data: &[u8],
+    node: Node,
+    modules: &[String],
+    used: &mut HashSet<String>,
+) -> Option<Function> {
+    if !is_recordable(node) || is_test_code(data, node) {
         return None;
     }
     let mods = named_ancestors(data, node, &["mod_item"], &["identifier"]);
-    let ident = child_of_type(node, &["identifier"])?;
-    let owner = impl_owner(data, node);
+    let own = node_text(data, child_of_type(node, &["identifier"])?);
+    let (name, owner) = if in_block(node) {
+        let (scopes, has_function) = enclosing(data, node);
+        if !has_function {
+            return None;
+        }
+        (claim(used, dotted(&scopes, own)), None)
+    } else {
+        (own.to_string(), impl_owner(data, node))
+    };
     Some(Function {
-        name: node_text(data, ident).to_string(),
+        name,
         namespace: namespace(modules, &mods, owner.as_deref()),
         start_line: start_line(node),
         end_line: end_line(node),
-        start_byte: None,
-        end_byte: None,
+        start_byte: Some(node.start_byte()),
+        end_byte: Some(node.end_byte()),
     })
 }
 
@@ -311,7 +354,7 @@ fn outer() {
 
     #[test]
     // MU-9: free fns use the crate namespace, methods the self type, trait impls the `for` type;
-    // fns nested in a block and fns in `mod tests` are skipped
+    // a fn nested in a block is its own entry (MU-31) and fns in `mod tests` are skipped
     fn mu_9_rust_free_fn_method_and_trait_impl_namespaces() {
         let dir = crate_at("demo-game");
         make_parents(&dir, "src/lib.rs");
@@ -322,6 +365,7 @@ fn outer() {
                 "demo_game::Sample run",
                 "demo_game::Sample draw",
                 "demo_game outer",
+                "demo_game outer.inner",
             ]
         );
     }
@@ -438,8 +482,8 @@ fn outer() {
     }
 
     #[test]
-    // MU-9: start and end lines are 1-based spans; byte offsets are not set for Rust
-    fn mu_9_rust_line_spans_without_byte_offsets() {
+    // MU-9 MU-31: start and end lines are 1-based spans, and byte offsets cover the item
+    fn mu_9_rust_line_spans_and_byte_offsets() {
         let dir = crate_at("demo");
         let path = make_parents(&dir, "src/lib.rs");
         let source = "pub fn a() {\n    1\n}\n\nimpl S {\n    fn m(&self) {\n    }\n}\n";
@@ -449,10 +493,102 @@ fn outer() {
             .map(|f| (f.name.as_str(), f.start_line, f.end_line))
             .collect();
         assert_eq!(spans, vec![("a", 1, 3), ("m", 6, 7)]);
-        assert!(
-            found
-                .iter()
-                .all(|f| f.start_byte.is_none() && f.end_byte.is_none())
+        let texts: Vec<_> = found
+            .iter()
+            .map(|f| &source[f.start_byte.unwrap_or(0)..f.end_byte.unwrap_or(0)])
+            .collect();
+        assert_eq!(texts, ["pub fn a() {\n    1\n}", "fn m(&self) {\n    }"]);
+    }
+
+    #[test]
+    // MU-31: a nested fn item is named by its impl type, methods, and fns, lives in the module
+    // namespace of its file or inline module, and a repeated name gets `#N`; closures are not entries
+    fn mu_31_rust_nested_fn_items_are_entries() {
+        let source = r#"
+pub struct Widget;
+
+impl Widget {
+    pub fn run(&self, x: i32) -> bool {
+        fn helper(y: i32) -> bool {
+            fn deep() -> bool {
+                true
+            }
+            y > 1 && deep()
+        }
+        let closure = |z: i32| {
+            fn in_closure() {}
+            z > 2
+        };
+        helper(x) && closure(x)
+    }
+}
+
+pub fn outer(flag: bool) {
+    if flag {
+        fn branch() {}
+    }
+    let _ = |a: i32| a > 1;
+}
+
+mod inline {
+    pub fn go() {
+        fn helper() {}
+    }
+}
+
+mod other {
+    pub fn go() {
+        fn helper() {}
+    }
+}
+
+#[test]
+fn plain_check() {
+    fn helper() {}
+}
+
+#[cfg(test)]
+mod unit_tests {
+    fn check() {
+        fn helper() {}
+    }
+}
+
+trait Shape {
+    fn area(&self) -> i32 {
+        fn unit() -> i32 { 1 }
+        unit()
+    }
+}
+"#;
+        let found = functions_in_source(source, "src/lib.rs", Some("/nonexistent-mu31"));
+        let listed: Vec<_> = found
+            .iter()
+            .map(|f| format!("{} {} {}-{}", f.namespace, f.name, f.start_line, f.end_line))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "crate::Widget run 5-17",
+                "crate Widget.run.helper 6-11",
+                "crate Widget.run.helper.deep 7-9",
+                "crate Widget.run.in_closure 13-13",
+                "crate outer 20-25",
+                "crate outer.branch 22-22",
+                "crate::inline go 28-30",
+                "crate::inline go.helper 29-29",
+                "crate::other go 34-36",
+                "crate::other go.helper#2 35-35",
+                "crate area 52-55",
+                "crate Shape.area.unit 53-53",
+            ]
         );
+    }
+
+    #[test]
+    // MU-31: a block that no fn encloses, such as an associated const in an impl, makes no entry
+    fn mu_31_rust_fn_in_a_block_outside_any_fn_is_not_an_entry() {
+        let source = "struct S;\nimpl S {\n    const C: i32 = {\n        fn helper() -> i32 { 1 }\n        helper()\n    };\n}\n";
+        assert!(in_lib(source).is_empty());
     }
 }

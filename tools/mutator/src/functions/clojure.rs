@@ -1,11 +1,15 @@
 // Copyright (C) 2026 Mads Madsen <mads@onmadsen.com>
 // SPDX-License-Identifier: MIT
-//! Port of crapper languages/clojure.py without complexity.
+//! Port of crapper languages/clojure.py without complexity. A `letfn` binding, a named `fn`, and
+//! an inner `defn` inside a top-level `defn` are their own entries (MU-31).
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use regex::Regex;
 
+use super::{claim, dotted};
+use crate::clojure_reader::{CNode, read};
 use crate::model::Function;
 
 /// Characters that end a metadata or defn name (Python `_NAME_STOP`).
@@ -17,35 +21,203 @@ const CHAR_DELIMITERS: &[char] = &['(', ')', '[', ']', '{', '}', '"', ';', ','];
 /// Suffixes removed from a path to get a namespace; longest first.
 const SOURCE_EXTENSIONS: &[&str] = &[".cljc", ".cljs", ".clj", ".bb"];
 
-/// One top-level `defn` or `defn-` form: its name and 1-based line span.
+/// One top-level `defn` or `defn-` form: its name, 1-based line span, and byte span.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormSpan {
     pub name: String,
     pub start_line: usize,
     pub end_line: usize,
+    pub start_byte: usize,
+    pub end_byte: usize,
 }
 
 /// Functions declared in a Clojure source file, in source order.
 pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>) -> Vec<Function> {
     let namespace =
         declared_namespace(source).unwrap_or_else(|| namespace_from_path(path, project_root));
-    extract_functions(source)
-        .into_iter()
-        .map(|form| Function {
+    let forms = extract_functions(source);
+    let tops = read(source);
+    let newlines: Vec<usize> = source.match_indices('\n').map(|(index, _)| index).collect();
+    let mut used: HashSet<String> = forms.iter().map(|form| form.name.clone()).collect();
+    let mut found = Vec::new();
+    for form in forms {
+        let top = tops
+            .iter()
+            .find(|node| node.kind == "list_lit" && node.start == form.start_byte);
+        let nested = top.map(|node| nested_entries(source, node, &form.name, &mut used));
+        found.push(Function {
             name: form.name,
             namespace: namespace.clone(),
             start_line: form.start_line,
             end_line: form.end_line,
-            start_byte: None,
-            end_byte: None,
-        })
-        .collect()
+            start_byte: Some(form.start_byte),
+            end_byte: Some(form.end_byte),
+        });
+        found.extend(nested.into_iter().flatten().map(|entry| Function {
+            namespace: namespace.clone(),
+            start_line: line_at(&newlines, entry.start),
+            end_line: line_at(&newlines, entry.end),
+            start_byte: Some(entry.start),
+            end_byte: Some(entry.end),
+            name: entry.name,
+        }));
+    }
+    found
+}
+
+/// A nested named function: its claimed name and byte span.
+struct Nested {
+    name: String,
+    start: usize,
+    end: usize,
+}
+
+/// How the reader reaches a form: as itself, as the binding vector of a `letfn`, or as one binding of it.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Plain,
+    Bindings,
+    Binding,
+}
+
+/// A form on the walk stack, with the number of scope names that hold for it.
+struct Visit<'a> {
+    node: &'a CNode,
+    depth: usize,
+    role: Role,
+}
+
+/// Node kinds whose content is data, text, or commented out: they hold no function.
+const DATA_KINDS: &[&str] = &[
+    "comment",
+    "dis_expr",
+    "quoting_lit",
+    "syn_quoting_lit",
+    "str_lit",
+    "char_lit",
+    "regex_lit",
+];
+
+/// 1-based line of a byte offset, given the byte offsets of every newline.
+fn line_at(newlines: &[usize], offset: usize) -> usize {
+    newlines.partition_point(|&newline| newline < offset) + 1
+}
+
+/// The named functions inside the top-level `defn` `top`, in source order (MU-31). The walk keeps
+/// the scope names in `scopes`: the `defn` name first, then each named function around the form.
+fn nested_entries(
+    source: &str,
+    top: &CNode,
+    root_name: &str,
+    used: &mut HashSet<String>,
+) -> Vec<Nested> {
+    let mut found = Vec::new();
+    let mut scopes = vec![root_name.to_string()];
+    let mut stack: Vec<Visit> = Vec::new();
+    push_forms(&mut stack, top.children.iter(), 1, Role::Plain);
+    while let Some(visit) = stack.pop() {
+        scopes.truncate(visit.depth);
+        if is_data(visit.node, source) {
+            continue;
+        }
+        let own = local_name(visit.node, visit.role, source);
+        let depth = match &own {
+            Some(own) => {
+                let name = claim(used, dotted(&scopes, own));
+                found.push(Nested {
+                    name,
+                    start: visit.node.start,
+                    end: visit.node.end,
+                });
+                scopes.push(own.clone());
+                visit.depth + 1
+            }
+            None => visit.depth,
+        };
+        let role = child_role(visit.node, visit.role, source);
+        let children = visit.node.children.iter().enumerate();
+        let tagged = children.map(|(index, child)| (child, role(index)));
+        let mut items: Vec<Visit> = tagged
+            .map(|(node, role)| Visit { node, depth, role })
+            .collect();
+        items.reverse();
+        stack.extend(items);
+    }
+    found
+}
+
+fn push_forms<'a>(
+    stack: &mut Vec<Visit<'a>>,
+    nodes: impl DoubleEndedIterator<Item = &'a CNode>,
+    depth: usize,
+    role: Role,
+) {
+    stack.extend(nodes.rev().map(|node| Visit { node, depth, role }));
+}
+
+fn text_of<'s>(node: &CNode, source: &'s str) -> &'s str {
+    source.get(node.start..node.end).unwrap_or("")
+}
+
+/// The head symbol of a list form.
+fn head<'s>(node: &CNode, source: &'s str) -> Option<&'s str> {
+    let first = node
+        .children
+        .first()
+        .filter(|child| child.kind == "sym_lit")?;
+    Some(text_of(first, source))
+}
+
+fn is_data(node: &CNode, source: &str) -> bool {
+    DATA_KINDS.contains(&node.kind)
+        || (node.kind == "list_lit" && matches!(head(node, source), Some("quote" | "comment")))
+}
+
+/// The symbol text without its leading metadata, or None for an empty name.
+fn symbol_name(text: &str) -> Option<String> {
+    let bare = if text.starts_with('^') {
+        text.rsplit(|ch: char| ch.is_whitespace() || ch == ',')
+            .next()?
+    } else {
+        text
+    };
+    (!bare.is_empty()).then(|| bare.to_string())
+}
+
+/// The name of the function that `node` declares: a `letfn` binding, `(fn name ...)`, `(defn name ...)`,
+/// or `(defn- name ...)`.
+fn local_name(node: &CNode, role: Role, source: &str) -> Option<String> {
+    if node.kind != "list_lit" {
+        return None;
+    }
+    let symbol = |index: usize| {
+        let child = node.children.get(index).filter(|c| c.kind == "sym_lit")?;
+        symbol_name(text_of(child, source))
+    };
+    match (role, head(node, source)) {
+        (Role::Binding, _) => symbol(0),
+        (_, Some("fn" | "defn" | "defn-")) => symbol(1),
+        _ => None,
+    }
+}
+
+/// The role of each child of `node`: the binding vector of a `letfn`, then its bindings.
+fn child_role<'s>(node: &'s CNode, role: Role, source: &'s str) -> impl Fn(usize) -> Role + 's {
+    let letfn = node.kind == "list_lit" && head(node, source) == Some("letfn");
+    move |index| match (role, letfn, node.kind) {
+        (Role::Bindings, _, "vec_lit") => Role::Binding,
+        (_, true, _) if index == 1 => Role::Bindings,
+        _ => Role::Plain,
+    }
 }
 
 /// Top-level `defn` and `defn-` forms, found by a reader-aware depth scan.
 pub fn extract_functions(source: &str) -> Vec<FormSpan> {
     let src: Vec<char> = source.chars().collect();
-    let mut scan = FormScan::default();
+    let mut scan = FormScan {
+        offsets: byte_offsets(&src),
+        ..FormScan::default()
+    };
     let mut index = 0;
     let mut line = 1;
     while index < src.len() {
@@ -63,6 +235,16 @@ pub fn extract_functions(source: &str) -> Vec<FormSpan> {
         index += 1;
     }
     scan.forms
+}
+
+/// The byte offset of each char index, and the byte length of the text after the last char.
+fn byte_offsets(src: &[char]) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(src.iter().scan(0, |total, ch| {
+            *total += ch.len_utf8();
+            Some(*total)
+        }))
+        .collect()
 }
 
 /// Namespace from the first `ns`, `in-ns`, or `in-ns (quote ...)` form on blanked text.
@@ -366,16 +548,20 @@ fn defn_name(form: &[char]) -> Option<String> {
     read_name(form, skip_leading_metadata(form, keyword))
 }
 
-fn defn_form(text: &[char], start_line: usize, end_line: usize) -> Option<FormSpan> {
+fn defn_form(text: &[char], lines: (usize, usize), bytes: (usize, usize)) -> Option<FormSpan> {
     defn_name(text).map(|name| FormSpan {
         name,
-        start_line,
-        end_line,
+        start_line: lines.0,
+        end_line: lines.1,
+        start_byte: bytes.0,
+        end_byte: bytes.1,
     })
 }
 
 #[derive(Default)]
 struct FormScan {
+    /// Byte offset of each char index of the source, with one more entry for the end.
+    offsets: Vec<usize>,
     depth: usize,
     /// Start index and start line of the open top-level form.
     form: Option<(usize, usize)>,
@@ -393,7 +579,11 @@ impl FormScan {
     fn close(&mut self, src: &[char], index: usize, line: usize) {
         if self.depth == 1
             && let Some((start, start_line)) = self.form.take()
-            && let Some(form) = defn_form(&src[start..=index], start_line, line)
+            && let Some(form) = defn_form(
+                &src[start..=index],
+                (start_line, line),
+                (self.offsets[start], self.offsets[index + 1]),
+            )
         {
             self.forms.push(form);
         }
@@ -433,10 +623,13 @@ mod tests {
             ["choose:3-4", "hidden:6-7"]
         );
         assert!(found.iter().all(|f| f.namespace == "demo.core"));
-        assert!(
-            found
-                .iter()
-                .all(|f| f.start_byte.is_none() && f.end_byte.is_none())
+        let texts: Vec<&str> = found
+            .iter()
+            .map(|f| &source[f.start_byte.unwrap_or(0)..f.end_byte.unwrap_or(0)])
+            .collect();
+        assert_eq!(
+            texts,
+            ["(defn choose [x]\n  (if x 1 0))", "(defn- hidden [y]\n  y)"]
         );
     }
 
@@ -701,5 +894,82 @@ mod tests {
         assert_eq!(string_end(&chars("\"\" x"), 0), 2);
         assert_eq!(string_end(&chars("\"a\" x"), 0), 3);
         assert_eq!(names("(defn a [] \"\")\n(defn b [] 1)\n"), ["a", "b"]);
+    }
+
+    // MU-31: a letfn binding, a named fn, and an inner defn inside a defn are entries named by the
+    // enclosing names. Anonymous fn forms, quoted forms, and top-level non-defn forms are not.
+    // A repeated name gets #N.
+    #[test]
+    fn mu_31_nested_named_functions_are_entries() {
+        let source = "\
+(ns demo.core)
+
+(defn outer [xs]
+  (letfn [(twice [x] (* 2 x))
+          (thrice [x] (* 3 x))]
+    (map #(twice %) xs))
+  (let [f (fn [y] (inc y))
+        g (fn named [z]
+            (letfn [(deep [q] q)] (deep z)))]
+    (g 1))
+  (defn- local-helper [a] (inc a))
+  '(fn quoted [x] x))
+
+(defn top-level [x] x)
+(defn other [] (letfn [(twice [x] x)] (twice 1)))
+(defn one-line [x] (letfn [(h [y] (inc y))] (h x)))
+(defn dup [] (letfn [(h [] 1)] (h)) (letfn [(h [] 2)] (h)))
+(defn host [] (defn ^:private hid [x] x))
+(def rules [(fn named-top [v] v)])
+";
+        let found = functions_in_source(source, "src/demo/core.clj", Some("/proj"));
+        let listed: Vec<String> = found
+            .iter()
+            .map(|f| format!("{} {} {}-{}", f.namespace, f.name, f.start_line, f.end_line))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "demo.core outer 3-12",
+                "demo.core outer.twice 4-4",
+                "demo.core outer.thrice 5-5",
+                "demo.core outer.named 8-9",
+                "demo.core outer.named.deep 9-9",
+                "demo.core outer.local-helper 11-11",
+                "demo.core top-level 14-14",
+                "demo.core other 15-15",
+                "demo.core other.twice 15-15",
+                "demo.core one-line 16-16",
+                "demo.core one-line.h 16-16",
+                "demo.core dup 17-17",
+                "demo.core dup.h 17-17",
+                "demo.core dup.h#2 17-17",
+                "demo.core host 18-18",
+                "demo.core host.hid 18-18",
+            ]
+        );
+        let texts: Vec<&str> = found
+            .iter()
+            .filter(|f| f.name == "outer.named" || f.name == "one-line.h")
+            .map(|f| &source[f.start_byte.unwrap_or(0)..f.end_byte.unwrap_or(0)])
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "(fn named [z]\n            (letfn [(deep [q] q)] (deep z)))",
+                "(h [y] (inc y))"
+            ]
+        );
+    }
+
+    // MU-31: a form inside `(quote ...)` or `(comment ...)` is data, so it is not an entry, while
+    // the forms around it still are.
+    #[test]
+    fn mu_31_quote_and_comment_forms_hold_no_entries() {
+        let source =
+            "(defn g []\n  (comment (fn c [x] x))\n  (quote (fn q [y] y))\n  (fn real [z] z))\n";
+        let found = functions_in_source(source, "src/demo/core.clj", None);
+        let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["g", "g.real"]);
     }
 }

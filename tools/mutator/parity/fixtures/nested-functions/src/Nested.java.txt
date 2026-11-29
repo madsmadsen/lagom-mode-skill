@@ -1,0 +1,10 @@
+package demo;
+
+class Nested {
+    boolean run(int a) {
+        Object o = new Object() {
+            boolean f(int b) { return b > 1; }
+        };
+        return a > 2;
+    }
+}

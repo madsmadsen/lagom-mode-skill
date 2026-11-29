@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: MIT
 //! Port of crapper languages/java.py.
 //!
-//! Constructors, abstract methods, and methods inside anonymous or local classes are ignored.
+//! Constructors and abstract methods are ignored. A method of a local or anonymous class inside a
+//! method or constructor is its own entry (MU-31). A method of a class inside a lambda that no
+//! method or constructor encloses is ignored.
 //! Nested member types become their own namespace (`pkg.Outer.Inner`).
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use tree_sitter::Node;
 
+use super::{claim, dotted};
 use crate::model::Function;
 use crate::ts::{self, child_of_type, end_line, node_text, start_line};
 
@@ -25,13 +29,7 @@ const NESTED_TYPES: &[&str] = &[
     "annotation_type_declaration",
 ];
 
-const EXECUTABLE: &[&str] = &[
-    "method_declaration",
-    "constructor_declaration",
-    "lambda_expression",
-];
-
-/// Java methods with a body, outside any method, constructor, or lambda.
+/// Java methods with a body, and the methods of local and anonymous classes inside a method or constructor.
 pub fn functions_in_source(
     source: &str,
     _path: &str,
@@ -42,9 +40,11 @@ pub fn functions_in_source(
     };
     let data = source.as_bytes();
     let package = package_name(source);
-    method_nodes(tree.root_node())
+    let mut used = HashSet::new();
+    ts::descendants(tree.root_node())
         .into_iter()
-        .filter_map(|method| method_function(data, method, package.as_deref()))
+        .filter(|node| node.kind() == "method_declaration")
+        .filter_map(|method| method_function(data, method, package.as_deref(), &mut used))
         .collect()
 }
 
@@ -55,45 +55,74 @@ fn package_name(source: &str) -> Option<String> {
         .map(|name| name.as_str().to_string())
 }
 
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
-    let mut cursor = node.walk();
-    node.children(&mut cursor).collect()
-}
-
-/// Pre-order method declarations, not descending into the methods themselves.
-fn method_nodes(root: Node<'_>) -> Vec<Node<'_>> {
-    let mut found = Vec::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "method_declaration" && !inside_executable(node) {
-            found.push(node);
-        } else {
-            stack.extend(children(node).into_iter().rev());
-        }
-    }
-    found
-}
-
-fn inside_executable(node: Node<'_>) -> bool {
+fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     std::iter::successors(node.parent(), |ancestor| ancestor.parent())
-        .any(|ancestor| EXECUTABLE.contains(&ancestor.kind()))
 }
 
-fn method_function(data: &[u8], node: Node<'_>, package: Option<&str>) -> Option<Function> {
+fn is_member(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "method_declaration" | "constructor_declaration"
+    )
+}
+
+fn method_function(
+    data: &[u8],
+    node: Node<'_>,
+    package: Option<&str>,
+    used: &mut HashSet<String>,
+) -> Option<Function> {
     child_of_type(node, &["block"])?;
-    let ident = child_of_type(node, &["identifier"])?;
-    let names = type_chain(data, node);
+    let own = node_text(data, child_of_type(node, &["identifier"])?);
+    let (name, root) = match ancestors(node)
+        .filter(|ancestor| is_member(*ancestor))
+        .last()
+    {
+        Some(root) => (
+            claim(used, dotted(&scope_names(data, node, root), own)),
+            root,
+        ),
+        None if ancestors(node).any(|ancestor| ancestor.kind() == "lambda_expression") => {
+            return None;
+        }
+        None => (own.to_string(), node),
+    };
+    let names = type_chain(data, root);
     if names.is_empty() {
         return None;
     }
     Some(Function {
-        name: node_text(data, ident).to_string(),
+        name,
         namespace: qualify(package, &names),
         start_line: start_line(node),
         end_line: end_line(node),
-        start_byte: None,
-        end_byte: None,
+        start_byte: Some(node.start_byte()),
+        end_byte: Some(node.end_byte()),
     })
+}
+
+/// Names between `root` (the outermost enclosing method or constructor) and `node`, outermost
+/// first: methods, constructors, local and member classes, and `<anon>` for an anonymous class.
+fn scope_names(data: &[u8], node: Node<'_>, root: Node<'_>) -> Vec<String> {
+    let mut scopes: Vec<Node<'_>> = ancestors(node)
+        .take_while(|ancestor| *ancestor != root)
+        .collect();
+    scopes.push(root);
+    let mut names: Vec<String> = scopes
+        .into_iter()
+        .filter_map(|scope| match scope.kind() {
+            "class_body" if scope.parent()?.kind() == "object_creation_expression" => {
+                Some("<anon>".to_string())
+            }
+            kind if is_member(scope) || NESTED_TYPES.contains(&kind) => {
+                child_of_type(scope, &["identifier"])
+                    .map(|ident| node_text(data, ident).to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    names.reverse();
+    names
 }
 
 /// Names of the enclosing member types, outermost first.
@@ -142,7 +171,8 @@ class Sample {
         let found = functions_in_source(source, "Sample.java", None);
         assert_eq!(pairs(&found), vec![("Sample", "score")]);
         assert_eq!((found[0].start_line, found[0].end_line), (3, 7));
-        assert_eq!((found[0].start_byte, found[0].end_byte), (None, None));
+        let text = &source[found[0].start_byte.unwrap_or(0)..found[0].end_byte.unwrap_or(0)];
+        assert!(text.starts_with("int score(") && text.ends_with("return 1;\n    }"));
     }
 
     /// MU-9: methods in nested classes are listed in document order.
@@ -173,9 +203,9 @@ class Sample {
         );
     }
 
-    /// MU-9: methods inside anonymous classes are not entries.
+    /// MU-9 MU-31: a method of an anonymous class inside a method is its own entry.
     #[test]
-    fn mu_9_java_ignores_anonymous_class_methods() {
+    fn mu_9_java_anonymous_class_method_is_its_own_entry() {
         let source = r#"
 class Sample {
     int outer() {
@@ -191,8 +221,12 @@ class Sample {
 }
 "#;
         let found = functions_in_source(source, "Sample.java", None);
-        assert_eq!(pairs(&found), vec![("Sample", "outer")]);
+        assert_eq!(
+            pairs(&found),
+            vec![("Sample", "outer"), ("Sample", "outer.<anon>.run")]
+        );
         assert_eq!((found[0].start_line, found[0].end_line), (3, 12));
+        assert_eq!((found[1].start_line, found[1].end_line), (5, 9));
     }
 
     /// MU-9: constructors are ignored and nested classes get `pkg.Outer.Inner` namespaces.
@@ -252,5 +286,62 @@ class Sample {
         let source = "package a.b;\nclass C { void m() {} }\n";
         let found = functions_in_source(source, "C.java", None);
         assert_eq!(pairs(&found), vec![("a.b.C", "m")]);
+    }
+
+    /// MU-31: a method of a local class or of an anonymous class inside a method or constructor is
+    /// an entry in the namespace of the outermost enclosing method. The name lists the enclosing
+    /// methods, constructors, classes, and `<anon>`, and a repeated name gets `#N`. A lambda
+    /// adds no name and its body stays inside.
+    #[test]
+    fn mu_31_java_local_and_anonymous_class_methods_are_entries() {
+        let source = r#"package demo;
+class Outer {
+    int run() {
+        class Local {
+            int go() { return 1; }
+            int go(int x) { return x; }
+        }
+        Runnable r = new Runnable() {
+            public void run() {
+                Runnable q = new Runnable() { public void run() {} };
+            }
+        };
+        Runnable s = new Runnable() { public void run() {} };
+        Runnable l = () -> { Object o = new Object() { int f() { return 1; } }; };
+        return new Local().go();
+    }
+    Outer() { Object c = new Object() { int g() { return 2; } }; }
+    Runnable field = new Runnable() { public void run() {} };
+    void lambdaOnly() { Runnable f = () -> 1; }
+}
+"#;
+        let found = functions_in_source(source, "Outer.java", None);
+        let listed: Vec<String> = found
+            .iter()
+            .map(|f| format!("{} {} {}-{}", f.namespace, f.name, f.start_line, f.end_line))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "demo.Outer run 3-16",
+                "demo.Outer run.Local.go 5-5",
+                "demo.Outer run.Local.go#2 6-6",
+                "demo.Outer run.<anon>.run 9-11",
+                "demo.Outer run.<anon>.run.<anon>.run 10-10",
+                "demo.Outer run.<anon>.run#2 13-13",
+                "demo.Outer run.<anon>.f 14-14",
+                "demo.Outer Outer.<anon>.g 17-17",
+                "demo.Outer run 18-18",
+                "demo.Outer lambdaOnly 19-19",
+            ]
+        );
+    }
+
+    /// MU-31: a method of a class in a lambda that no method or constructor encloses stays
+    /// outside the entries, as before.
+    #[test]
+    fn mu_31_java_class_in_a_field_lambda_has_no_entry() {
+        let source = "class C {\n  Object f = ((java.util.function.Supplier<Object>) () -> new Object() { int g() { return 1; } });\n}\n";
+        assert_eq!(functions_in_source(source, "C.java", None), []);
     }
 }

@@ -9,6 +9,8 @@ pub mod python;
 pub mod rust;
 pub mod typescript;
 
+use std::collections::HashSet;
+
 use tree_sitter::Node;
 
 use crate::model::{Function, Language};
@@ -40,6 +42,28 @@ pub(crate) fn strip_src(relative: &str) -> &str {
     relative
         .split_once("/src/")
         .map_or(relative, |(_, rest)| rest)
+}
+
+/// `name`, or `name#N` for the lowest `N` from 2 that `used` does not hold yet. The result joins `used` (MU-31).
+pub(crate) fn claim(used: &mut HashSet<String>, name: String) -> String {
+    let mut chosen = name.clone();
+    let mut number = 2;
+    while used.contains(&chosen) {
+        chosen = format!("{name}#{number}");
+        number += 1;
+    }
+    used.insert(chosen.clone());
+    chosen
+}
+
+/// `names` joined by dots, then `own`: the name of a nested entry (MU-31).
+pub(crate) fn dotted(names: &[String], own: &str) -> String {
+    names
+        .iter()
+        .map(String::as_str)
+        .chain([own])
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// Names of the ancestors of `node` whose kind is in `kinds`, outermost first.
@@ -85,6 +109,24 @@ mod tests {
             .map(|f| (f.namespace.as_str(), f.name.as_str()))
             .collect();
         assert_eq!(pairs, vec![("sample", "Run")]);
+    }
+
+    // MU-31: claim gives the lowest free suffix from 2, skips a taken number, and records each result
+    #[test]
+    fn mu_31_claim_gives_the_lowest_free_suffix() {
+        let mut used = HashSet::from(["a#3".to_string()]);
+        let names: Vec<String> = (0..4).map(|_| claim(&mut used, "a".to_string())).collect();
+        assert_eq!(names, ["a", "a#2", "a#4", "a#5"]);
+    }
+
+    // MU-31: dotted joins the enclosing names and the own name
+    #[test]
+    fn mu_31_dotted_joins_enclosing_names_and_own_name() {
+        assert_eq!(dotted(&[], "inner"), "inner");
+        assert_eq!(
+            dotted(&["Box".to_string(), "open".to_string()], "helper"),
+            "Box.open.helper"
+        );
     }
 
     // MU-10: strip_src keeps the path after the first src segment

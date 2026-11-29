@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use tree_sitter::Node;
 
-use super::{named_ancestors, strip_src};
+use super::{claim, dotted, named_ancestors, strip_src};
 use crate::model::Function;
 use crate::ts::{child_of_type, descendants, end_line, node_text, parse, start_line};
 
@@ -32,7 +32,14 @@ struct Route<'t> {
     path: Option<String>,
 }
 
-/// Functions, class methods, arrow declarators, and Express route callbacks, by start byte.
+/// A named function inside a function, which gets its name after the route labels (MU-31).
+struct Nested<'t> {
+    node: Node<'t>,
+    own: String,
+}
+
+/// Functions, class methods, arrow declarators, Express route callbacks, and named functions
+/// inside functions, by start byte.
 pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>) -> Vec<Function> {
     let Some(tree) = parse(source, grammar(path)) else {
         return Vec::new();
@@ -41,10 +48,14 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
     let module = module_namespace(path, project_root);
     let mut found = Vec::new();
     let mut routes = Vec::new();
+    let mut nested = Vec::new();
     for node in descendants(tree.root_node()) {
-        visit(&mut found, &mut routes, data, &module, node);
+        visit(&mut found, &mut routes, &mut nested, data, &module, node);
     }
-    append_routes(&mut found, routes, &module);
+    let mut used = HashSet::new();
+    append_routes(&mut found, routes, &module, &mut used);
+    used.extend(found.iter().map(|(_, function)| function.name.clone()));
+    append_nested(&mut found, nested, (data, &module), &mut used);
     found.sort_by_key(|(start, _)| *start);
     found.into_iter().map(|(_, function)| function).collect()
 }
@@ -52,14 +63,17 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
 fn visit<'t>(
     found: &mut Found,
     routes: &mut Vec<Route<'t>>,
+    nested: &mut Vec<Nested<'t>>,
     data: &[u8],
     module: &str,
     node: Node<'t>,
 ) {
     match node.kind() {
-        "function_declaration" => append_function(found, data, node, module),
+        "function_declaration" => append_function(found, nested, data, node, module),
         "method_definition" => append_method(found, data, node, module),
-        "lexical_declaration" => append_arrows(found, data, node, module),
+        "lexical_declaration" | "variable_declaration" => {
+            append_arrows(found, nested, data, node, module);
+        }
         "call_expression" => collect_routes(routes, data, node),
         _ => {}
     }
@@ -126,12 +140,27 @@ fn push(found: &mut Found, node: Node, name: &str, namespace: &str) {
     ));
 }
 
-fn append_function(found: &mut Found, data: &[u8], node: Node, module: &str) {
-    if inside_function(node) || !has_body(node) {
+fn append_function<'t>(
+    found: &mut Found,
+    nested: &mut Vec<Nested<'t>>,
+    data: &[u8],
+    node: Node<'t>,
+    module: &str,
+) {
+    if !has_body(node) {
         return;
     }
-    if let Some(ident) = child_of_type(node, &["identifier"]) {
-        push(found, node, node_text(data, ident), module);
+    let Some(ident) = child_of_type(node, &["identifier"]) else {
+        return;
+    };
+    let name = node_text(data, ident);
+    if inside_function(node) {
+        nested.push(Nested {
+            node,
+            own: name.to_owned(),
+        });
+    } else {
+        push(found, node, name, module);
     }
 }
 
@@ -161,15 +190,32 @@ fn arrow_name<'a>(data: &'a [u8], declarator: Node) -> Option<&'a str> {
     Some(node_text(data, ident))
 }
 
-fn append_arrows(found: &mut Found, data: &[u8], node: Node, module: &str) {
-    if inside_function(node) {
+/// A `const` or `let` declarator that names an arrow function or function expression is an
+/// entry. Inside a function, a `var` declarator is a nested entry too (MU-31).
+fn append_arrows<'t>(
+    found: &mut Found,
+    nested: &mut Vec<Nested<'t>>,
+    data: &[u8],
+    node: Node<'t>,
+    module: &str,
+) {
+    let inside = inside_function(node);
+    if node.kind() == "variable_declaration" && !inside {
         return;
     }
     for declarator in child_nodes(node)
         .into_iter()
         .filter(|child| child.kind() == "variable_declarator")
     {
-        if let Some(name) = arrow_name(data, declarator) {
+        let Some(name) = arrow_name(data, declarator) else {
+            continue;
+        };
+        if inside {
+            nested.push(Nested {
+                node: declarator,
+                own: name.to_owned(),
+            });
+        } else {
             push(found, declarator, name, module);
         }
     }
@@ -284,25 +330,60 @@ fn route_label(method: &str, path: Option<&str>) -> String {
     }
 }
 
-/// Returns `name`, or `name#N` for the lowest N >= 2 not yet used.
-fn claim(used: &mut HashSet<String>, name: String) -> String {
-    let mut chosen = name.clone();
-    let mut number = 2;
-    while used.contains(&chosen) {
-        chosen = format!("{name}#{number}");
-        number += 1;
-    }
-    used.insert(chosen.clone());
-    chosen
-}
-
-fn append_routes(found: &mut Found, mut routes: Vec<Route>, module: &str) {
+/// Claims each route label in start-byte order.
+fn append_routes(
+    found: &mut Found,
+    mut routes: Vec<Route>,
+    module: &str,
+    used: &mut HashSet<String>,
+) {
     routes.sort_by_key(|route| route.callback.start_byte());
-    let mut used = HashSet::new();
     for route in &routes {
         let label = route_label(route.method, route.path.as_deref());
-        let name = claim(&mut used, label);
+        let name = claim(used, label);
         push(found, route.callback, &name, module);
+    }
+}
+
+/// The name that `ancestor` gives to the functions inside it: a class, a function, a method, or
+/// an arrow or function expression that a declarator names. Other callbacks give no name.
+fn scope_name(data: &[u8], ancestor: Node) -> Option<String> {
+    let name_of = |node: Node, kinds: &[&str]| {
+        child_of_type(node, kinds).map(|ident| node_text(data, ident).to_owned())
+    };
+    match ancestor.kind() {
+        "class_declaration" | "abstract_class_declaration" => {
+            name_of(ancestor, &["type_identifier", "identifier"])
+        }
+        "function_declaration" => name_of(ancestor, &["identifier"]),
+        "method_definition" => name_of(ancestor, &["property_identifier", "identifier"]),
+        "arrow_function" | "function_expression" => {
+            let declarator = ancestor
+                .parent()
+                .filter(|parent| parent.kind() == "variable_declarator")?;
+            name_of(declarator, &["identifier"])
+        }
+        _ => None,
+    }
+}
+
+/// Names the nested functions in start-byte order. A name that an entry or a route label
+/// holds gets the lowest free `#N` (MU-31).
+fn append_nested(
+    found: &mut Found,
+    mut nested: Vec<Nested>,
+    (data, module): (&[u8], &str),
+    used: &mut HashSet<String>,
+) {
+    nested.sort_by_key(|item| item.node.start_byte());
+    for item in nested {
+        let mut scopes: Vec<String> =
+            std::iter::successors(item.node.parent(), |ancestor| ancestor.parent())
+                .filter_map(|ancestor| scope_name(data, ancestor))
+                .collect();
+        scopes.reverse();
+        let name = claim(used, dotted(&scopes, &item.own));
+        push(found, item.node, &name, module);
     }
 }
 
@@ -413,7 +494,7 @@ app.get("/users", (req, res) => req.id ?? 0);
     }
 
     /// MU-9: functions, class methods (`module.Class`), and arrow declarators are separate
-    /// entries with their line spans; nested functions stay inside their parent.
+    /// entries with their line spans, and a nested function declaration is its own entry (MU-31).
     #[test]
     fn mu_9_function_class_method_and_arrow_are_separate_entries() {
         let functions = functions_in_source(BOX, "src/demo/box.ts", Some("/proj"));
@@ -424,9 +505,13 @@ app.get("/users", (req, res) => req.id ?? 0);
                 ("demo.box.Box", "open"),
                 ("demo.box", "arrow"),
                 ("demo.box", "outer"),
+                ("demo.box", "outer.inner"),
             ]
         );
-        assert_eq!(lines(&functions), [(2, 13), (16, 18), (21, 21), (23, 29)]);
+        assert_eq!(
+            lines(&functions),
+            [(2, 13), (16, 18), (21, 21), (23, 29), (24, 27)]
+        );
     }
 
     /// MU-9: byte spans cover the function, method, and arrow declarator nodes exactly.
@@ -570,5 +655,118 @@ app.get((req, res) => 2);
             Some("/proj"),
         );
         assert!(functions.is_empty());
+    }
+
+    const NESTED_ENTRIES: &str = r#"
+export function outer(items) {
+  function helper(x) {
+    return x > 1;
+  }
+  const arrow = (y) => y > 2;
+  var fexp = function (z) {
+    return z;
+  };
+  const values = items.map((n) => (n ? 1 : 0));
+  setTimeout(function later() {
+    return 1;
+  }, 1);
+  app.get("/x", (req, res) => {
+    function inRoute() {}
+    return res;
+  });
+  return helper;
+}
+
+export class Box {
+  open() {
+    function helper() {}
+    class Local {
+      run() {
+        const go = () => 1;
+      }
+    }
+  }
+}
+
+function helper() {}
+[1].forEach(() => {
+  function helper() {}
+});
+"#;
+
+    /// MU-31: a function declaration, and an arrow or function expression that a declarator
+    /// names, inside a function are entries named by the enclosing names. Callbacks stay inside,
+    /// and an anonymous callback adds no name, also when it is a route handler. A name that a
+    /// top-level entry holds gets `#2`.
+    #[test]
+    fn mu_31_nested_named_functions_are_entries() {
+        let functions = functions_in_source(NESTED_ENTRIES, "src/demo/nested.ts", Some("/proj"));
+        assert_eq!(
+            entries(&functions),
+            [
+                ("demo.nested", "outer"),
+                ("demo.nested", "outer.helper"),
+                ("demo.nested", "outer.arrow"),
+                ("demo.nested", "outer.fexp"),
+                ("demo.nested", "GET /x"),
+                ("demo.nested", "outer.inRoute"),
+                ("demo.nested.Box", "open"),
+                ("demo.nested", "Box.open.helper"),
+                ("demo.nested.Box.Local", "run"),
+                ("demo.nested", "Box.open.Local.run.go"),
+                ("demo.nested", "helper"),
+                ("demo.nested", "helper#2"),
+            ]
+        );
+        assert_eq!(
+            lines(&functions),
+            [
+                (2, 19),
+                (3, 5),
+                (6, 6),
+                (7, 9),
+                (14, 17),
+                (15, 15),
+                (22, 29),
+                (23, 23),
+                (25, 27),
+                (26, 26),
+                (32, 32),
+                (34, 34),
+            ]
+        );
+    }
+
+    /// MU-31: the same rules hold in a JavaScript file.
+    #[test]
+    fn mu_31_nested_named_functions_in_javascript() {
+        let source =
+            "function outer() {\n  function inner() {\n    return 1;\n  }\n  return inner;\n}\n";
+        let functions = functions_in_source(source, "src/demo/app.js", Some("/proj"));
+        assert_eq!(names(&functions), ["outer", "outer.inner"]);
+    }
+
+    /// MU-31: a route label keeps its name when a nested function would take the same name,
+    /// also when the nested function comes first in the source.
+    #[test]
+    fn mu_31_route_label_keeps_priority_over_a_nested_name() {
+        let source = "[1].forEach(() => {\n  function GET() {}\n});\napp.get((req, res) => 1);\n";
+        let functions = functions_in_source(source, "src/demo/app.js", None);
+        assert_eq!(
+            lines(&functions)
+                .into_iter()
+                .zip(names(&functions))
+                .collect::<Vec<_>>(),
+            [((2, 2), "GET#2"), ((4, 4), "GET")]
+        );
+    }
+
+    /// MU-31: a callback that is an argument adds no name, also when an identifier stands next to
+    /// it in the call.
+    #[test]
+    fn mu_31_callback_argument_adds_no_name() {
+        let source = "function outer(handler) {\n  register(handler, () => {\n    function h() {}\n  });\n}\n";
+        let functions = functions_in_source(source, "src/demo/app.js", None);
+        assert_eq!(names(&functions), ["outer", "outer.h"]);
     }
 }
