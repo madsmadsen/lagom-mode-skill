@@ -14,14 +14,23 @@ type Found = Vec<(usize, Function)>;
 
 const FUNCTION_TYPES: &[&str] = &[
     "function_declaration",
+    "generator_function_declaration",
     "method_definition",
     "arrow_function",
     "function_expression",
+    "generator_function",
 ];
 const ROUTE_METHODS: &[&str] = &[
     "get", "post", "put", "patch", "delete", "head", "options", "all", "use",
 ];
+/// A route callback is only an arrow function or a function expression.
 const CALLBACKS: &[&str] = &["arrow_function", "function_expression"];
+/// The function values that a declarator or a class field can bind.
+const VALUE_FUNCTIONS: &[&str] = &[
+    "arrow_function",
+    "function_expression",
+    "generator_function",
+];
 const DEFAULT_FUNCTIONS: &[&str] = &[
     "function_declaration",
     "function_expression",
@@ -67,11 +76,11 @@ fn visit<'t>(
     node: Node<'t>,
 ) {
     match node.kind() {
-        "function_declaration" => {
+        "function_declaration" | "generator_function_declaration" => {
             append_function(found, data, node, module);
             append_nested(found, used, data, node, module);
         }
-        "arrow_function" | "function_expression" => {
+        "arrow_function" | "function_expression" | "generator_function" => {
             append_nested(found, used, data, node, module);
         }
         "method_definition" => append_method(found, data, node, module),
@@ -200,7 +209,7 @@ fn append_method(found: &mut Found, data: &[u8], node: Node, module: &str) {
 
 fn arrow_name<'a>(data: &'a [u8], declarator: Node) -> Option<&'a str> {
     let ident = child_of_type(declarator, &["identifier"])?;
-    child_of_type(declarator, CALLBACKS)?;
+    child_of_type(declarator, VALUE_FUNCTIONS)?;
     Some(node_text(data, ident))
 }
 
@@ -223,7 +232,7 @@ fn append_arrows(found: &mut Found, data: &[u8], node: Node, module: &str) {
 /// A class field that holds an arrow function or a function expression, when no function
 /// encloses the field. The namespace is the class namespace (CR-21).
 fn append_field(found: &mut Found, data: &[u8], node: Node, module: &str) {
-    if inside_function(node) || child_of_type(node, CALLBACKS).is_none() {
+    if inside_function(node) || child_of_type(node, VALUE_FUNCTIONS).is_none() {
         return;
     }
     let Some(ident) = child_of_type(node, &["property_identifier"]) else {
@@ -391,9 +400,11 @@ fn scope_name(data: &[u8], ancestor: Node) -> Option<String> {
         "class_declaration" | "abstract_class_declaration" => {
             name_of(ancestor, &["type_identifier", "identifier"])
         }
-        "function_declaration" => name_of(ancestor, &["identifier"]),
+        "function_declaration" | "generator_function_declaration" => {
+            name_of(ancestor, &["identifier"])
+        }
         "method_definition" => name_of(ancestor, &["property_identifier", "identifier"]),
-        "arrow_function" | "function_expression" => {
+        "arrow_function" | "function_expression" | "generator_function" => {
             bound_name_node(ancestor).map(|ident| node_text(data, ident).to_owned())
         }
         _ => None,
@@ -406,10 +417,10 @@ fn scope_name(data: &[u8], ancestor: Node) -> Option<String> {
 /// function, method, or class around it (MU-33).
 fn nested_name<'t>(data: &[u8], node: Node<'t>) -> Option<(String, Node<'t>)> {
     let (own, entry) = match node.kind() {
-        "function_declaration" if has_body(node) => {
+        "function_declaration" | "generator_function_declaration" if has_body(node) => {
             (node_text(data, child_of_type(node, &["identifier"])?), node)
         }
-        "arrow_function" | "function_expression" => {
+        "arrow_function" | "function_expression" | "generator_function" => {
             let declarator = node
                 .parent()
                 .filter(|parent| parent.kind() == "variable_declarator")?;
@@ -881,5 +892,38 @@ function helper() {}
         let source = "function outer(handler) {\n  register(handler, () => {\n    function h() {}\n  });\n}\n";
         let functions = functions_in_source(source, "src/demo/app.js", None);
         assert_eq!(names(&functions), ["outer", "outer.h"]);
+    }
+
+    /// MU-33: a generator is a function. A declaration, an async generator, and a generator expression
+    /// that a declarator or a class field binds are entries, and each is an enclosing function.
+    #[test]
+    fn mu_33_generators_are_entries_and_enclosing_functions() {
+        let source = "function* gen(x) {\n  function helper(y) {}\n}\nasync function* feed(x) {\n  const step = (n) => n;\n}\nconst made = function* (x) {\n  function local(y) {}\n};\nclass Box {\n  walk = function* () {\n    function turn(z) {}\n  };\n}\nfunction outer() {\n  function* inner(x) {}\n  const bound = function* (x) {};\n}\n";
+        let functions = functions_in_source(source, "src/demo/gen.js", Some("/proj"));
+        assert_eq!(
+            entries(&functions),
+            [
+                ("demo.gen", "gen"),
+                ("demo.gen", "gen.helper"),
+                ("demo.gen", "feed"),
+                ("demo.gen", "feed.step"),
+                ("demo.gen", "made"),
+                ("demo.gen", "made.local"),
+                ("demo.gen.Box", "walk"),
+                ("demo.gen", "Box.walk.turn"),
+                ("demo.gen", "outer"),
+                ("demo.gen", "outer.inner"),
+                ("demo.gen", "outer.bound"),
+            ]
+        );
+    }
+
+    /// MU-33: an anonymous generator callback is no entry and adds no name.
+    #[test]
+    fn mu_33_anonymous_generator_callbacks_stay_inside() {
+        let source =
+            "export function* gen(x) {\n  run(function* () {\n    function h() {}\n  });\n}\n";
+        let functions = functions_in_source(source, "src/demo/gen.ts", Some("/proj"));
+        assert_eq!(names(&functions), ["gen", "gen.h"]);
     }
 }
