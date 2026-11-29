@@ -1,0 +1,12 @@
+(defn outer []
+  '(fn q [] (if x 1 0))
+  `(defn m [] (when x 1))
+  "(fn s [] 1)"
+  ;; (fn c [] 1)
+  #_(fn d [] 1)
+  (fn [] 1)
+  #(+ % 1))
+
+(def top (fn g [] (if x 1 0)))
+(letfn [(h [] 1)] (h))
+(comment (defn c [] 1))

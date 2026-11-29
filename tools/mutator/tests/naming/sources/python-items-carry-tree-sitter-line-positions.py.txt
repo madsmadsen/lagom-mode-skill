@@ -1,0 +1,8 @@
+def a():
+    return 1
+
+
+def b():
+    if x:
+        return 1
+    return 0

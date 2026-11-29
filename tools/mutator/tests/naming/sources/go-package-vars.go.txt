@@ -1,0 +1,35 @@
+package calc
+
+var top = func() int {
+	inner := func() int { return 1 }
+	return inner()
+}
+
+var (
+	a = func() int { return 2 }
+	b = func() int {
+		c := func() int { return 3 }
+		return c()
+	}
+)
+
+type Handler struct {
+	Run func() int
+}
+
+func New() Handler {
+	run := func() int { return 4 }
+	return Handler{Run: func() int {
+		inner := func() int { return 5 }
+		return inner()
+	}}
+}
+
+func (h Handler) Go() {
+	_ = func() {
+		bound := func() int { return 6 }
+		_ = bound
+	}
+	x, _ := func() int { return 7 }, 0
+	_ = x
+}

@@ -1,0 +1,2 @@
+var n = 1;
+class A { size = 3; static label = 'a'; }

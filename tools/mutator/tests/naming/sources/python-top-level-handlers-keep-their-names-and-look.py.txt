@@ -1,0 +1,37 @@
+
+@app.get("/health")
+def health():
+    return 1
+
+class Views:
+    @router.get("/items")
+    def items(self):
+        return 1
+
+def decorate(fn):
+    @functools.wraps(fn)
+    def wrapper(*args):
+        return fn(*args) if args else None
+
+    @mock.patch("pkg.mod.attr")
+    def patched(mocked):
+        return 1 if mocked else 0
+
+    @router.get()
+    def unrouted(flag):
+        return 1 if flag else 0
+
+    @router.get(build_path())
+    def computed(flag):
+        return 1 if flag else 0
+
+    @cache
+    @retry(3)
+    def cached(flag):
+        return 1 if flag else 0
+
+    @router.route("/many", methods=METHODS)
+    def many():
+        return 1
+
+    return wrapper

@@ -1,0 +1,90 @@
+export class First {
+  run() {
+    function step() {
+      return 1;
+    }
+    return step();
+  }
+  go = () => {
+    function step() {
+      return 2;
+    }
+    return step();
+  };
+}
+
+export class Second {
+  run() {
+    function step() {
+      return 3;
+    }
+    const step2 = () => 4;
+    return step() + step2();
+  }
+}
+
+export function run() {
+  function step() {
+    return 5;
+  }
+  function step() {
+    return 6;
+  }
+  const f = function named() {
+    function step() {
+      return 7;
+    }
+    return step();
+  };
+  return step() + f();
+}
+
+export function run() {
+  function step() {
+    return 8;
+  }
+  return step();
+}
+
+class Local {
+  method() {
+    class Inner {
+      deep() {
+        function leaf() {
+          return 1;
+        }
+        return leaf();
+      }
+    }
+    return new Inner();
+  }
+}
+
+app.get("/a", (req, res) => {
+  function GET() {
+    return 1;
+  }
+  return GET();
+});
+
+function GET() {
+  function inner() {
+    return 1;
+  }
+  return inner();
+}
+
+const obj = {
+  method() {
+    function inObj() {
+      return 1;
+    }
+    return inObj();
+  },
+  arrow: () => {
+    function inArrow() {
+      return 2;
+    }
+    return inArrow();
+  },
+};

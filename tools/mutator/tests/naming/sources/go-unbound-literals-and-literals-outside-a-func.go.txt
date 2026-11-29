@@ -1,0 +1,13 @@
+package sample
+
+var top = func() {
+	inner := func() { if true {} }
+	inner()
+}
+
+func Outer() {
+	var late func()
+	late = func() { if true {} }
+	_ = func() { if true {} }
+	late()
+}

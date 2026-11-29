@@ -1,0 +1,19 @@
+package sample
+
+func Outer(a bool) {
+	if a {
+		f := func() {}
+		f()
+	} else {
+		f := func() {}
+		f()
+	}
+	g, h := func() {}, func() { if a {} }
+	g()
+	h()
+}
+
+func Other() {
+	f := func() {}
+	f()
+}

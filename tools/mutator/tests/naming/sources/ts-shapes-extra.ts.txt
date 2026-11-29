@@ -1,0 +1,84 @@
+var legacy = function () {
+  return 1;
+};
+
+var arrow = () => 2;
+
+export const store = {
+  load() {
+    function inLoad() {
+      return 1;
+    }
+    return inLoad();
+  },
+  save: function () {
+    return 2;
+  },
+  flag: true,
+};
+
+let state = {
+  get value() {
+    return 1;
+  },
+  set value(v) {},
+  async fetch() {
+    return 2;
+  },
+};
+
+var table = {
+  run() {
+    return 3;
+  },
+};
+
+function build() {
+  const local = {
+    method() {
+      return 4;
+    },
+  };
+  var inner = function () {
+    return 5;
+  };
+  class Local {
+    field = () => 6;
+    method() {
+      return 7;
+    }
+  }
+  return [local, inner, Local];
+}
+
+export class Box {
+  static make = function () {
+    return 8;
+  };
+  handler = async () => {
+    function inside() {
+      return 9;
+    }
+    return inside();
+  };
+  plain = 10;
+  #hidden = () => 11;
+  get size() {
+    return 12;
+  }
+  abstractLike(): void;
+}
+
+abstract class Base {
+  abstract area(): number;
+  describe(): string {
+    return "x";
+  }
+}
+
+export default function () {
+  function inner() {
+    return 13;
+  }
+  return inner();
+}

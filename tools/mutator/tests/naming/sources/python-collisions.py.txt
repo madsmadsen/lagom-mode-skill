@@ -1,0 +1,56 @@
+def run():
+    def step():
+        return 1
+
+    def step():
+        return 2
+
+    return step
+
+
+def run():
+    def step():
+        return 3
+
+    return step
+
+
+class First:
+    def run(self):
+        def step():
+            return 4
+
+        return step
+
+    class Inner:
+        def run(self):
+            return 5
+
+
+class Second:
+    def run(self):
+        def step():
+            return 6
+
+        async def later():
+            def leaf():
+                return 7
+
+            return leaf
+
+        return step, later
+
+
+def outer():
+    class Hidden:
+        def secret(self):
+            def deep():
+                return 8
+
+            return deep
+
+    return Hidden
+
+
+def lambdas():
+    return lambda x: x

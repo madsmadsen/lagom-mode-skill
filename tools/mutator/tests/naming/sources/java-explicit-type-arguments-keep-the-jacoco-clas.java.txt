@@ -1,0 +1,2 @@
+package demo.pkg;
+class Board { void f() { new java.util.ArrayList<String>() { void g() { } }; } }

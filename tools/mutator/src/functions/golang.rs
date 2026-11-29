@@ -67,10 +67,10 @@ fn entry_identity(
     match node.kind() {
         "func_literal" => {
             let own = bound_name(data, node)?;
-            let scopes = scope_names(data, node);
-            if scopes.is_empty() {
+            if !inside_declaration(node) {
                 return None;
             }
+            let scopes = scope_names(data, node);
             Some((claim(used, dotted(&scopes, &own)), package_ns.to_string()))
         }
         "function_declaration" => {
@@ -116,6 +116,17 @@ fn bound_name(data: &[u8], literal: Node<'_>) -> Option<String> {
 fn children(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
     node.named_children(&mut cursor).collect()
+}
+
+/// True when a function declaration or a method encloses `node`. A literal that only a package-level
+/// declaration encloses makes no entry (MU-33).
+fn inside_declaration(node: Node<'_>) -> bool {
+    std::iter::successors(node.parent(), |ancestor| ancestor.parent()).any(|ancestor| {
+        matches!(
+            ancestor.kind(),
+            "function_declaration" | "method_declaration"
+        )
+    })
 }
 
 /// Names of the functions around `node`, outermost first. A method gives `Receiver.name`.
@@ -317,7 +328,8 @@ func (b *Board) Place() {
     /// MU-31: a function literal that a short variable declaration or a `var` names, inside a
     /// function, is an entry in the package namespace. The name lists the enclosing names, with
     /// the receiver type for a method. Goroutine, deferred, argument, and assigned literals stay
-    /// inside. A repeated name gets `#N`.
+    /// inside. A repeated name gets `#N`. A literal at package level makes no entry, and neither
+    /// does a bound literal inside it (MU-33).
     #[test]
     fn mu_31_go_named_function_literals_are_entries() {
         let source = r#"package sample
@@ -370,7 +382,6 @@ var pkg = func() {
                 "sample.Widget Run 22-28",
                 "sample Widget.Run.step 23-26",
                 "sample Widget.Run.step.inner 24-24",
-                "sample pkg.inner 31-31",
             ]
         );
     }

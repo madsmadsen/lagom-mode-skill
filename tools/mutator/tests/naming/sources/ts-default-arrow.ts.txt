@@ -1,0 +1,27 @@
+export default () => {
+  function inner() {
+    return 1;
+  }
+  return inner();
+};
+
+export function* gen() {
+  function inGen() {
+    return 1;
+  }
+  yield inGen();
+}
+
+export async function load() {
+  const result = await fetch("/x").then((r) => {
+    function parse() {
+      return r;
+    }
+    return parse();
+  });
+  const handler = async function () {
+    const nestedArrow = () => 1;
+    return nestedArrow();
+  };
+  return [result, handler];
+}

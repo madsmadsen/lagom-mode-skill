@@ -1,0 +1,8 @@
+fn keep() {}
+#[cfg(test)]
+fn helper() {}
+#[cfg( test )]
+fn spaced() {}
+#[allow(dead_code)]
+#[cfg(test)]
+fn second() {}

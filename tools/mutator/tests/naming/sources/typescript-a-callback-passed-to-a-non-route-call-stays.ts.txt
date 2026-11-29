@@ -1,0 +1,6 @@
+
+function mount(app) {
+  app.listen(3000, () => { if (app) return 1; return 0; });
+  const w = new Widget(() => { if (app) return 1; return 0; });
+  return w;
+}

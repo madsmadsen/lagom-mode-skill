@@ -1,0 +1,1 @@
+class Board { static { class L { void f() { class K { void m() { } } } } } }

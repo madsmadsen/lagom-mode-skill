@@ -1,0 +1,5 @@
+
+function outer(a) {
+  const pick = (x) => { if (x) return 1; return 0; };
+  return pick(a);
+}

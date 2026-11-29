@@ -1,0 +1,8 @@
+mod plain {
+    fn keep() {}
+    #[test]
+    fn check() { if true {} }
+    #[test]
+    #[ignore]
+    fn slow() {}
+}

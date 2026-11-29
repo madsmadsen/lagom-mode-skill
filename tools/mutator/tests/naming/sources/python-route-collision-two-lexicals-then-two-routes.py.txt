@@ -1,0 +1,25 @@
+
+def OUTER():
+    def INNER():
+        return 1
+
+    return INNER
+
+
+def OUTER():
+    def INNER():
+        return 2
+
+    return INNER
+
+
+def build(app):
+    @app.route("", methods=["OUTER.INNER"])
+    def register(flag):
+        return 1 if flag else 0
+
+    @app.route("", methods=["OUTER.INNER"])
+    def enroll(flag, other):
+        return 1 if flag else (0 if other else 2)
+
+    return register

@@ -53,12 +53,10 @@ fn in_block(node: Node) -> bool {
     node.parent().is_some_and(|parent| parent.kind() == "block")
 }
 
-/// Names of the fns, impl types, and traits around `node` up to the nearest module, outermost
-/// first, and whether a fn is among them.
+/// Names of the fns, impl types, and traits around `node`, outermost first, and whether a fn is
+/// among them. The list goes through the modules around `node` too, as crapper does (MU-33).
 fn enclosing(data: &[u8], node: Node) -> (Vec<String>, bool) {
-    let scopes: Vec<Node> = ancestors(node)
-        .take_while(|ancestor| ancestor.kind() != "mod_item")
-        .collect();
+    let scopes: Vec<Node> = ancestors(node).collect();
     let mut names: Vec<String> = scopes
         .iter()
         .filter_map(|scope| match scope.kind() {
@@ -91,10 +89,17 @@ fn is_test_module(data: &[u8], module: Node) -> bool {
     named_tests || has_attribute(data, module, &["#[cfg(test)]"])
 }
 
-/// True when an attribute directly before `item` reads one of `wanted`, ignoring white space.
+/// True when an attribute directly before `item` reads one of `wanted`, ignoring white space. A
+/// comment between the attributes and `item` does not end the run of attributes (MU-33).
 fn has_attribute(data: &[u8], item: Node, wanted: &[&str]) -> bool {
     std::iter::successors(item.prev_sibling(), |sibling| sibling.prev_sibling())
-        .take_while(|sibling| sibling.kind() == "attribute_item")
+        .take_while(|sibling| {
+            matches!(
+                sibling.kind(),
+                "attribute_item" | "line_comment" | "block_comment"
+            )
+        })
+        .filter(|sibling| sibling.kind() == "attribute_item")
         .any(|attribute| {
             let text: String = node_text(data, attribute).split_whitespace().collect();
             wanted.contains(&text.as_str())
@@ -382,6 +387,28 @@ fn outer() {
     fn mu_26_test_attribute_fn_in_a_plain_module_is_skipped() {
         let source = "mod checks {\n    pub fn keep() {}\n\n    #[test]\n    fn check() {}\n\n    #[test]\n    #[ignore]\n    fn slow() {}\n}\n";
         assert_eq!(in_lib(source), ["demo::checks keep"]);
+    }
+
+    #[test]
+    // MU-33 (CR-25): a comment between the attribute and the fn does not hide the attribute, and
+    // another attribute in front of the comment does not make a production fn test code
+    fn mu_33_a_comment_between_attribute_and_fn_keeps_the_attribute() {
+        let source = "pub fn keep() {}\n#[test]\n// a note\nfn check() {}\n#[cfg(test)]\n/* a block note */\nfn helper() {}\n#[derive(Debug)]\n// note\nfn plain() {}\n";
+        assert_eq!(in_lib(source), ["demo keep", "demo plain"]);
+    }
+
+    #[test]
+    // MU-33 (CR-29): the name of a nested fn lists the fns around it through the modules between
+    fn mu_33_nested_fn_name_goes_through_modules_between_the_fns() {
+        let source = "fn outer() {\n    mod inner {\n        fn deep() {\n            fn deeper() {}\n        }\n    }\n}\n";
+        assert_eq!(
+            in_lib(source),
+            [
+                "demo outer",
+                "demo::inner deep",
+                "demo::inner outer.deep.deeper"
+            ]
+        );
     }
 
     #[test]

@@ -1,0 +1,17 @@
+package calc
+
+func Total(items []int) int {
+	positive := func(x int) bool {
+		if x > 0 {
+			return true
+		}
+		return false
+	}
+	sum := 0
+	for _, item := range items {
+		if positive(item) {
+			sum += item
+		}
+	}
+	return sum
+}
