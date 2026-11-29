@@ -15,7 +15,9 @@
 //! a named `(fn name [...])`, and an inner `(defn name ...)`. Its name lists the
 //! enclosing functions, then its own name, joined by dots, for example
 //! `outer.helper`. Its decision points do not count for the enclosing function.
-//! An anonymous `(fn [...])` and `#(...)` stay inside.
+//! An anonymous `(fn [...])` and `#(...)` stay inside. A hidden form holds no entry (CR-34): the form
+//! after a quote or a syntax quote, a `(quote ...)` list, a `(comment ...)` list, and a form that
+//! `#_` discards. A hidden form is still text of the function around it for its complexity.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -205,29 +207,29 @@ fn form_end(source: &[char], index: usize) -> usize {
     }
 }
 
-fn blank_span(start: usize, end: usize, out: &mut String) {
-    out.extend(std::iter::repeat_n(' ', end - start));
+fn fill_span(start: usize, end: usize, fill: char, out: &mut String) {
+    out.extend(std::iter::repeat_n(fill, end - start));
 }
 
-/// Blanks the string, character literal, comment, or `#_` form at `index` into
-/// `out` and returns the index after it. A plain character is copied to `out`
-/// and returns `None`.
-fn blank_or_copy(source: &[char], index: usize, out: &mut String) -> Option<usize> {
+/// Masks the string, character literal, comment, or `#_` form at `index` into `out` and returns the
+/// index after it. A comment and a `#_` form become spaces. A string and a character literal become
+/// `text_fill`. A plain character is copied to `out` and returns `None`.
+fn mask_or_copy(source: &[char], index: usize, text_fill: char, out: &mut String) -> Option<usize> {
     if starts_with_at(source, index, "#_") {
         let end = form_end(source, index + 2);
-        blank_span(index, end, out);
+        fill_span(index, end, ' ', out);
         return Some(end);
     }
-    let end = match source[index] {
-        '"' => string_end(source, index),
-        '\\' => char_literal_end(source, index),
-        ';' => line_end(source, index),
+    let (end, fill) = match source[index] {
+        '"' => (string_end(source, index), text_fill),
+        '\\' => (char_literal_end(source, index), text_fill),
+        ';' => (line_end(source, index), ' '),
         ch => {
             out.push(ch);
             return None;
         }
     };
-    blank_span(index, end, out);
+    fill_span(index, end, fill, out);
     Some(end)
 }
 
@@ -236,13 +238,19 @@ fn blank_or_copy(source: &[char], index: usize, out: &mut String) -> Option<usiz
 /// Character literals are blanked before `"` or `;` can be read, so `\"` does
 /// not open a string and `\;` does not open a comment.
 fn without_strings_and_comments(source: &[char]) -> String {
+    masked(source, ' ')
+}
+
+/// The source with comments and `#_` forms as spaces, and strings and character literals as runs of
+/// `text_fill`. The text has the same number of characters as `source`.
+fn masked(source: &[char], text_fill: char) -> String {
     let mut out = String::with_capacity(source.len());
     let mut resume = 0;
     for index in 0..source.len() {
         if index < resume {
             continue;
         }
-        if let Some(end) = blank_or_copy(source, index, &mut out) {
+        if let Some(end) = mask_or_copy(source, index, text_fill, &mut out) {
             resume = end;
         }
     }
@@ -473,21 +481,74 @@ fn spans_at(clean: &[char], open: usize) -> Vec<Span> {
         .collect()
 }
 
-/// The functions of a form, in source order: the form itself, then each function nested in it. A list
-/// that a quote or a syntax quote starts is data or a template, so it holds none.
+/// Characters that start a reader prefix of a form: a quote, a syntax quote, an unquote, a deref, and a
+/// dispatch such as `#{` or `#(`.
+const PREFIXES: &[char] = &['\'', '`', '~', '@', '#'];
+
+/// True when the character at `index` starts a token: nothing before it, or a character that cannot be
+/// part of a symbol. A quote in the middle of a symbol, as in `inc'`, is not a reader quote.
+fn starts_token(clean: &[char], index: usize) -> bool {
+    index.checked_sub(1).is_none_or(|before| {
+        let ch = clean[before];
+        ch.is_whitespace()
+            || ch == ','
+            || FORM_DELIMITERS.contains(&ch)
+            || ch == '^'
+            || PREFIXES.contains(&ch)
+    })
+}
+
+/// Index just after the form that starts at or after `at` in masked text. A reader prefix and the
+/// metadata of a form belong to it.
+fn masked_form_end(clean: &[char], at: usize) -> usize {
+    let mut at = skip_space(clean, at);
+    loop {
+        match clean.get(at) {
+            Some(ch) if PREFIXES.contains(ch) => at = skip_space(clean, at + 1),
+            Some('^') => {
+                let meta = skip_space(clean, at + 1);
+                at = skip_space(clean, masked_atom_or_map_end(clean, meta));
+            }
+            Some('(' | '[' | '{') => return balanced_end(clean, at),
+            _ => return masked_atom_or_map_end(clean, at),
+        }
+    }
+}
+
+/// Index just after the map or the atom at `at`.
+fn masked_atom_or_map_end(clean: &[char], at: usize) -> usize {
+    if clean.get(at) == Some(&'{') {
+        return balanced_end(clean, at);
+    }
+    skip_while(clean, at, |ch| {
+        !ch.is_whitespace() && !FORM_DELIMITERS.contains(&ch)
+    })
+}
+
+/// True for a list that starts with the symbol `quote` or `comment` (CR-34).
+fn is_hidden_list(clean: &[char], open: usize) -> bool {
+    let head_start = skip_space(clean, open + 1);
+    let head_end = skip_to_name_stop(clean, head_start);
+    let head: String = clean[head_start..head_end].iter().collect();
+    matches!(head.as_str(), "quote" | "comment")
+}
+
+/// The functions of a form, in source order: the form itself, then each function nested in it. A hidden
+/// form holds none (CR-34): the form after a quote or a syntax quote, a `quote` list, and a `comment`
+/// list. `clean` has no comment, no `#_` form, and no string text.
 fn nested_spans(clean: &[char]) -> Vec<Span> {
     let mut spans = Vec::new();
     let mut index = 0;
     while index < clean.len() {
-        if clean[index] != '(' {
-            index += 1;
-        } else if matches!(
-            index.checked_sub(1).map(|before| clean[before]),
-            Some('\'' | '`')
-        ) {
+        let ch = clean[index];
+        if matches!(ch, '\'' | '`') && starts_token(clean, index) {
+            index = masked_form_end(clean, index + 1).max(index + 1);
+        } else if ch == '(' && is_hidden_list(clean, index) {
             index = balanced_end(clean, index);
         } else {
-            spans.extend(spans_at(clean, index));
+            if ch == '(' {
+                spans.extend(spans_at(clean, index));
+            }
             index += 1;
         }
     }
@@ -546,7 +607,7 @@ fn line_of(form: &[char], at: usize, first_line: u32) -> u32 {
 
 /// The form of a top-level `defn`, then each function nested in it, in source order.
 fn entries_of(form: &[char], start_line: u32) -> Vec<Found> {
-    let spans = nested_spans(&chars_of(&without_strings_and_comments(form)));
+    let spans = nested_spans(&chars_of(&masked(form, '0')));
     dotted_names(&spans)
         .into_iter()
         .zip(&spans)
@@ -669,8 +730,13 @@ fn namespace_from_path(path: &str, source_root: &str) -> String {
 pub fn functions_in_source(source: &str, path: &str, project_root: &str) -> Vec<Function> {
     let namespace =
         declared_namespace(source).unwrap_or_else(|| namespace_from_path(path, project_root));
-    let mut used = HashSet::new();
-    extract_functions(source)
+    let found = extract_functions(source);
+    let mut used: HashSet<String> = found
+        .iter()
+        .filter(|item| !item.nested)
+        .map(|item| item.name.clone())
+        .collect();
+    found
         .into_iter()
         .map(|found| Function {
             name: if found.nested {
@@ -1292,6 +1358,10 @@ mod tests {
             .collect()
     }
 
+    fn names_of(source: &str) -> Vec<String> {
+        rows(source).into_iter().map(|row| row.0).collect()
+    }
+
     fn row(name: &str, complexity: u32, start: u32, end: u32) -> (String, u32, u32, u32) {
         (name.to_string(), complexity, start, end)
     }
@@ -1428,6 +1498,94 @@ mod tests {
 (comment (defn c [] 1))
 "#;
         assert_eq!(rows(source), vec![row("outer", 3, 1, 8)]);
+    }
+
+    // CR-31: a top-level name keeps its name. A nested function that would take the same dotted name gets
+    // `#2`, whichever of the two comes first in the file.
+    #[test]
+    fn cr_31_a_top_level_name_is_never_taken_by_a_nested_function() {
+        let after = "(defn outer.inner [] 1)\n(defn outer [] (fn inner [] 2))\n";
+        assert_eq!(
+            rows(after),
+            vec![
+                row("outer.inner", 1, 1, 1),
+                row("outer", 1, 2, 2),
+                row("outer.inner#2", 1, 2, 2),
+            ]
+        );
+        let before = "(defn outer [] (fn inner [] 2))\n(defn outer.inner [] 1)\n";
+        assert_eq!(
+            rows(before),
+            vec![
+                row("outer", 1, 1, 1),
+                row("outer.inner#2", 1, 1, 1),
+                row("outer.inner", 1, 2, 2),
+            ]
+        );
+    }
+
+    // CR-34: a hidden form holds no entry. Each case puts `(fn inner [] 1)` in one kind of hidden form
+    // inside a `defn`. A quote before a form hides the form with or without white space, a comment, or a
+    // discard between them. A `(quote ...)` list, a `(comment ...)` list, and a `#_` form are hidden too.
+    #[test]
+    fn cr_34_each_hidden_form_holds_no_entry() {
+        let hidden = [
+            "'(fn inner [] 1)",
+            "' (fn inner [] 1)",
+            "'\n  (fn inner [] 1)",
+            "' ;; note\n (fn inner [] 1)",
+            "' #_x (fn inner [] 1)",
+            "(quote (fn inner [] 1))",
+            "( quote (fn inner [] 1))",
+            "`(fn inner [] 1)",
+            "` (fn inner [] 1)",
+            "`(a ~(fn inner [] 1))",
+            "'[(fn inner [] 1)]",
+            "' [(fn inner [] 1)]",
+            "'{:a (fn inner [] 1)}",
+            "'#{(fn inner [] 1)}",
+            "'#(fn inner [] 1)",
+            "''(fn inner [] 1)",
+            "(comment (fn inner [] 1))",
+            "(comment\n  (defn inner [] 1))",
+            "#_(fn inner [] 1)",
+            "#_ (fn inner [] 1)",
+        ];
+        for text in hidden {
+            let source = format!("(defn outer [] {text})\n");
+            assert_eq!(names_of(&source), ["outer"], "{text}");
+        }
+    }
+
+    // CR-34: a form next to a hidden form, a quoted atom or string, and a name with a `'` in it do not hide
+    // anything. Only the next form after the quote is hidden.
+    #[test]
+    fn cr_34_only_the_form_after_the_quote_is_hidden() {
+        let shown = [
+            "(fn inner [] 1)",
+            "[(fn inner [] 1)]",
+            "'a (fn inner [] 1)",
+            "'\"text\" (fn inner [] 1)",
+            "'\\a (fn inner [] 1)",
+            "(inc' 1) (fn inner [] 1)",
+            "(quote a) (fn inner [] 1)",
+            "(comment 1) (fn inner [] 1)",
+            "(commented (fn inner [] 1))",
+            "(quoted (fn inner [] 1))",
+            "#_x (fn inner [] 1)",
+        ];
+        for text in shown {
+            let source = format!("(defn outer [] {text})\n");
+            assert_eq!(names_of(&source), ["outer", "outer.inner"], "{text}");
+        }
+    }
+
+    // CR-34: a hidden form is still text of the function around it, so its decision points count for that
+    // function, as in the original. The hidden function has no row.
+    #[test]
+    fn cr_34_a_hidden_form_keeps_its_decision_points_in_the_function_around_it() {
+        let source = "(defn outer [x]\n  (comment (fn dead [] (if x 1 0)))\n  '(when x 1))\n";
+        assert_eq!(rows(source), vec![row("outer", 3, 1, 3)]);
     }
 
     // CR-31: a `letfn` with no bracket, a `fn` with metadata before the name, and a binding with no name give

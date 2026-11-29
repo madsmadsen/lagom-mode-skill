@@ -385,6 +385,21 @@ fn fix_clojure_nested_functions_makes_letfn_bindings_and_named_fn_forms_their_ow
     });
 }
 
+// fix: clojure-hidden-forms (CR-34, AC-45). A function in a quoted form, a `(quote ...)` list, a
+// `(comment ...)` list, or a discarded form is no entry. The recording is the output of the port before CR-34.
+#[test]
+fn fix_clojure_hidden_forms_makes_no_entry_for_a_function_in_a_hidden_form() {
+    check("clojure-hidden-forms", |out| {
+        out.code == 0
+            && namespace_and_cc(out, "host") == Some(("demo.hidden", "2"))
+            && namespace_and_cc(out, "host.live") == Some(("demo.hidden", "2"))
+            && ["host.dead", "host.quoted", "host.quoted-vector"]
+                .into_iter()
+                .chain(["host.quoted-list", "host.spaced", "host.discarded"])
+                .all(|name| row_of(out, name).is_none())
+    });
+}
+
 // fix: jacoco-doctype-subset (CR-24, AC-33). A DOCTYPE with an internal subset gives 75.0 for place.
 #[test]
 fn fix_jacoco_doctype_subset_reads_a_report_with_an_internal_subset() {
