@@ -13,7 +13,8 @@
 //! scored (CR-25): a function in `mod tests` or in a `#[cfg(test)]` module, and a
 //! function with `#[test]` or `#[cfg(test)]`. An `fn` item in the body of a function
 //! is its own entry (CR-29). Its name lists the enclosing functions, `impl` types,
-//! and traits, then its own name, joined by dots, for example `Widget.run.helper`.
+//! implemented traits, and traits, then its own name, joined by dots, for example
+//! `Widget.run.helper` or `Widget.Display.fmt.helper`.
 //! Its namespace is the module namespace. A closure is not an entry.
 
 use std::collections::HashSet;
@@ -77,19 +78,35 @@ fn first_type_name(data: &[u8], node: Node) -> Option<String> {
         .map(|item| node_text(data, item).to_string())
 }
 
-fn impl_type(data: &[u8], imp: Node) -> Option<String> {
-    let mut chosen = None;
-    let mut cursor = imp.walk();
-    for child in imp.children(&mut cursor) {
-        match child.kind() {
-            "for" => chosen = None,
-            "type_identifier" | "generic_type" | "scoped_type_identifier" => {
-                chosen = first_type_name(data, child);
-            }
-            _ => {}
+/// The name of a self type: a type name, a generic type, or a path type, also behind a reference
+/// (`&Widget`, `&mut Widget`, `&'a Widget`). Other self types give no name.
+fn self_type_name(data: &[u8], node: Node) -> Option<String> {
+    match node.kind() {
+        "reference_type" => self_type_name(data, node.child_by_field_name("type")?),
+        "type_identifier" | "generic_type" | "scoped_type_identifier" => {
+            first_type_name(data, node)
         }
+        _ => None,
     }
-    chosen
+}
+
+/// The self type of an `impl`: the `type` field, which comes after `for` in a trait impl.
+fn impl_type(data: &[u8], imp: Node) -> Option<String> {
+    self_type_name(data, imp.child_by_field_name("type")?)
+}
+
+/// The name of the trait that an `impl` implements, without its path and its type arguments.
+fn impl_trait(data: &[u8], imp: Node) -> Option<String> {
+    let mut current = imp.child_by_field_name("trait")?;
+    while matches!(current.kind(), "generic_type" | "scoped_type_identifier") {
+        let field = if current.kind() == "generic_type" {
+            "type"
+        } else {
+            "name"
+        };
+        current = current.child_by_field_name(field)?;
+    }
+    Some(node_text(data, current).to_string())
 }
 
 fn impl_owner(data: &[u8], node: Node) -> Option<String> {
@@ -214,13 +231,17 @@ fn is_naming_item(node: Node) -> bool {
     matches!(node.kind(), "function_item" | "impl_item" | "trait_item")
 }
 
-fn item_name(data: &[u8], item: Node) -> Option<String> {
+/// The names that one enclosing item gives to a nested function. A function gives its name, a
+/// trait gives its name, and an `impl` gives its self type and then the implemented trait, if any.
+fn item_names(data: &[u8], item: Node) -> Vec<String> {
+    let named = |kind: &str| child_of_type(item, &[kind]).map(|n| node_text(data, n).to_string());
     match item.kind() {
-        "impl_item" => impl_type(data, item),
-        "trait_item" => {
-            child_of_type(item, &["type_identifier"]).map(|n| node_text(data, n).to_string())
-        }
-        _ => child_of_type(item, &["identifier"]).map(|n| node_text(data, n).to_string()),
+        "impl_item" => impl_type(data, item)
+            .into_iter()
+            .chain(impl_trait(data, item))
+            .collect(),
+        "trait_item" => named("type_identifier").into_iter().collect(),
+        _ => named("identifier").into_iter().collect(),
     }
 }
 
@@ -233,12 +254,12 @@ fn enclosing_functions(node: Node) -> impl Iterator<Item = Node> {
     std::iter::successors(node.parent(), |n| n.parent()).filter(|n| n.kind() == "function_item")
 }
 
-/// The lexical name of a nested function: the names of the enclosing functions, `impl` types,
-/// and traits, outermost first, then its own name.
+/// The lexical name of a nested function: the names of the enclosing functions, `impl` types and
+/// the traits that they implement, and traits, outermost first, then its own name.
 fn lexical_name(data: &[u8], node: Node, own: &str) -> String {
     let mut names: Vec<String> = std::iter::successors(node.parent(), |n| n.parent())
         .filter(|n| is_naming_item(*n))
-        .filter_map(|n| item_name(data, n))
+        .flat_map(|n| item_names(data, n).into_iter().rev())
         .collect();
     names.reverse();
     names.push(own.to_string());
@@ -264,10 +285,11 @@ fn identity(
     }
 }
 
-/// Complexity of a function, leaving out the functions nested in its blocks.
+/// Complexity of a function, leaving out every function that has its own entry: each `fn` item with
+/// a body inside it, whatever item or block holds it (CR-29).
 fn function_complexity(node: Node) -> u32 {
     complexity(node, is_decision, |current| {
-        current.id() != node.id() && current.kind() == "function_item" && is_block_item(current)
+        current.id() != node.id() && current.kind() == "function_item" && has_block(current)
     })
 }
 
@@ -673,5 +695,125 @@ fn outer(a: bool) -> i32 {
         assert_eq!(namespace("src/a.rs"), "demo::a");
         assert_eq!(namespace("src/a/mod.rs"), "demo::a");
         assert_eq!(namespace("src/bin/main.rs"), "main");
+    }
+
+    // CR-29: the helper names of a trait impl list the type and then the implemented trait, so two
+    // impls on one type do not depend on the order of the source. A trait declaration adds its own
+    // name. An impl of the same trait with other type arguments takes `#2`.
+    #[test]
+    fn cr_29_helper_names_in_a_trait_impl_list_the_trait() {
+        let display_first = "struct Widget;
+impl fmt::Display for Widget {
+    fn fmt(&self) { fn helper() { if true {} } }
+}
+impl fmt::Debug for Widget {
+    fn fmt(&self) { fn helper() {} }
+}
+impl Widget {
+    fn run(&self) { fn helper() {} }
+}
+trait Shape {
+    fn describe(&self) { fn helper() {} }
+}
+impl From<A> for Widget {
+    fn from(a: A) -> Widget { fn helper() {} Widget }
+}
+impl From<B> for Widget {
+    fn from(b: B) -> Widget { fn helper() {} Widget }
+}
+";
+        assert_eq!(
+            names_in(display_first),
+            [
+                "fmt",
+                "Widget.Display.fmt.helper",
+                "fmt",
+                "Widget.Debug.fmt.helper",
+                "run",
+                "Widget.run.helper",
+                "describe",
+                "Shape.describe.helper",
+                "from",
+                "Widget.From.from.helper",
+                "from",
+                "Widget.From.from.helper#2",
+            ]
+        );
+        let swapped = "struct Widget;
+impl fmt::Debug for Widget {
+    fn fmt(&self) { fn helper() {} }
+}
+impl fmt::Display for Widget {
+    fn fmt(&self) { fn helper() {} }
+}
+";
+        assert_eq!(
+            names_in(swapped),
+            [
+                "fmt",
+                "Widget.Debug.fmt.helper",
+                "fmt",
+                "Widget.Display.fmt.helper"
+            ]
+        );
+    }
+
+    // CR-29: the self type of an impl is the `type` field. A reference type keeps its receiver, with
+    // or without `mut` or a lifetime, and the methods stay in the namespace of that type.
+    #[test]
+    fn cr_29_a_reference_self_type_keeps_the_receiver() {
+        let source = "impl Shape for &Widget {
+    fn area(&self) -> i32 { 7 }
+}
+impl Show for &mut Widget {
+    fn show(&self) { fn helper() {} }
+}
+impl<'a> Hide for &'a Gadget {
+    fn hide(&self) { fn helper() {} }
+}
+impl Shape for i32 {
+    fn area(&self) -> i32 { 1 }
+}
+";
+        let dir = crate_named("demo");
+        let functions = functions_in(&dir, "src/lib.rs", source);
+        assert_eq!(
+            summary(&functions),
+            [
+                ("demo::Widget", "area", 1),
+                ("demo::Widget", "show", 1),
+                ("demo", "Widget.Show.show.helper", 1),
+                ("demo::Gadget", "hide", 1),
+                ("demo", "Gadget.Hide.hide.helper", 1),
+                ("demo", "area", 1),
+            ]
+        );
+    }
+
+    // CR-29: a method of an `impl` in a function, and a default method of a trait in a function, are
+    // entries. Their decision points do not count for the enclosing function.
+    #[test]
+    fn cr_29_a_method_in_a_local_impl_does_not_add_its_branches_to_the_enclosing_function() {
+        let source = "fn outer(a: bool) {
+    if a {}
+    struct Local;
+    impl Local {
+        fn go(&self, b: bool) { if b {} if b {} }
+    }
+    trait Tr {
+        fn dflt(&self, c: bool) { if c {} }
+    }
+}
+";
+        let dir = crate_named("demo");
+        let functions = functions_in(&dir, "src/lib.rs", source);
+        assert_eq!(
+            summary(&functions),
+            [
+                ("demo", "outer", 2),
+                ("demo::Local", "go", 3),
+                ("demo", "dflt", 2),
+            ]
+        );
     }
 }
