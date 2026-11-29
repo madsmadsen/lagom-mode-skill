@@ -38,9 +38,9 @@ crapper runs the coverage command of the project. It prints a table on stdout wi
 
 ## Read the output
 
-Each row of the table has one function with its complexity, its coverage, and its CRAP score. Read the rows above 10. If every row is at or below 10, all functions pass.
+Each row of the table has one function with its complexity, its coverage, and its CRAP score. Read the rows above 10. If every row is at or below 10, all functions pass. A named function inside another function has its own row, named `outer.inner`. Its decision points do not count for the outer function. A changed line in the inner function scores both the inner function and each function around it.
 
-Exit 0 only proves that the scored functions pass. Confirm that each changed function has a row. A run that reports no source file comes from file selection, so check the paths. An empty table alone does not prove that the line list is wrong, because a change outside any function also gives an empty table. Check that the line list holds the changed lines. A missing function means that the line list is wrong.
+Exit 0 only proves that the scored functions pass. Confirm that each changed function has a row, nested functions included. A run that reports no source file comes from file selection, so check the paths. An empty table alone does not prove that the line list is wrong, because a change outside any function also gives an empty table. Check that the line list holds the changed lines. A missing function means that the line list is wrong.
 
 crapper reads the coverage report `lcov.info` only below `coverage/` and below `target/coverage/` of the project root. It reads each such report in those two trees at any depth. It reads no report at another path. A report at another path gives every function 0% coverage, and crapper prints no warning. A gate that reads the crapper output cannot tell this case from code without tests. Fix the output path of the coverage command.
 

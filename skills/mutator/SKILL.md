@@ -58,6 +58,8 @@ Two checked files can share one snapshot. Delete it once, then give each file th
 
 With a fresh snapshot, a survivor comes only from a changed line.
 
+A named function inside another function is its own form, named `outer.inner`. Its sites belong to it and not to the outer function. A changed line in it also puts the outer form among the checked forms, because the line range of the outer form holds the line.
+
 To list the sites without a test run, use `mutator --scan <path>`. A scan does not run mutants, so it needs no delete.
 
 ## Read the output

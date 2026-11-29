@@ -140,3 +140,9 @@
 
 - Added a paragraph to each of `skills/crapper/SKILL.md`, `skills/dryer/SKILL.md`, and `skills/mutator/SKILL.md`. Each paragraph names the seven languages of its tool and says how it reads the four JavaScript extensions. Reason: reports said that JavaScript is not supported. The three tools read JavaScript as TypeScript, and the skills did not say so. The crapper paragraph also says that crapper reads these files with the JavaScript grammar.
 - Added SK-26 to section 7.4 of `docs/prd/skills.md` and AC-15 to section 9. AC-1 now cites SK-20 to SK-26. Added the `Languages:` line to the crapper row of section 5, because the crapper skill names that output (docs/PRD.md AC-3). Added the SK-26 item to `docs/skill-checklist.md`.
+
+## 2026-11-29: nested functions in the tool skills (SK-21, SK-22, SK-23)
+
+- Added one rule to each of the crapper, dryer, and mutator skills. A named function inside another function is its own row (crapper), its own form (dryer, mutator), with the name `outer.inner`. A changed line in the inner function scores the inner function and each function around it in crapper. In mutator, it also puts the outer form among the checked forms. dryer never pairs a form with a form that holds it.
+- Reason: crapper CR-28 to CR-35, dryer DR-17 and DR-18, and mutator MU-31 to MU-34 changed these rules, so the skills must tell the agent what to expect in the table and in the snapshots.
+- The `lagom-mode` skill needed no change. It speaks of the functions that contain a changed line, and that stays true.
