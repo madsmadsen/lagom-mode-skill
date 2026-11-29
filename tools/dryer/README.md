@@ -52,7 +52,7 @@ Arguments:
 - `path`: A file or directory to compare. A test file that you name stays in the scan. A test directory that you name yields no file.
 - `filter`: When the argument is not a path, dryer compares only the source files whose path contains this text.
 
-Languages: Clojure (`.clj .cljc .cljs .cljd .bb`), Java (`.java`), Go (`.go`), TypeScript (`.ts .tsx .mts .cts`), JavaScript (`.js .jsx .mjs .cjs`), Rust (`.rs`), and Python (`.py`). Dryer reads JavaScript files as language `typescript`. Clojure compares every top-level form except `ns`. The other languages compare functions and methods. A form compares only with forms in the same language.
+Languages: Clojure (`.clj .cljc .cljs .cljd .bb`), Java (`.java`), Go (`.go`), TypeScript (`.ts .tsx .mts .cts`), JavaScript (`.js .jsx .mjs .cjs`), Rust (`.rs`), and Python (`.py`). Dryer reads JavaScript files as language `typescript`. Clojure compares every top-level form except `ns`. The other languages compare functions and methods. A named function inside another function is its own form (DR-17). Clojure does this inside a top-level `defn` or `defn-`. A form compares only with forms in the same language. A form never pairs with a form of the same file that holds it (DR-18).
 
 Exit codes:
 
@@ -74,6 +74,16 @@ The snapshot is `.metrics/dry.edn`. It uses EDN, the Clojure data format. The sa
 - The port runs the scan on a worker thread and exits `70` when that thread does not start or when it panics (DR-13). The original runs on its main thread and never exits `70`. A panic also prints the message of the default Rust panic hook on standard error.
 - The file `parity/fixes.toml` lists each difference from the original. The port leaves a Rust function out when it is test code (DR-15). A function is test code when an enclosing `mod` is named `tests`, when an enclosing `mod` has `#[cfg(test)]`, or when the function has `#[test]` or `#[cfg(test)]`. The original skips a function only in a `mod` named `tests`.
 - When the port cannot read a source file, it prints a warning and goes on (DR-16). The original stops with a Python traceback and exit code `1`.
+- The port compares each named function that another function holds as its own form (DR-17). The original leaves it out. These are named functions:
+  - Python: a `def` inside a function.
+  - Rust: a `fn` item inside a function or a method. A `fn` item in test code stays out (DR-15).
+  - TypeScript and JavaScript: a function declaration, a method, or an arrow function or function expression that a variable declaration or a class field binds to a name.
+  - Java: a method of a local class or of an anonymous class inside a method.
+  - Go: a function literal that `:=` or `var` binds to one name inside a function.
+  - Clojure: a `(fn name ...)`, `(defn name ...)`, or `(defn- name ...)` form, and each `letfn` binding, inside a top-level `defn` or `defn-`.
+
+  A lambda, a closure, a callback, a goroutine literal, and an anonymous `fn` stay inside their function. The report shows a form only by file and lines, so it gives a nested form no name.
+- The port never pairs two forms of one file when the line range of one holds the line range of the other (DR-18). The original pairs a form with the form that it holds.
 
 ## Parity
 
