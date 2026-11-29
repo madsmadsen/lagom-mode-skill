@@ -5,6 +5,7 @@
 use tree_sitter::Node;
 
 use crate::clojure_sites;
+use crate::functions::rust;
 use crate::model::{Language, RawSite};
 use crate::ts;
 
@@ -131,6 +132,9 @@ fn discover_tree(source: &str, language: Language, path: &str) -> Vec<RawSite> {
     let mut stack: Vec<(Node, usize)> = vec![(tree.root_node(), 0)];
     while let Some((node, depth)) = stack.pop() {
         ancestors.truncate(depth);
+        if language == Language::Rust && rust::is_test_item(data, node) {
+            continue;
+        }
         visit_node(
             At {
                 node,

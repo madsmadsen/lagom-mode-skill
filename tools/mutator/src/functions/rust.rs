@@ -83,6 +83,15 @@ fn is_test_code(data: &[u8], function: Node) -> bool {
             .any(|module| is_test_module(data, module))
 }
 
+/// True for a fn item or a mod item that is test code. Site discovery skips its bytes (MU-26).
+pub(crate) fn is_test_item(data: &[u8], node: Node) -> bool {
+    match node.kind() {
+        "function_item" => is_test_code(data, node),
+        "mod_item" => is_test_module(data, node),
+        _ => false,
+    }
+}
+
 fn is_test_module(data: &[u8], module: Node) -> bool {
     let named_tests = child_of_type(module, &["identifier"])
         .is_some_and(|ident| node_text(data, ident) == "tests");

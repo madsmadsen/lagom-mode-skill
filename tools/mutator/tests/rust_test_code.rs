@@ -76,3 +76,49 @@ fn mu_26_ac18_scan_lists_sites_for_production_rust_only() {
         out.stdout
     );
 }
+
+const NESTED_TEST_RS: &str = "\
+pub fn prod() -> bool {
+    #[cfg(test)]
+    fn helper() -> bool {
+        3 > 2
+    }
+    #[test]
+    fn check() {
+        let _ = 5 < 6;
+    }
+    #[cfg(test)]
+    mod inner_tests {
+        fn deep() -> bool {
+            8 >= 7
+        }
+    }
+    7 > 6
+}
+";
+
+/// The `line operator` part of each site row of a scan.
+fn scanned_sites(stdout: &str) -> Vec<&str> {
+    stdout
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.trim().split_once(' ')?.0.rsplit_once(':'))
+        .map(|(_, line)| line)
+        .collect()
+}
+
+// MU-26, MU-31: a test fn nested in a production fn has no entry and no site. A site in its bytes
+// must not bind to the production fn. Only the production literal on line 16 is a site.
+#[test]
+fn mu_26_mu_31_scan_makes_no_site_in_a_test_fn_nested_in_a_production_fn() {
+    let dir = project();
+    write(dir.path(), "src/lib.rs", NESTED_TEST_RS);
+    let out = run(dir.path(), &["--scan", "--no-coverage", "src/lib.rs"]);
+    assert_eq!(out.code, 0, "stderr:\n{}", out.stderr);
+    assert_eq!(
+        scanned_sites(&out.stdout),
+        ["16"],
+        "stdout:\n{}",
+        out.stdout
+    );
+}
