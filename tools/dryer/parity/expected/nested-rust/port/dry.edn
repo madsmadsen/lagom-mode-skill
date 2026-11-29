@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 0.68115942029
+  :language "rust"
+  :left {:file "src/a.rs", :start-line 2, :end-line 15}
+  :right {:file "src/b.rs", :start-line 1, :end-line 12}
+  :left-nodes 137
+  :right-nodes 130}
+]}
