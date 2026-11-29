@@ -1,0 +1,705 @@
+# Expected rows of the port, made by the crapper scanner (CR-8, CR-21, CR-22, CR-28 to CR-33). See naming_parity.rs.
+== clojure-a-nested-entry-counts-as-one-form-in-a-cond.clj.txt src/demo/core.clj /proj
+outer	demo.core	1	2
+outer.f	demo.core	2	2
+== clojure-adjacent-nested-functions-are-siblings.clj.txt src/demo/core.clj /proj
+outer	demo.core	1	2
+outer.a	demo.core	2	2
+outer.b	demo.core	2	2
+outer	demo.core	3	3
+== clojure-extracts-defn-names-lines-and-namespace.clj.txt src/demo/core.clj /proj
+choose	demo.core	3	4
+hidden	demo.core	6	7
+== clojure-inner-defn-nested-names-and-repeats.clj.txt src/demo/core.clj /proj
+outer	demo.core	1	6
+outer.inner	demo.core	2	2
+outer.deep	demo.core	3	3
+outer.deep.leaf	demo.core	3	3
+outer.go	demo.core	4	4
+outer.go#2	demo.core	5	5
+other	demo.core	8	9
+other.go	demo.core	9	9
+== clojure-letfn-bindings-and-named-fn-forms-are-their.clj.txt src/demo/core.clj /proj
+outer	demo.core	3	10
+outer.helper	demo.core	4	5
+outer.other	demo.core	6	6
+outer.named	demo.core	7	7
+== clojure-letfn-bindings-keep-source-order-and-quotes.clj.txt src/demo/core.clj /proj
+outer	demo.core	1	5
+outer.a	demo.core	2	2
+outer.a.x	demo.core	2	2
+outer.b	demo.core	3	3
+== clojure-namespace-falls-back-to-the-path.clj.txt src/demo/core_extra.clj /proj
+foo	demo.core-extra	1	1
+== clojure-odd-shapes-of-fn-and-letfn.clj.txt src/demo/core.clj /proj
+outer	demo.core	1	6
+outer.once	demo.core	3	3
+outer.x	demo.core	4	4
+== clojure-quoted-text-and-top-level-forms-make-no-nest.clj.txt src/demo/core.clj /proj
+outer	demo.core	1	8
+== clojure-reader-keeps-the-real-namespace-name-and-dec.clj.txt src/demo/core.clj /proj
+kept	demo.core	5	7
+also	demo.core	8	8
+quoted	demo.core	9	11
+semi	demo.core	12	14
+== clojure-the-first-nested-function-can-repeat-a-name.clj.txt src/demo/core.clj /proj
+a	demo.core	1	1
+a.go	demo.core	1	1
+a.go#2	demo.core	1	1
+== go-a-bound-function-literal-is-its-own-entry.go.txt sample.go -
+Outer	sample	3	27
+Outer.check	sample	4	9
+Outer.each	sample	10	14
+== go-counts-the-same-decisions-as-crap4go.go.txt sample.go -
+Branchy	sample	3	13
+== go-import-path-comes-from-go-mod.go.txt internal/game/board.go @tmp gomod=github.com/acme/demo
+Place	github.com/acme/demo/internal/game.Board	5	9
+== go-methods-are-namespaced-by-receiver-type.go.txt widget.go -
+Run	sample.Widget	5	10
+Simple	sample	12	12
+== go-names-list-the-receiver-and-each-enclosing-n.go.txt sample.go -
+Run	sample.Widget	5	15
+Widget.Run.step	sample	6	9
+Widget.Run.step.inner	sample	7	7
+Widget.Run.late	sample	11	11
+== go-repeated-names-get-numbers-and-multiple-decl.go.txt sample.go -
+Outer	sample	3	14
+Outer.f	sample	5	5
+Outer.f#2	sample	8	8
+Outer.g	sample	11	11
+Outer.h	sample	11	11
+Other	sample	16	19
+Other.f	sample	17	17
+== go-unbound-literals-and-literals-outside-a-func.go.txt sample.go -
+Outer	sample	8	13
+== java-a-lambda-makes-no-name-and-a-lambda-in-a-fie.java.txt src/demo/pkg/Board.java -
+f	Board	3	3
+f.<anon>.g	Board	3	3
+== java-a-method-in-a-static-initializer-keeps-its-o.java.txt src/demo/pkg/Board.java -
+v	Board	1	1
+== java-anonymous-class-methods-do-not-raise-the-com.java.txt Sample.java -
+outer	Sample	3	12
+outer.<anon>.run	Sample	5	9
+== java-counts-the-same-decisions-as-crap4java-2.java.txt Sample.java -
+nested	Sample	3	30
+switched	Sample	32	42
+== java-counts-the-same-decisions-as-crap4java.java.txt Sample.java -
+score	Sample	3	21
+== java-explicit-type-arguments-keep-the-jacoco-clas.java.txt src/demo/pkg/Board.java -
+f	demo.pkg.Board	2	2
+f.<anon>.g	demo.pkg.Board	2	2
+== java-ignores-constructors-and-names-the-class-for.java.txt src/demo/pkg/Board.java -
+place	demo.pkg.Board	5	5
+tick	demo.pkg.Board.Inner	6	6
+== java-jacoco-class-follows-the-javac-numbering.java.txt src/demo/pkg/Board.java -
+a	demo.pkg.Board	3	7
+a.L.m	demo.pkg.Board	4	4
+a.L.m.K.n	demo.pkg.Board	4	4
+a.<anon>.x	demo.pkg.Board	5	5
+a.<anon>.x#2	demo.pkg.Board	6	6
+Board.C.z	demo.pkg.Board	8	8
+b	demo.pkg.Board	9	12
+b.L.m	demo.pkg.Board	10	10
+b.<anon>.y	demo.pkg.Board	11	11
+== java-java-source-is-read-by-the-java-reader-and-a.java.txt Board.java /proj
+place	Board	1	1
+== java-keywords-in-comments-and-strings-are-not-dec.java.txt Sample.java -
+stable	Sample	3	8
+== java-member-types-stay-in-the-namespace.java.txt src/demo/pkg/Board.java -
+f	demo.pkg.Outer.Inner	2	2
+f.L.m	demo.pkg.Outer.Inner	2	2
+== java-methods-of-local-and-anonymous-classes-are-t.java.txt src/demo/pkg/Board.java -
+play	demo.pkg.Board	3	17
+play.Local.tick	demo.pkg.Board	5	8
+play.<anon>.run	demo.pkg.Board	11	13
+== java-uncertain-binary-names-give-no-jacoco-class-2.java.txt src/demo/pkg/Board.java -
+h	Board.E	1	1
+f	Board.E	1	1
+f.L.m	Board.E	1	1
+== java-uncertain-binary-names-give-no-jacoco-class-3.java.txt src/demo/pkg/Board.java -
+f	Board	1	1
+f.<anon>.g	Board	1	1
+== java-uncertain-binary-names-give-no-jacoco-class-4.java.txt src/demo/pkg/Board.java -
+f	Board	1	1
+f.L.m	Board	1	1
+== java-uncertain-binary-names-give-no-jacoco-class.java.txt src/demo/pkg/Board.java -
+f	Board.L	1	1
+f.K.m	Board.L	1	1
+== python-a-repeated-route-label-gets-a-suffix.py.txt src/demo/api.py /proj
+build	demo.api	2	9
+GET /users	demo.api	4	5
+GET /users#2	demo.api	8	9
+== python-function-method-and-nested-function.py.txt src/demo/box.py /proj
+choose	demo.box	2	25
+open	demo.box.Box	28	29
+shut	demo.box.Box	32	34
+outer	demo.box	36	41
+outer.inner	demo.box	37	40
+load	demo.box	43	45
+== python-items-carry-tree-sitter-line-positions.py.txt src/demo/lines.py /proj
+a	demo.lines	1	2
+b	demo.lines	5	8
+== python-module-names-follow-source-root-values-10.py.txt lib\pkg\mod.py lib\
+f	pkg.mod	1	2
+== python-module-names-follow-source-root-values-2.py.txt src/pkg/mod.py src
+f	pkg.mod	1	2
+== python-module-names-follow-source-root-values-3.py.txt src/pkg/mod.py src\
+f	pkg.mod	1	2
+== python-module-names-follow-source-root-values-4.py.txt src/pkg/mod.py src/
+f	pkg.mod	1	2
+== python-module-names-follow-source-root-values-5.py.txt other/pkg/mod.py lib
+f	other.pkg.mod	1	2
+== python-module-names-follow-source-root-values-6.py.txt lib/pkg/mod.py lib
+f	pkg.mod	1	2
+== python-module-names-follow-source-root-values-7.py.txt ./lib/pkg/mod.py lib
+f	lib.pkg.mod	1	2
+== python-module-names-follow-source-root-values-8.py.txt /x/y.py -
+f	.x.y	1	2
+== python-module-names-follow-source-root-values-9.py.txt ./src/pkg/mod.py .
+f	pkg.mod	1	2
+== python-module-names-follow-source-root-values.py.txt x.py -
+f	x	1	2
+== python-namespace-strips-roots-src-and-init-2.py.txt /proj/src/demo/app.py /proj
+f	demo.app	1	2
+== python-namespace-strips-roots-src-and-init-3.py.txt pkg/src/demo/__init__.py -
+f	demo	1	2
+== python-namespace-strips-roots-src-and-init-4.py.txt ./src/demo/app.py .
+f	demo.app	1	2
+== python-namespace-strips-roots-src-and-init.py.txt __init__.py -
+f	__init__	1	2
+== python-nested-async-names-include-their-lexical-sco.py.txt src/demo/api.py /proj
+open	demo.api.Box	3	11
+Box.open.helper	demo.api	5	9
+Box.open.helper.leaf	demo.api	7	8
+Box.open.helper#2	demo.api	10	11
+close	demo.api.Box	13	15
+Box.close.helper	demo.api	14	15
+== python-nested-class-method-is-its-own-entry.py.txt src/demo/sample.py /proj
+tick	demo.sample.Outer.Inner	4	7
+factory	demo.sample	9	15
+secret	demo.sample.Hidden	11	14
+== python-route-collision-lexical-declared-before-the.py.txt src/demo/api.py /proj
+OUTER	demo.api	2	6
+OUTER.INNER#2	demo.api	3	4
+build	demo.api	9	14
+OUTER.INNER	demo.api	11	12
+== python-route-collision-route-declared-before-the-le.py.txt src/demo/api.py /proj
+build	demo.api	2	7
+OUTER.INNER	demo.api	4	5
+OUTER	demo.api	10	14
+OUTER.INNER#2	demo.api	11	12
+== python-route-collision-two-lexicals-then-two-routes.py.txt src/demo/api.py /proj
+OUTER	demo.api	2	6
+OUTER.INNER#3	demo.api	3	4
+OUTER	demo.api	9	13
+OUTER.INNER#4	demo.api	10	11
+build	demo.api	16	25
+OUTER.INNER	demo.api	18	19
+OUTER.INNER#2	demo.api	22	23
+== python-route-handlers-in-a-factory-are-their-own-en.py.txt src/demo/api.py /proj
+build_router	demo.api	2	49
+GET /users/{user_id}	demo.api	8	11
+POST /users	demo.api	15	16
+GET|POST /sync	demo.api	19	20
+GET /legacy	demo.api	23	24
+GET /users/{user_id}#2	demo.api	27	28
+GET /users/{user_id}#3	demo.api	31	32
+DELETE PATHS.user	demo.api	35	36
+GET {PREFIX}/items	demo.api	39	40
+GET	demo.api	43	44
+build_router.helper	demo.api	46	47
+== python-strings-and-comments-do-not-add-decisions.py.txt src/demo/__init__.py /proj
+literal	demo	2	6
+== python-top-level-handlers-keep-their-names-and-look.py.txt src/demo/api.py /proj
+health	demo.api	3	4
+items	demo.api.Views	8	9
+decorate	demo.api	11	37
+decorate.wrapper	demo.api	13	14
+decorate.patched	demo.api	17	18
+decorate.unrouted	demo.api	21	22
+decorate.computed	demo.api	25	26
+decorate.cached	demo.api	30	31
+GET /many	demo.api	34	35
+== python-without-a-bundle-entries-have-no-coverage-an.py.txt src/app.py @tmp
+run	app	1	2
+== rust-a-cfg-test-helper-function-is-skipped.rs.txt src/lib.rs @tmp cargo=demo
+keep	demo	1	1
+== rust-a-cfg-test-impl-block-keeps-its-functions-as.rs.txt src/lib.rs @tmp cargo=demo
+place	demo::Board	3	3
+== rust-a-closure-stays-inside-and-a-fn-in-a-closure.rs.txt src/lib.rs @tmp cargo=demo
+outer	demo	1	7
+outer.deep	demo	4	4
+== rust-a-comment-between-the-attribute-and-the-func.rs.txt src/lib.rs @tmp cargo=demo
+keep	demo	1	1
+== rust-a-fn-in-a-block-outside-any-function-is-not.rs.txt src/lib.rs @tmp cargo=demo
+== rust-a-fn-nested-in-test-code-is-not-an-entry.rs.txt src/lib.rs @tmp cargo=demo
+keep	demo	1	1
+keep.kept	demo	1	1
+== rust-a-module-named-tests-is-skipped-and-its-neig.rs.txt src/lib.rs @tmp cargo=demo
+keep	demo	1	1
+neighbor	demo	5	5
+== rust-a-nested-fn-has-its-own-lines-and-the-outer.rs.txt src/lib.rs @tmp cargo=demo
+run	demo::Widget	3	9
+Widget.run.helper	demo	4	6
+outer	demo	12	26
+outer.inner	demo	13	19
+outer.inner.leaf	demo	14	17
+outer.inner#2	demo	21	21
+== rust-a-nested-fn-is-its-own-entry-named-by-its-en.rs.txt src/lib.rs @tmp cargo=demo
+run	demo::Widget	3	9
+Widget.run.helper	demo	4	6
+outer	demo	12	26
+outer.inner	demo	13	19
+outer.inner.leaf	demo	14	17
+outer.inner#2	demo	21	21
+== rust-a-nested-fn-uses-the-module-namespace-of-its.rs.txt src/lib.rs @tmp cargo=demo
+f	demo::inner	2	2
+f.g	demo::inner	2	2
+d	demo	5	5
+T.d.e	demo	5	5
+== rust-a-test-function-in-a-plain-module-is-skipped.rs.txt src/lib.rs @tmp cargo=demo
+keep	demo::plain	2	2
+== rust-crate-root-files-map-to-their-module-paths-2.rs.txt src/a/mod.rs @tmp cargo=demo
+f	demo::a	1	1
+== rust-crate-root-files-map-to-their-module-paths-3.rs.txt src/main.rs @tmp cargo=demo
+f	demo	1	1
+== rust-crate-root-files-map-to-their-module-paths-4.rs.txt src/bin/main.rs @tmp cargo=demo
+f	main	1	1
+== rust-crate-root-files-map-to-their-module-paths-5.rs.txt src/lib.rs @tmp cargo=demo
+f	demo	1	1
+== rust-crate-root-files-map-to-their-module-paths.rs.txt src/a.rs @tmp cargo=demo
+f	demo::a	1	1
+== rust-functions-in-a-cfg-test-module-are-skipped.rs.txt src/lib.rs @tmp cargo=demo
+keep	demo	1	1
+== rust-functions-methods-and-skipped-tests.rs.txt src/lib.rs @tmp cargo=demo-game
+choose	demo_game	2	11
+run	demo_game::Sample	14	16
+draw	demo_game::Sample	20	20
+outer	demo_game	29	33
+outer.inner	demo_game	30	32
+== rust-impl-for-a-generic-type-uses-its-base-name.rs.txt src/lib.rs @tmp cargo=demo
+draw	demo::Vec	2	2
+== rust-items-carry-tree-sitter-line-positions.rs.txt src/lib.rs @tmp cargo=demo
+a	demo	1	2
+b	demo	4	4
+== rust-loops-try-and-logic-operators-each-count.rs.txt src/lib.rs @tmp cargo=demo
+spin	demo	1	8
+== rust-module-paths-outside-the-usual-layout-2.rs.txt src/game/mod.rs @tmp cargo=demo
+open	demo::game	1	1
+== rust-module-paths-outside-the-usual-layout-3.rs.txt src/bin/tool.rs @tmp cargo=demo
+main_ok	tool	1	1
+== rust-module-paths-outside-the-usual-layout.rs.txt notes.rs @tmp cargo=demo
+bare	demo::notes	1	1
+== rust-nested-module-path-from-file-layout.rs.txt src/game/board.rs @tmp cargo=demo
+place	demo::game::board	1	1
+== rust-other-test-looking-attributes-stay-productio.rs.txt src/lib.rs @tmp cargo=demo
+a	demo::prod	3	3
+b	demo::both	7	7
+c	demo	10	10
+d	demo	12	12
+e	demo	15	15
+== typescript-a-callback-bound-to-a-name-is-not-a-route.ts.txt src/demo/box.ts /proj
+outer	demo.box	2	5
+outer.pick	demo.box	3	3
+== typescript-a-callback-passed-to-a-non-route-call-stays.ts.txt src/demo/box.ts /proj
+mount	demo.box	2	6
+== typescript-a-function-in-a-local-class-method-and-in-an.ts.txt src/demo/box.ts /proj
+outer	demo.box	2	13
+run	demo.box.Local	4	7
+outer.Local.run.h	demo.box	5	5
+outer.g	demo.box	10	10
+default	demo.box	17	20
+== typescript-a-function-in-a-route-callback-names-the-enc.ts.txt src/demo/box.ts /proj
+mount	demo.box	2	10
+GET /users	demo.box	3	9
+mount.pick	demo.box	4	7
+GET /top	demo.box	11	17
+== typescript-a-nested-callback-that-is-not-a-route-stays.ts.txt src/demo/box.ts /proj
+outer	demo.box	2	5
+== typescript-a-nested-entry-has-its-own-lines.ts.txt src/demo/box.ts /proj
+outer	demo.box	2	21
+outer.inner	demo.box	3	6
+outer.arrow	demo.box	7	7
+outer.fn	demo.box	8	11
+== typescript-a-var-or-field-that-holds-no-function-makes.ts.txt src/demo/box.ts /proj
+== typescript-express-handlers-are-entries-and-leave-the-p.ts.txt src/demo/routes.ts /proj
+mount	demo.routes	2	14
+GET /users	demo.routes	4	7
+POST /users	demo.routes	8	10
+USE	demo.routes	11	11
+GET /items	demo.routes	12	12
+POST /items	demo.routes	12	12
+GET /health	demo.routes	15	15
+GET /users#2	demo.routes	16	16
+GET /users#3	demo.routes	16	16
+DELETE /users/${id}	demo.routes	17	17
+== typescript-function-class-method-and-arrow-are-separate.ts.txt src/demo/box.ts /proj
+choose	demo.box	2	13
+open	demo.box.Box	16	18
+arrow	demo.box	21	21
+outer	demo.box	23	29
+outer.inner	demo.box	24	27
+== typescript-issue-20-shapes-file-gives-seven-entries-in-2.js.txt src/shapes.js /proj
+plain	shapes	2	5
+viaVar	shapes	7	10
+objectMethod	shapes.store	13	17
+method	shapes.Box	21	24
+field	shapes.Box	25	29
+legacy	shapes	32	35
+default	shapes	37	40
+== typescript-issue-20-shapes-file-gives-seven-entries-in.ts.txt src/shapes.ts /proj
+plain	shapes	2	5
+viaVar	shapes	7	10
+objectMethod	shapes.store	13	17
+method	shapes.Box	21	24
+field	shapes.Box	25	29
+legacy	shapes	32	35
+default	shapes	37	40
+== typescript-javascript-files-give-nested-entries-too.js.txt src/demo/app.js /proj
+outer	demo.app	1	4
+outer.inner	demo.app	2	2
+== typescript-javascript-files-use-the-same-rules-2.mjs.txt src/demo/app.mjs /proj
+choose	demo.app	2	4
+GET /users	demo.app	5	5
+== typescript-javascript-files-use-the-same-rules.js.txt src/demo/app.js /proj
+choose	demo.app	2	4
+GET /users	demo.app	5	5
+== typescript-let-and-const-object-literals-hold-methods.ts.txt src/demo/box.ts /proj
+one	demo.box.a	1	1
+two	demo.box.b	2	2
+== typescript-names-list-enclosing-classes-and-functions-a.ts.txt src/demo/box.ts /proj
+open	demo.box.Box	3	12
+Box.open.helper	demo.box	4	7
+Box.open.helper.leaf	demo.box	5	5
+Box.open.helper#2	demo.box	9	9
+top	demo.box	14	17
+top.deep	demo.box	15	15
+== typescript-nullish-and-optional-chains-are-branches.ts.txt src/demo/box.ts /proj
+choose	demo.box	2	4
+text	demo.box	5	7
+== typescript-shapes-inside-a-function-stay-inside-it.ts.txt src/demo/box.ts /proj
+outer	demo.box	2	7
+outer.inner	demo.box	3	3
+== typescript-tsx-grammar-counts-jsx-logic.tsx.txt src/ui/view.tsx /proj
+View	ui.view	2	4
+== python-collisions.py.txt src/demo/collide.py /proj
+run	demo.collide	1	8
+run.step	demo.collide	2	3
+run.step#2	demo.collide	5	6
+run	demo.collide	11	15
+run.step#3	demo.collide	12	13
+run	demo.collide.First	19	23
+First.run.step	demo.collide	20	21
+run	demo.collide.First.Inner	26	27
+run	demo.collide.Second	31	41
+Second.run.step	demo.collide	32	33
+Second.run.later	demo.collide	35	39
+Second.run.later.leaf	demo.collide	36	37
+outer	demo.collide	44	52
+secret	demo.collide.Hidden	46	50
+outer.Hidden.secret.deep	demo.collide	47	48
+lambdas	demo.collide	55	56
+== python-route-labels.py.txt src/demo/routes.py /proj
+top	demo.routes	7	8
+setup	demo.routes.Service	12	47
+GET /svc/{id}	demo.routes	14	15
+POST|PUT /svc	demo.routes	18	19
+POST|PUT /svc#2	demo.routes	22	23
+WEBSOCKET /ws	demo.routes	26	27
+GET /dyn/{self}	demo.routes	30	31
+Service.setup.relative	demo.routes	34	35
+GET PATH	demo.routes	38	39
+GET /kw	demo.routes	42	43
+GET	demo.routes	46	47
+GET	demo.routes	50	62
+GET /x	demo.routes	52	53
+GET.helper	demo.routes	55	60
+GET /x#2	demo.routes	57	58
+clash	demo.routes	65	77
+GET#2	demo.routes	67	68
+GET#3	demo.routes	71	72
+clash.GET	demo.routes	74	75
+== python-edge-names.py.txt src/demo/edge.py /proj
+decorated	demo.edge	4	12
+decorated.wrapper	demo.edge	6	10
+decorated.wrapper.inner_wrapper	demo.edge	7	8
+size	demo.edge.Box	17	21
+Box.size.compute	demo.edge	18	19
+make	demo.edge.Box	24	32
+method	demo.edge.Box.Local	26	30
+Box.make.Local.method.deeper	demo.edge	27	28
+conditional	demo.edge	36	40
+conditional.nested	demo.edge	37	38
+conditional	demo.edge	42	43
+guarded	demo.edge	46	50
+guarded.nested	demo.edge	47	48
+== ts-callbacks.ts.txt src/demo/callbacks.ts /proj
+GET /users	demo.callbacks	5	11
+GET /users#2	demo.callbacks	13	18
+named	demo.callbacks	27	46
+named.inNamed	demo.callbacks	29	31
+named.arrowInNamed	demo.callbacks	32	32
+named.second	demo.callbacks	36	41
+named.second.deep	demo.callbacks	37	39
+named.second#2	demo.callbacks	42	44
+top	demo.callbacks	48	56
+top.helper	demo.callbacks	49	51
+top.helper2	demo.callbacks	52	54
+== ts-collisions.ts.txt src/demo/collide.ts /proj
+run	demo.collide.First	2	7
+First.run.step	demo.collide	3	5
+go	demo.collide.First	8	13
+First.go.step	demo.collide	9	11
+run	demo.collide.Second	17	23
+Second.run.step	demo.collide	18	20
+Second.run.step2	demo.collide	21	21
+run	demo.collide	26	40
+run.step	demo.collide	27	29
+run.step#2	demo.collide	30	32
+run.f	demo.collide	33	38
+run.f.step	demo.collide	34	36
+run	demo.collide	42	47
+run.step#3	demo.collide	43	45
+method	demo.collide.Local	50	60
+deep	demo.collide.Local.Inner	52	57
+Local.method.Inner.deep.leaf	demo.collide	53	55
+GET /a	demo.collide	63	68
+GET	demo.collide	70	75
+GET.inner	demo.collide	71	73
+method	demo.collide.obj	78	83
+method.inObj	demo.collide	79	81
+== rust-traits.rs.txt src/lib.rs @tmp cargo=demo
+describe	demo	8	13
+Shape.describe.helper	demo	9	11
+fmt	demo::Widget	17	22
+Widget.fmt.helper	demo	18	20
+fmt	demo::Widget	26	31
+Widget.fmt.helper#2	demo	27	29
+area	demo::Widget	35	43
+Widget.area.helper	demo	36	38
+Widget.area.helper#2	demo	39	41
+area	demo::Wrapper	47	49
+area	demo	53	55
+area	demo::Vec	59	61
+run	demo::Widget	65	78
+Widget.run.helper	demo	66	68
+inside	demo::Widget	70	75
+Widget.run.Widget.inside.deep	demo	71	73
+later	demo::Widget	80	86
+Widget.later.helper	demo	81	81
+Widget.later.konst	demo	82	84
+go	demo::first	90	93
+go.helper	demo::first	91	91
+go	demo::second	97	100
+go.helper#2	demo::second	98	98
+go	demo::second::deeper	103	106
+go.helper#3	demo::second::deeper	104	104
+go	demo	110	118
+go.helper#4	demo	111	111
+go.in_closure	demo	113	113
+== java-locals.java.txt src/main/java/demo/pkg/Board.java -
+inField	demo.pkg.Board	7	9
+inStatic	demo.pkg.Board	16	18
+Board.InCtor.made	demo.pkg.Board	24	26
+run	demo.pkg.Board	30	61
+run.Local.step	demo.pkg.Board	32	34
+run.Local.step#2	demo.pkg.Board	36	43
+run.Local.step.Deeper.leaf	demo.pkg.Board	38	40
+run.<anon>.step	demo.pkg.Board	46	48
+run.<anon>.step#2	demo.pkg.Board	51	53
+run.<anon>.inLambda	demo.pkg.Board	56	58
+run	demo.pkg.Board	63	70
+run.Local.step#3	demo.pkg.Board	65	67
+run	demo.pkg.Board.Nested	73	75
+run	demo.pkg.Board.Nested.Deep	78	80
+value	demo.pkg.Board.Kind	86	88
+value	demo.pkg.Board.Kind	92	94
+greet	demo.pkg.Board.Greeter	98	100
+sum	demo.pkg.Board.Point	104	106
+== go-methods.go.txt calc/calc.go @tmp gomod=example.com/demo
+Push	example.com/demo/calc.Stack	7	10
+Stack.Push.helper	example.com/demo/calc	8	8
+Run	example.com/demo/calc.Plain	12	17
+Plain.Run.helper	example.com/demo/calc	13	13
+Plain.Run.helper2	example.com/demo/calc	15	15
+Other	example.com/demo/calc.Plain	19	24
+Plain.Other.helper	example.com/demo/calc	20	20
+Outer	example.com/demo/calc	26	36
+Outer.helper	example.com/demo/calc	27	27
+Outer.other	example.com/demo/calc	29	32
+Outer.other.deep	example.com/demo/calc	30	30
+Outer.a	example.com/demo/calc	33	33
+Outer.b	example.com/demo/calc	33	33
+Another	example.com/demo/calc	38	41
+Another.helper	example.com/demo/calc	39	39
+Outer	example.com/demo/calc	43	44
+== clojure-collisions.clj.txt src/demo/core.clj /proj
+run	demo.core	3	6
+run.step	demo.core	4	4
+run.step#2	demo.core	5	5
+run	demo.core	8	12
+run.step#3	demo.core	9	9
+run.step#4	demo.core	10	10
+run.inner	demo.core	11	11
+hidden	demo.core	14	18
+hidden.leaf	demo.core	16	16
+hidden.go	demo.core	17	17
+hidden.go.deep	demo.core	17	17
+multi	demo.core	20	22
+use-anon	demo.core	32	34
+== rust-edge.rs.txt src/lib.rs @tmp cargo=demo
+outer	demo::outer_mod	2	11
+deep	demo::outer_mod::inner_mod	4	6
+outer.deep.deeper	demo::outer_mod::inner_mod	5	5
+outer.in_const	demo::outer_mod	9	9
+d	demo	30	32
+Tr.d.n	demo	31	31
+holder	demo	35	48
+d	demo	37	39
+holder.Local.d.n	demo	38	38
+d	demo::Thing	43	45
+holder.Thing.d.n	demo	44	44
+holder.n	demo	47	47
+dup	demo	50	52
+dup.n	demo	51	51
+dup	demo	54	56
+dup.n#2	demo	55	55
+== ts-shapes-extra.ts.txt src/demo/extra.ts /proj
+legacy	demo.extra	1	3
+arrow	demo.extra	5	5
+load	demo.extra.store	8	13
+load.inLoad	demo.extra	9	11
+value	demo.extra.state	21	23
+value	demo.extra.state	24	24
+fetch	demo.extra.state	25	27
+run	demo.extra.table	31	33
+build	demo.extra	36	52
+build.inner	demo.extra	42	44
+method	demo.extra.Local	47	49
+make	demo.extra.Box	55	57
+handler	demo.extra.Box	58	63
+Box.handler.inside	demo.extra	59	61
+size	demo.extra.Box	66	68
+describe	demo.extra.Base	74	76
+default	demo.extra	79	84
+== ts-default-arrow.ts.txt src/demo/arrow.ts /proj
+inGen	demo.arrow	9	11
+load	demo.arrow	15	27
+load.parse	demo.arrow	17	19
+load.handler	demo.arrow	22	25
+load.handler.nestedArrow	demo.arrow	23	23
+== ts-default-class.js.txt src/demo/cls.js /proj
+run.inRun	demo.cls	3	5
+named	demo.cls	10	12
+y	demo.cls	21	26
+y.viaConst	demo.cls	22	24
+== go-package-vars.go.txt calc/vars.go -
+New	calc	20	26
+New.run	calc	21	21
+New.inner	calc	23	23
+Go	calc.Handler	28	35
+Handler.Go.bound	calc	30	30
+Handler.Go.x	calc	33	33
+== java-more.java.txt src/main/java/More.java -
+run	Outer	10	23
+run.InLambda.act	Outer	13	13
+run.<anon>.run	Outer	17	21
+run.<anon>.run.<anon>.deeper	Outer	19	19
+run	Outer.Inner	26	30
+run.Local.run	Outer.Inner	28	28
+run	Outer	33	37
+run.Local.run#2	Outer	35	35
+go	Api	41	45
+go.<anon>.go	Api	43	43
+apply	Mode	51	55
+apply.<anon>.run	Mode	53	53
+== clojure-edge.clj.txt src/demo/edge.clj /proj
+strings	demo.edge	3	8
+strings.real	demo.edge	8	8
+commented	demo.edge	10	12
+commented.in-comment-form	demo.edge	11	11
+commented.after	demo.edge	12	12
+meta-names	demo.edge	14	21
+meta-names.with-meta	demo.edge	15	15
+meta-names.with-map	demo.edge	16	16
+meta-names.skipped-discard	demo.edge	17	17
+meta-names.named	demo.edge	19	21
+repeated	demo.edge	23	28
+repeated.a	demo.edge	24	24
+repeated.a#2	demo.edge	26	26
+repeated.a#3	demo.edge	28	28
+deep	demo.edge	30	32
+deep.a	demo.edge	31	31
+deep.a.b	demo.edge	31	31
+deep.a.b.c	demo.edge	31	31
+in-collections	demo.edge	34	37
+in-collections.in-map	demo.edge	35	35
+in-collections.in-set	demo.edge	36	36
+in-collections.in-vec	demo.edge	37	37
+tick'	demo.edge	39	40
+tick'.tock'	demo.edge	40	40
+one-line	demo.edge	42	42
+one-line.p	demo.edge	42	42
+one-line.q	demo.edge	42	42
+anonymous-then-named	demo.edge	44	46
+anonymous-then-named.inner-named	demo.edge	46	46
+with-var	demo.edge	48	50
+with-var.after-var	demo.edge	50	50
+multi-line-name	demo.edge	52	55
+multi-line-name.spaced	demo.edge	53	55
+quoted-forms	demo.edge	57	61
+quoted-forms.unquoted	demo.edge	60	60
+quoted-forms.inside-anon	demo.edge	61	61
+quote-shapes	demo.edge	63	70
+quote-shapes.in-quote-form	demo.edge	64	64
+quote-shapes.in-quoted-vector	demo.edge	65	65
+quote-shapes.in-syntax-vector	demo.edge	66	66
+quote-shapes.in-quoted-map	demo.edge	67	67
+quote-shapes.in-splice	demo.edge	68	68
+quote-shapes.after-comment	demo.edge	69	70
+no-name	demo.edge	72	72
+== clojure-more.clj.txt src/demo/more.clj /proj
+hidden	demo.more	4	9
+hidden.a	demo.more	7	7
+hidden.b	demo.more	8	8
+run	demo.more	16	24
+run.p	demo.more	21	21
+run.neg	demo.more	22	22
+run.thread	demo.more	23	23
+run.reader	demo.more	24	24
+run2	demo.more	28	30
+run2.run2	demo.more	29	29
+run2.run2#2	demo.more	30	30
+== fixture-python-nested-functions.py.txt src/demo/api.py /proj
+decorate	demo.api	1	6
+decorate.patched	demo.api	3	4
+== fixture-python-routes.py.txt src/demo/api.py /proj
+build_router	demo.api	1	29
+GET /users/{user_id}	demo.api	7	10
+POST /users	demo.api	14	15
+GET|POST /sync	demo.api	18	19
+GET /users	demo.api	22	23
+GET /users#2	demo.api	26	27
+decorate	demo.api	32	37
+decorate.patched	demo.api	34	35
+health	demo.api	41	42
+== fixture-ts-nested-functions-box.ts.txt src/box.ts /proj
+open	box.Box	2	11
+Box.open.helper	box	3	8
+== fixture-ts-nested-functions-util.js.txt src/util.js /proj
+pick	util	1	9
+pick.sign	util	2	7
+== fixture-rust-nested-functions.rs.txt lib.rs @tmp cargo=rustnested
+run	rustnested::Widget	4	18
+Widget.run.helper	rustnested	5	11
+== fixture-go-nested-functions.go.txt calc/calc.go @tmp gomod=example.com/gonested
+Total	example.com/gonested/calc	3	17
+Total.positive	example.com/gonested/calc	4	9
+== fixture-java-nested-functions.java.txt src/main/java/demo/pkg/Board.java -
+play	demo.pkg.Board	4	22
+play.Local.tick	demo.pkg.Board	6	11
+play.<anon>.run	demo.pkg.Board	14	18
+== fixture-clojure-nested-functions.clj.txt src/demo/core.clj /proj
+total	demo.nested	3	10
+total.positive	demo.nested	4	5
+total.named	demo.nested	7	7

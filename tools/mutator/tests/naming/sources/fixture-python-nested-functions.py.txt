@@ -1,0 +1,6 @@
+def decorate(fn):
+    @mock.patch("pkg.mod.attr")
+    def patched(mocked):
+        return 1 if mocked else 0
+
+    return patched

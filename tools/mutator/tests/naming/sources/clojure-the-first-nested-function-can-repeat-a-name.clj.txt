@@ -1,0 +1,1 @@
+(defn a [] (fn go [] 1) (fn go [] 2))

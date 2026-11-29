@@ -1,0 +1,118 @@
+use std::fmt;
+
+pub struct Widget;
+pub struct Wrapper<T>(T);
+
+pub trait Shape {
+    fn area(&self) -> i32;
+    fn describe(&self) -> String {
+        fn helper() -> i32 {
+            1
+        }
+        format!("{}", helper() + self.area())
+    }
+}
+
+impl fmt::Display for Widget {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fn helper() -> i32 {
+            2
+        }
+        write!(f, "{}", helper())
+    }
+}
+
+impl fmt::Debug for Widget {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fn helper() -> i32 {
+            3
+        }
+        write!(f, "{}", helper())
+    }
+}
+
+impl Shape for Widget {
+    fn area(&self) -> i32 {
+        fn helper() -> i32 {
+            4
+        }
+        fn helper() -> i32 {
+            5
+        }
+        helper()
+    }
+}
+
+impl<T: fmt::Debug> Shape for Wrapper<T> {
+    fn area(&self) -> i32 {
+        6
+    }
+}
+
+impl Shape for &Widget {
+    fn area(&self) -> i32 {
+        7
+    }
+}
+
+impl Shape for Vec<Widget> {
+    fn area(&self) -> i32 {
+        8
+    }
+}
+
+impl Widget {
+    pub fn run(&self) -> i32 {
+        fn helper() -> i32 {
+            9
+        }
+        impl Widget {
+            fn inside(&self) -> i32 {
+                fn deep() -> i32 {
+                    10
+                }
+                deep()
+            }
+        }
+        helper()
+    }
+
+    pub async fn later(&self) {
+        async fn helper() {}
+        const fn konst() -> i32 {
+            1
+        }
+        helper().await;
+    }
+}
+
+mod first {
+    pub fn go() {
+        fn helper() {}
+        helper();
+    }
+}
+
+mod second {
+    pub fn go() {
+        fn helper() {}
+        helper();
+    }
+
+    pub mod deeper {
+        pub fn go() {
+            fn helper() {}
+            helper();
+        }
+    }
+}
+
+fn go() {
+    fn helper() {}
+    let c = || {
+        fn in_closure() {}
+        in_closure();
+    };
+    helper();
+    c();
+}

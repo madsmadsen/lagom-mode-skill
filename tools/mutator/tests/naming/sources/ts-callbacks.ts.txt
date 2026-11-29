@@ -1,0 +1,63 @@
+import express from "express";
+
+const app = express();
+
+app.get("/users", (req, res) => {
+  function helper(x: number) {
+    return x;
+  }
+  const local = (y: number) => y + 1;
+  res.send(helper(1) + local(2));
+});
+
+app.get("/users", function (req, res) {
+  function helper(x: number) {
+    return x;
+  }
+  res.send(helper(1));
+});
+
+[1, 2].map((n) => {
+  function onlyInCallback() {
+    return n;
+  }
+  return onlyInCallback();
+});
+
+export function named(items: number[]) {
+  items.forEach((item) => {
+    function inNamed() {
+      return item;
+    }
+    const arrowInNamed = () => item;
+    inNamed();
+    arrowInNamed();
+  });
+  function second() {
+    function deep() {
+      return 1;
+    }
+    return deep();
+  }
+  function second() {
+    return 2;
+  }
+  return second();
+}
+
+const top = () => {
+  function helper(x: number) {
+    return x;
+  }
+  const helper2 = function () {
+    return 1;
+  };
+  return helper(1) + helper2();
+};
+
+setTimeout(() => {
+  function helper() {
+    return 1;
+  }
+  helper();
+}, 1);

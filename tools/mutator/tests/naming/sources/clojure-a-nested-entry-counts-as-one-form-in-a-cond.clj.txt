@@ -1,0 +1,2 @@
+(defn outer [a]
+  (cond a (fn f [] 1) :else 2))

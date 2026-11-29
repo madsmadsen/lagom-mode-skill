@@ -1,0 +1,13 @@
+package demo.pkg;
+class Board {
+    void a() {
+        class L { void m() { class K { void n() { } } } }
+        new Object() { void x() { } };
+        new Object() { void x() { } };
+    }
+    Board() { class C { void z() { } } }
+    void b() {
+        class L { void m() { } }
+        new Object() { void y() { } };
+    }
+}

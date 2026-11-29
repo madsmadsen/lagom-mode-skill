@@ -1,0 +1,2 @@
+package demo.pkg;
+class Outer { class Inner { void f() { class L { void m() { } } } } }

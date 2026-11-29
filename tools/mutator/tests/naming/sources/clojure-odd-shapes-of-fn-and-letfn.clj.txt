@@ -1,0 +1,6 @@
+(defn outer []
+  (letfn)
+  (fn ^:once once [] 1)
+  (letfn [() (x [] 1)]
+    1)
+  (fn))

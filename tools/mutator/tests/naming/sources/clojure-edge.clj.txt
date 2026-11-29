@@ -1,0 +1,73 @@
+(ns ^:no-doc demo.edge)
+
+(defn strings [x]
+  (let [s "(fn in-string [y] y)"
+        c \(
+        r #"(fn in-regex [y] y)"]
+    ; (fn in-comment [y] y)
+    (str s c r (fn real [y] y))))
+
+(defn commented [x]
+  (comment (defn in-comment-form [y] y))
+  (fn after [y] y))
+
+(defn meta-names [x]
+  (fn ^:foo with-meta [y] y)
+  (fn ^{:doc "d"} with-map [y] y)
+  (fn #_ignored skipped-discard [y] y)
+  (clojure.core/fn qualified-head [y] y)
+  (fn named
+    ([a] a)
+    ([a b] b)))
+
+(defn repeated [x]
+  (letfn [(a [] 1)]
+    (a))
+  (letfn [(a [] 2)]
+    (a))
+  (fn a [] 3))
+
+(defn deep [x]
+  (letfn [(a [] (letfn [(b [] (fn c [] 1))] (b)))]
+    (a)))
+
+(defn in-collections [x]
+  {:a (fn in-map [] 1)}
+  #{(fn in-set [] 1)}
+  [(fn in-vec [] 1)])
+
+(defn tick' [x]
+  (fn tock' [y] y))
+
+(defn one-line [x] (fn p [] 1) (fn q [] 2))
+
+(defn anonymous-then-named [x]
+  (fn [y]
+    (fn inner-named [z] z)))
+
+(defn with-var [x]
+  #'strings
+  (fn after-var [y] y))
+
+(defn multi-line-name [x]
+  (fn
+    spaced
+    [y] y))
+
+(defn quoted-forms [x]
+  '(fn quoted [y] y)
+  `(fn syntax [y] y)
+  ~(fn unquoted [y] y)
+  #(fn inside-anon [y] y))
+
+(defn quote-shapes [x]
+  (quote (fn in-quote-form [y] y))
+  '[(fn in-quoted-vector [y] y)]
+  `[(fn in-syntax-vector [y] y)]
+  '{:a (fn in-quoted-map [y] y)}
+  #?@(:clj [(fn in-splice [y] y)])
+  (fn ; note
+    after-comment [y] y))
+
+(defn no-name)
+(defn)

@@ -1,0 +1,8 @@
+#[cfg(test)]
+impl Board {
+    fn place(&self) {}
+}
+#[cfg(test)]
+mod unit_tests {
+    fn hidden() {}
+}

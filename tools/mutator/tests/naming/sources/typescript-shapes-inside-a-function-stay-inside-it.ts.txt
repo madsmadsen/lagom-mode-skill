@@ -1,0 +1,7 @@
+
+function outer(a) {
+  var inner = (x) => { if (x) return 1; return 0; };
+  const holder = { member(y) { if (y) return 1; return 0; } };
+  class Local { field = (z) => { if (z) return 1; return 0; } }
+  return inner(a) + holder.member(a);
+}
