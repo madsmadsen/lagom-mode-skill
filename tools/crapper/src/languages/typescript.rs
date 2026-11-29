@@ -6,15 +6,16 @@
 
 //! TypeScript, TSX, and JavaScript functions, methods, and complexity.
 //!
-//! Top-level functions, class methods, top-level arrow functions and function
-//! expressions in `var`, `let`, or `const`, methods of top-level object literals,
-//! class fields that hold arrow functions, and unnamed `export default` functions
-//! are entries. An inline Express route callback is its own entry, named like
-//! `GET /users`. A function declaration inside a function, and an arrow function
-//! or function expression that a variable declarator binds inside a function, are
-//! entries too (CR-30). The name lists the enclosing functions and classes, then
-//! the name of the function, joined by dots, for example `Box.open.helper`. The
-//! namespace is the module. Other nested callbacks stay inside the enclosing function.
+//! Top-level functions, generators, class methods, top-level arrow functions, function
+//! expressions, and generator expressions in `var`, `let`, or `const`, methods of
+//! top-level object literals, class fields that hold such functions, and unnamed
+//! `export default` functions are entries. An inline Express route callback is its own
+//! entry, named like `GET /users`. A function declaration or generator declaration inside
+//! a function, and an arrow function, function expression, or generator expression that a
+//! variable declarator binds inside a function, are entries too (CR-30). The name lists
+//! the enclosing functions, generators, and classes, then the name of the function, joined
+//! by dots, for example `Box.open.helper`. The namespace is the module. Other nested
+//! callbacks stay inside the enclosing function.
 
 use std::collections::HashSet;
 
