@@ -443,6 +443,34 @@ mod tests {
         assert_eq!(bundle.percent_for(&nested("play.Local.tick", None)), None);
     }
 
+    // CR-32: two methods of one bare name in a local class and in its member class each take the coverage of
+    // their own javac class, never the nearest line of the other one.
+    #[test]
+    fn cr_32_a_member_class_in_a_local_class_does_not_take_the_coverage_of_the_local_class() {
+        let source = "package demo.pkg;\nclass Board {\n  void f() {\n    class L {\n      void hit() { }\n      class M {\n        void hit() { }\n      }\n    }\n  }\n}\n";
+        let xml = r#"<report>
+          <class name="demo/pkg/Board$1L"><method name="hit" line="5"><counter type="INSTRUCTION" missed="0" covered="4"/></method></class>
+          <class name="demo/pkg/Board$1L$M"><method name="hit" line="7"><counter type="INSTRUCTION" missed="4" covered="0"/></method></class>
+        </report>"#;
+        let bundle = CoverageBundle {
+            jacoco: formats::parse_jacoco_index(xml).expect("valid jacoco"),
+            ..Default::default()
+        };
+        let percent: Vec<(String, Option<f64>)> =
+            crate::languages::java::functions_in_source(source, "src/demo/pkg/Board.java", "")
+                .into_iter()
+                .skip(1)
+                .map(|f| (f.name.clone(), bundle.percent_for(&f)))
+                .collect();
+        assert_eq!(
+            percent,
+            vec![
+                ("f.L.hit".to_string(), Some(100.0)),
+                ("f.L.M.hit".to_string(), Some(0.0)),
+            ]
+        );
+    }
+
     // CR-10: with no Go profile loaded, a Go function scores None.
     #[test]
     fn cr_10_missing_go_profile_is_none() {

@@ -216,16 +216,19 @@ fn javac_suffix(data: &[u8], class: Node) -> Option<String> {
     Some(format!("${}{}", before + 1, label))
 }
 
-/// True when javac numbers the classes of the file in source order. A lambda, an anonymous class with a
+/// True when javac numbers the classes of the file in source order. A lambda, an anonymous class body with a
 /// diamond, and an enum constant with a body can break that order.
 fn in_source_order(root: Node) -> bool {
     !descendants(root).into_iter().any(|node| match node.kind() {
         "lambda_expression" => true,
         "enum_constant" => child_of_type(node, &["class_body"]).is_some(),
-        "object_creation_expression" => node
-            .child_by_field_name("type")
-            .and_then(|t| child_of_type(t, &["type_arguments"]))
-            .is_some_and(|arguments| arguments.named_child_count() == 0),
+        "object_creation_expression" => {
+            child_of_type(node, &["class_body"]).is_some()
+                && node
+                    .child_by_field_name("type")
+                    .and_then(|t| child_of_type(t, &["type_arguments"]))
+                    .is_some_and(|arguments| arguments.named_child_count() == 0)
+        }
         _ => false,
     })
 }
@@ -252,12 +255,13 @@ fn nested_jacoco(
         return None;
     }
     let mut name = qualify(package, types, "$");
-    for class in nested
-        .inside
-        .iter()
-        .filter_map(|node| numbered_class_of(*node))
-    {
-        name.push_str(&javac_suffix(data, class)?);
+    for node in &nested.inside {
+        if let Some(class) = numbered_class_of(*node) {
+            name.push_str(&javac_suffix(data, class)?);
+        } else if NESTED_TYPES.contains(&node.kind()) {
+            name.push('$');
+            name.push_str(class_label(data, *node));
+        }
     }
     Some(name)
 }
@@ -630,6 +634,36 @@ class Board {
             assert!(last.1.contains('.'), "{rows:?}");
             assert_eq!(last.3, None, "{rows:?}");
         }
+    }
+
+    // CR-32: a member class inside a local class or an anonymous class adds `$Name` to the binary name, so
+    // two methods of one bare name in the two classes get two different keys.
+    #[test]
+    fn cr_32_a_member_class_in_a_local_class_adds_its_name_to_the_binary_name() {
+        let source = "package demo.pkg;\nclass Board { void f() { class L { void hit() { } class M { void hit() { } } } new Object() { class N { void hit() { } } }; } }\n";
+        let classes: Vec<(String, Option<String>)> = nested_rows(source)
+            .into_iter()
+            .skip(1)
+            .map(|(_, name, _, class)| (name, class))
+            .collect();
+        let expect = |name: &str, class: &str| (name.to_string(), Some(class.to_string()));
+        assert_eq!(
+            classes,
+            vec![
+                expect("f.L.hit", "demo.pkg.Board$1L"),
+                expect("f.L.M.hit", "demo.pkg.Board$1L$M"),
+                expect("f.<anon>.N.hit", "demo.pkg.Board$1$N"),
+            ]
+        );
+    }
+
+    // CR-32: only an anonymous class body with a diamond makes the numbers uncertain. A creation with a
+    // diamond and no class body does not.
+    #[test]
+    fn cr_32_a_diamond_with_no_class_body_keeps_the_jacoco_class() {
+        let source = "package demo.pkg;\nclass Board { void f() { Object o = new java.util.ArrayList<>(); class L { void m() { } } } }\n";
+        let rows = nested_rows(source);
+        assert_eq!(rows[1].3.as_deref(), Some("demo.pkg.Board$1L"));
     }
 
     // CR-32: an anonymous class with explicit type arguments keeps the binary name.
