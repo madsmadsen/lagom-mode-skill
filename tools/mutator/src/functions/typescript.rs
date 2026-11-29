@@ -760,4 +760,13 @@ function helper() {}
             [((2, 2), "GET#2"), ((4, 4), "GET")]
         );
     }
+
+    /// MU-31: a callback that is an argument adds no name, also when an identifier stands next to
+    /// it in the call.
+    #[test]
+    fn mu_31_callback_argument_adds_no_name() {
+        let source = "function outer(handler) {\n  register(handler, () => {\n    function h() {}\n  });\n}\n";
+        let functions = functions_in_source(source, "src/demo/app.js", None);
+        assert_eq!(names(&functions), ["outer", "outer.h"]);
+    }
 }

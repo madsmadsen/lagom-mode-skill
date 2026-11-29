@@ -56,7 +56,7 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
         found.extend(nested.into_iter().flatten().map(|entry| Function {
             namespace: namespace.clone(),
             start_line: line_at(&newlines, entry.start),
-            end_line: line_at(&newlines, entry.end.saturating_sub(1)),
+            end_line: line_at(&newlines, entry.end),
             start_byte: Some(entry.start),
             end_byte: Some(entry.end),
             name: entry.name,
@@ -114,7 +114,7 @@ fn nested_entries(
     let mut found = Vec::new();
     let mut scopes = vec![root_name.to_string()];
     let mut stack: Vec<Visit> = Vec::new();
-    push_forms(&mut stack, top.children.iter().skip(1), 1, Role::Plain);
+    push_forms(&mut stack, top.children.iter(), 1, Role::Plain);
     while let Some(visit) = stack.pop() {
         scopes.truncate(visit.depth);
         if is_data(visit.node, source) {
@@ -960,5 +960,16 @@ mod tests {
                 "(h [y] (inc y))"
             ]
         );
+    }
+
+    // MU-31: a form inside `(quote ...)` or `(comment ...)` is data, so it is not an entry, while
+    // the forms around it still are.
+    #[test]
+    fn mu_31_quote_and_comment_forms_hold_no_entries() {
+        let source =
+            "(defn g []\n  (comment (fn c [x] x))\n  (quote (fn q [y] y))\n  (fn real [z] z))\n";
+        let found = functions_in_source(source, "src/demo/core.clj", None);
+        let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["g", "g.real"]);
     }
 }

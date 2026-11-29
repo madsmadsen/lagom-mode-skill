@@ -1141,5 +1141,7 @@ mod tests {
         assert_eq!(own_name("Box.#hidden#2"), "#hidden");
         assert_eq!(own_name("run.<anon>.f"), "f");
         assert_eq!(own_name("a#"), "a#");
+        assert_eq!(own_name("a#2"), "a");
+        assert_eq!(own_name("#2"), "#2");
     }
 }
