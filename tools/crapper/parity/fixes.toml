@@ -115,3 +115,9 @@ id = "clojure-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-31). In Clojure, a letfn binding, a named fn form, and an inner defn form inside a defn are their own entries. The original keeps them inside the enclosing defn."
 behavior = "The port gives each letfn binding, each named (fn name [...]) form, and each inner defn or defn- form in the body of a top-level defn its own row in the namespace of the file. Its name lists the enclosing function names, then its own name, joined by dots, for example total.positive. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The nested function keeps its own complexity and its own lines, and its decision points leave the enclosing function. It counts as one form in the clauses of the cond around it. Anonymous fn forms and #(...) stay inside."
 fixture = "clojure-nested-functions"
+
+[[fix]]
+id = "clojure-hidden-forms"
+description = "Difference from the original, not from an upstream issue (CR-34). In Clojure, a function that sits in a hidden form inside a defn is no entry. A hidden form is the form after a quote or a syntax quote, a (quote ...) list, a (comment ...) list, and a form that #_ discards. The original has no nested entries at all."
+behavior = "The port gives no row to a letfn binding, a named fn form, or an inner defn form that sits in a hidden form of a top-level defn. A quote hides the next form, a list, a vector, a map, or a set, with or without white space between them. The hidden form stays part of the text of the function around it, so its decision points still count for that function. Other forms next to a hidden form are entries as before (CR-31)."
+fixture = "clojure-hidden-forms"

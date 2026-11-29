@@ -655,3 +655,14 @@ setup = ["mv src/demo/core.clj.txt src/demo/core.clj"]
 requires = []
 covers = []
 fix = "clojure-nested-functions"
+
+# CR-34: forms that a quote, a comment list, or a discard hides in Clojure hold no nested function
+[[run]]
+id = "fix-clojure-hidden-forms"
+fixture = "clojure-hidden-forms"
+args = ["--no-coverage"]
+# The fixture keeps its Clojure source as core.clj.txt, so the quality gates do not score it as source of the port.
+setup = ["mv src/demo/core.clj.txt src/demo/core.clj"]
+requires = []
+covers = []
+fix = "clojure-hidden-forms"

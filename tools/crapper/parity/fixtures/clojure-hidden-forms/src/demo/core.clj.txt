@@ -1,0 +1,10 @@
+(ns demo.hidden)
+
+(defn host [items]
+  (comment (fn dead [x] (if x 1 0)))
+  (let [a '(fn quoted [] 1)
+        b '[(fn quoted-vector [] 1)]
+        c (quote (fn quoted-list [] 1))
+        d ' (fn spaced [] 1)]
+    #_(fn discarded [] 1)
+    (fn live [z] (when (pos? z) z))))
