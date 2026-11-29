@@ -1546,6 +1546,8 @@ mod tests {
             "'#{(fn inner [] 1)}",
             "'#(fn inner [] 1)",
             "''(fn inner [] 1)",
+            "'^:k (fn inner [] 1)",
+            "'^{:a 1} (fn inner [] 1)",
             "(comment (fn inner [] 1))",
             "(comment\n  (defn inner [] 1))",
             "#_(fn inner [] 1)",
