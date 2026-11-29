@@ -466,3 +466,113 @@ fn dr13_a_git_process_killed_by_a_signal_gives_256_minus_the_signal() {
         );
     }
 }
+
+/// The path and the text of one source file of a parity fixture.
+macro_rules! fixture_file {
+    ($dir:literal, $file:literal) => {
+        (
+            concat!("src/", $file),
+            include_str!(concat!("../parity/fixtures/", $dir, "/src/", $file)),
+        )
+    };
+}
+
+/// The text report of a run with `--threshold 0.6` on a project that holds `files`.
+fn report_at_0_6(files: &[(&str, &str)]) -> String {
+    let project = Project::new();
+    for (path, text) in files {
+        project.write(path, text);
+    }
+    text_of(&project.run(&["--threshold", "0.6"]))
+}
+
+// DR-17: fix nested-python-function-own-form. A function inside a function pairs with a top-level
+// function. The original prints No duplicate candidates found.
+#[test]
+fn dr17_a_named_nested_python_function_is_compared() {
+    let report = report_at_0_6(&[
+        fixture_file!("nested-python", "a.py"),
+        fixture_file!("nested-python", "b.py"),
+    ]);
+    assert_eq!(
+        report,
+        "DUPLICATE score=0.71\n  src/a.py:2-9\n  src/b.py:1-6\n"
+    );
+}
+
+// DR-17: fix nested-rust-fn-own-form. A fn item inside a function pairs with a top-level function.
+#[test]
+fn dr17_a_nested_rust_fn_is_compared() {
+    let report = report_at_0_6(&[
+        fixture_file!("nested-rust", "a.rs"),
+        fixture_file!("nested-rust", "b.rs"),
+    ]);
+    assert_eq!(
+        report,
+        "DUPLICATE score=0.68\n  src/a.rs:2-15\n  src/b.rs:1-12\n"
+    );
+}
+
+// DR-17: fix nested-typescript-function-own-form. An arrow function that a name binds inside a
+// function pairs with a top-level function. The callback in the same function does not.
+#[test]
+fn dr17_a_named_nested_typescript_arrow_function_is_compared() {
+    let report = report_at_0_6(&[
+        fixture_file!("nested-typescript", "a.ts"),
+        fixture_file!("nested-typescript", "b.ts"),
+    ]);
+    assert_eq!(
+        report,
+        "DUPLICATE score=0.62\n  src/a.ts:2-11\n  src/b.ts:1-8\n"
+    );
+}
+
+// DR-17: fix nested-java-method-own-form. A method of a local class pairs with a method. The
+// lambda in the same method does not.
+#[test]
+fn dr17_a_method_of_a_local_java_class_is_compared() {
+    let report = report_at_0_6(&[
+        fixture_file!("nested-java", "A.java"),
+        fixture_file!("nested-java", "B.java"),
+    ]);
+    assert_eq!(
+        report,
+        "DUPLICATE score=0.67\n  src/A.java:4-13\n  src/B.java:2-9\n"
+    );
+}
+
+// DR-17: fix nested-go-function-literal-own-form. A function literal that a name binds inside a
+// function pairs with a function. The goroutine literal in the same function does not.
+#[test]
+fn dr17_a_named_go_function_literal_is_compared() {
+    let report = report_at_0_6(&[
+        fixture_file!("nested-go", "a.go"),
+        fixture_file!("nested-go", "b.go"),
+    ]);
+    assert_eq!(
+        report,
+        "DUPLICATE score=0.61\n  src/a.go:4-13\n  src/b.go:3-10\n"
+    );
+}
+
+// DR-17: fix nested-clojure-function-own-form. A letfn binding inside a defn pairs with a defn.
+// The anonymous fn in the same defn does not.
+#[test]
+fn dr17_a_letfn_binding_is_compared() {
+    let report = report_at_0_6(&[
+        fixture_file!("nested-clojure", "a.clj"),
+        fixture_file!("nested-clojure", "b.clj"),
+    ]);
+    assert_eq!(
+        report,
+        "DUPLICATE score=0.68\n  src/a.clj:4-9\n  src/b.clj:3-7\n"
+    );
+}
+
+// DR-18: fix contained-forms-do-not-pair. A method of a class inside a function scores 0.87 with
+// that function in the original. The function holds the method, so the port reports no pair.
+#[test]
+fn dr18_a_method_does_not_pair_with_the_function_that_holds_it() {
+    let report = report_at_0_6(&[fixture_file!("contained-python", "a.py")]);
+    assert_eq!(report, NO_CANDIDATES);
+}

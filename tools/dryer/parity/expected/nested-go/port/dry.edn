@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 0.608695652174
+  :language "go"
+  :left {:file "src/a.go", :start-line 4, :end-line 13}
+  :right {:file "src/b.go", :start-line 3, :end-line 10}
+  :left-nodes 126
+  :right-nodes 98}
+]}

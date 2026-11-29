@@ -87,10 +87,12 @@ pub fn scan_files(
     found
 }
 
-fn same_span(left: &Entry, right: &Entry) -> bool {
+/// DR-10, DR-18: one form holds the other when both are in one file and one range lies inside the
+/// other. A form holds a form with the same range, so a form never pairs with its own span.
+fn holds(left: &Entry, right: &Entry) -> bool {
     left.file == right.file
-        && left.start_line == right.start_line
-        && left.end_line == right.end_line
+        && ((left.start_line <= right.start_line && right.end_line <= left.end_line)
+            || (right.start_line <= left.start_line && left.end_line <= right.end_line))
 }
 
 fn span_of(entry: &Entry) -> Span {
@@ -102,7 +104,7 @@ fn span_of(entry: &Entry) -> Span {
 }
 
 fn pair(left: &Entry, right: &Entry, threshold: f64) -> Option<Duplicate> {
-    if same_span(left, right) {
+    if holds(left, right) {
         return None;
     }
     let score = jaccard(&left.fingerprints, &right.fingerprints);
@@ -137,7 +139,7 @@ fn group_by_language(entries: &[Entry]) -> Vec<Vec<&Entry>> {
 
 /// Every unordered pair of the group, each pair once, in order of first member.
 /// `split_first` walks the group so that no start index is a mutation site that
-/// the same-span rule makes equivalent.
+/// the holding rule makes equivalent.
 fn pairs_in(group: &[&Entry], threshold: f64) -> Vec<Duplicate> {
     let mut found = Vec::new();
     let mut rest = group;
@@ -219,15 +221,59 @@ mod tests {
 
         let overlapping = vec![
             py(&mut interner, "a.py", (1, 5), &["q"]),
-            py(&mut interner, "a.py", (3, 5), &["q"]),
+            py(&mut interner, "a.py", (3, 7), &["q"]),
         ];
         assert_eq!(find_duplicates(&overlapping, 0.5).len(), 1);
+    }
 
-        let nested = vec![
-            py(&mut interner, "a.py", (1, 4), &["q"]),
-            py(&mut interner, "a.py", (1, 8), &["q"]),
+    // DR-18: a form never pairs with a form of the same file that holds it, or that it holds.
+    // A shared first line or a shared last line counts as holding. A range that sticks out by
+    // one line on either side is a partial overlap, and its pair stays.
+    #[test]
+    fn dr18_a_form_never_pairs_with_a_form_that_holds_it() {
+        let mut interner = Interner::new();
+        let held = [
+            ((1, 8), (3, 5)),
+            ((3, 5), (1, 8)),
+            ((1, 8), (1, 4)),
+            ((1, 4), (1, 8)),
+            ((1, 8), (4, 8)),
+            ((4, 8), (1, 8)),
         ];
-        assert_eq!(find_duplicates(&nested, 0.5).len(), 1);
+        for (left, right) in held {
+            let entries = vec![
+                py(&mut interner, "a.py", left, &["q"]),
+                py(&mut interner, "a.py", right, &["q"]),
+            ];
+            assert!(
+                find_duplicates(&entries, 0.0).is_empty(),
+                "{left:?} {right:?}"
+            );
+        }
+        let partial = [
+            ((2, 5), (1, 4)),
+            ((1, 4), (2, 5)),
+            ((2, 5), (3, 6)),
+            ((3, 6), (2, 5)),
+            ((1, 4), (4, 8)),
+            ((4, 8), (1, 4)),
+        ];
+        for (left, right) in partial {
+            let entries = vec![
+                py(&mut interner, "a.py", left, &["q"]),
+                py(&mut interner, "a.py", right, &["q"]),
+            ];
+            assert_eq!(
+                find_duplicates(&entries, 0.0).len(),
+                1,
+                "{left:?} {right:?}"
+            );
+        }
+        let other_file = vec![
+            py(&mut interner, "a.py", (1, 8), &["q"]),
+            py(&mut interner, "b.py", (3, 5), &["q"]),
+        ];
+        assert_eq!(find_duplicates(&other_file, 0.0).len(), 1);
     }
 
     // DR-12: a score exactly equal to --threshold is kept; a higher threshold drops it.

@@ -10,12 +10,6 @@ use crate::model::{Entry, Language};
 use crate::shape::{self, Interner};
 use crate::treesitter::{self, child_of_type, descendants, end_line, node_text, start_line};
 
-const TS_FUNCTION: &[&str] = &[
-    "function_declaration",
-    "method_definition",
-    "arrow_function",
-    "function_expression",
-];
 const DEFINITION_PARENTS: &[&str] = &[
     "variable_declarator",
     "public_field_definition",
@@ -24,11 +18,8 @@ const DEFINITION_PARENTS: &[&str] = &[
 // DR-15: the attributes that mark Rust test code, written without white space.
 const CFG_TEST: &str = "#[cfg(test)]";
 const TEST_ATTRIBUTE: &str = "#[test]";
-const JAVA_NESTED: &[&str] = &[
-    "method_declaration",
-    "constructor_declaration",
-    "lambda_expression",
-];
+// DR-17: a Go function literal that a name binds is a form only inside one of these.
+const GO_FUNCTIONS: &[&str] = &["function_declaration", "method_declaration", "func_literal"];
 
 // DR-14: JavaScript files (JSX included) are parsed with the JavaScript grammar, which accepts JSX.
 fn typescript_grammar(path: &str) -> &'static str {
@@ -71,20 +62,6 @@ fn inside(node: Node, types: &[&str]) -> bool {
     false
 }
 
-/// A function inside another function. A class in between keeps the method.
-fn python_nested(node: Node) -> bool {
-    let mut current = node.parent();
-    while let Some(ancestor) = current {
-        match ancestor.kind() {
-            "class_definition" => return false,
-            "function_definition" => return true,
-            _ => {}
-        }
-        current = ancestor.parent();
-    }
-    false
-}
-
 /// DR-15: a comment is not an item, so it does not end the run of attributes of an item.
 fn is_comment(node: Node) -> bool {
     matches!(node.kind(), "line_comment" | "block_comment")
@@ -121,10 +98,20 @@ fn is_tests_module(data: &[u8], node: Node) -> bool {
             || has_attribute(data, node, CFG_TEST))
 }
 
+fn has_test_attribute(data: &[u8], node: Node) -> bool {
+    has_attribute(data, node, TEST_ATTRIBUTE) || has_attribute(data, node, CFG_TEST)
+}
+
+/// DR-15, DR-17: a test module, or a function that has a test attribute, makes all code in it test code.
+fn is_test_scope(data: &[u8], node: Node) -> bool {
+    is_tests_module(data, node)
+        || (node.kind() == "function_item" && has_test_attribute(data, node))
+}
+
 fn rust_in_tests(data: &[u8], node: Node) -> bool {
     let mut current = node.parent();
     while let Some(ancestor) = current {
-        if is_tests_module(data, ancestor) {
+        if is_test_scope(data, ancestor) {
             return true;
         }
         current = ancestor.parent();
@@ -132,86 +119,102 @@ fn rust_in_tests(data: &[u8], node: Node) -> bool {
     false
 }
 
-/// Preorder walk that stops at each method declaration, so methods nested in methods are never reached.
+/// DR-17: every method with a body is a form, at any depth. A method of a local or anonymous class
+/// is one. A constructor and a lambda are not.
 fn java_nodes(root: Node) -> Vec<Node> {
-    let mut found = Vec::new();
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "method_declaration" {
-            if has(node, &["block"]) && !inside(node, JAVA_NESTED) {
-                found.push(node);
-            }
-            continue;
-        }
-        let mut cursor = node.walk();
-        let children: Vec<Node> = node.children(&mut cursor).collect();
-        stack.extend(children.into_iter().rev());
+    descendants(root)
+        .into_iter()
+        .filter(|node| node.kind() == "method_declaration" && has(*node, &["block"]))
+        .collect()
+}
+
+/// DR-17: the only named child of a list node.
+fn sole_child(list: Node) -> Option<Node> {
+    if list.named_child_count() == 1 {
+        list.named_child(0)
+    } else {
+        None
     }
-    found
+}
+
+/// DR-17: how many names a Go declaration binds. A short declaration lists them in `left`,
+/// a `var` spec has one `name` field for each.
+fn go_name_count(node: Node) -> usize {
+    match node.child_by_field_name("left") {
+        Some(list) => list.named_child_count(),
+        None => node
+            .children_by_field_name("name", &mut node.walk())
+            .count(),
+    }
+}
+
+/// DR-17: a declaration that binds one name to one function literal, such as `f := func() {}`.
+fn go_binds_one_literal(node: Node) -> bool {
+    let values = node
+        .child_by_field_name("right")
+        .or_else(|| node.child_by_field_name("value"));
+    go_name_count(node) == 1
+        && values
+            .and_then(sole_child)
+            .is_some_and(|value| value.kind() == "func_literal")
+}
+
+fn go_form(node: Node) -> bool {
+    match node.kind() {
+        "function_declaration" | "method_declaration" => has(node, &["block"]),
+        "short_var_declaration" | "var_spec" => {
+            go_binds_one_literal(node) && inside(node, GO_FUNCTIONS)
+        }
+        _ => false,
+    }
 }
 
 fn go_nodes(root: Node) -> Vec<Node> {
     descendants(root)
         .into_iter()
-        .filter(|node| {
-            matches!(node.kind(), "function_declaration" | "method_declaration")
-                && has(*node, &["block"])
-        })
+        .filter(|node| go_form(*node))
         .collect()
 }
 
+/// DR-17: every function definition is a form, at any depth. A lambda is not a definition.
 fn python_nodes(root: Node) -> Vec<Node> {
     descendants(root)
         .into_iter()
-        .filter(|node| node.kind() == "function_definition" && !python_nested(*node))
+        .filter(|node| node.kind() == "function_definition")
         .collect()
 }
 
-fn keep_typescript_function(node: Node) -> bool {
-    has(node, &["statement_block"]) && !inside(node, TS_FUNCTION)
-}
-
-/// The declaration that names an arrow or function expression, when it is not nested in a function.
-fn typescript_parent(node: Node) -> Option<Node> {
-    let parent = node.parent()?;
-    if !DEFINITION_PARENTS.contains(&parent.kind()) || inside(parent, TS_FUNCTION) {
-        return None;
+/// DR-17: a function or method with a body, or the declaration that binds an arrow function or a
+/// function expression to a name. The form can sit at any depth. A callback or another unnamed
+/// function stays inside its function.
+fn typescript_form(node: Node) -> Option<Node> {
+    match node.kind() {
+        "function_declaration" | "method_definition" => {
+            has(node, &["statement_block"]).then_some(node)
+        }
+        "arrow_function" | "function_expression" => node
+            .parent()
+            .filter(|parent| DEFINITION_PARENTS.contains(&parent.kind())),
+        _ => None,
     }
-    Some(parent)
 }
 
 fn typescript_nodes(root: Node) -> Vec<Node> {
-    let mut found = Vec::new();
-    for node in descendants(root) {
-        match node.kind() {
-            "function_declaration" | "method_definition" => {
-                if keep_typescript_function(node) {
-                    found.push(node);
-                }
-            }
-            "arrow_function" | "function_expression" => {
-                if let Some(parent) = typescript_parent(node) {
-                    found.push(parent);
-                }
-            }
-            _ => {}
-        }
-    }
-    found
+    descendants(root)
+        .into_iter()
+        .filter_map(typescript_form)
+        .collect()
 }
 
-/// DR-15: a function is test code when it has a test attribute or sits in a test module.
+/// DR-15, DR-17: a function is test code when it has a test attribute, or sits in a test module or
+/// in a function that is test code.
 fn rust_is_test_code(data: &[u8], node: Node) -> bool {
-    has_attribute(data, node, TEST_ATTRIBUTE)
-        || has_attribute(data, node, CFG_TEST)
-        || rust_in_tests(data, node)
+    has_test_attribute(data, node) || rust_in_tests(data, node)
 }
 
+/// DR-17: every `fn` item with a body is a form, at any depth, unless it is test code.
 fn rust_node_kept(data: &[u8], node: Node) -> bool {
-    node.kind() == "function_item"
-        && has(node, &["block"])
-        && !node.parent().is_some_and(|parent| parent.kind() == "block")
-        && !rust_is_test_code(data, node)
+    node.kind() == "function_item" && has(node, &["block"]) && !rust_is_test_code(data, node)
 }
 
 fn rust_nodes<'a>(data: &[u8], root: Node<'a>) -> Vec<Node<'a>> {
@@ -287,6 +290,9 @@ fn clojure_entries(
     let mut entries = Vec::new();
     for form in forms.iter().filter(|form| clojure::is_candidate_form(form)) {
         entries.push(clojure_entry(form, file, interner));
+        for nested in clojure::nested_functions(form) {
+            entries.push(clojure_entry(&nested, file, interner));
+        }
     }
     (entries, warning)
 }
@@ -352,10 +358,61 @@ mod tests {
         assert_eq!(with_conditional[0].fingerprints, without[0].fingerprints);
     }
 
-    // DR-11: Java candidates are methods with a body; abstract methods, constructors,
-    // and methods of an anonymous class inside a method are left out.
+    // DR-17: a letfn binding, a named fn, and a nested defn inside a defn are their own candidates.
     #[test]
-    fn dr11_java_compares_methods_with_a_body_only() {
+    fn dr17_clojure_named_functions_inside_a_defn_are_candidates() {
+        let source = r#"(defn alpha [xs]
+  (letfn [(twice [x] (* 2 x))
+          (thrice [x] (* 3 x))]
+    (map twice xs)))
+(defn beta [xs]
+  (let [f (fn helper [x] (inc x))
+        g (fn [x] (dec x))
+        h #(inc %)]
+    (map f xs)))
+(defn gamma [xs]
+  (defn- inner [y] (inc y))
+  (inner xs))
+(println "hi")
+"#;
+        assert_eq!(
+            spans(Language::Clojure, "a.clj", source),
+            vec![
+                (1, 4),
+                (2, 2),
+                (3, 3),
+                (5, 9),
+                (6, 6),
+                (10, 12),
+                (11, 11),
+                (13, 13)
+            ]
+        );
+    }
+
+    // DR-17: a named function inside a named function is a candidate too. An anonymous fn,
+    // a #() form, and a named fn outside a defn are not.
+    #[test]
+    fn dr17_clojure_only_named_functions_inside_a_defn_count() {
+        let source = r#"(defn outer [xs]
+  (letfn [(mid [x]
+            (fn low [y] (inc y)))]
+    (map #(inc %) (map (fn [z] z) xs))))
+(def top (fn named [x] x))
+(defn- plain [xs]
+  (map inc xs))
+"#;
+        assert_eq!(
+            spans(Language::Clojure, "a.clj", source),
+            vec![(1, 4), (2, 3), (3, 3), (5, 5), (6, 7)]
+        );
+    }
+
+    // DR-11, DR-17: Java candidates are methods with a body, at any depth. Abstract methods,
+    // constructors, and lambdas are not candidates. A method of an anonymous class inside a
+    // method is its own candidate.
+    #[test]
+    fn dr11_dr17_java_compares_methods_with_a_body_and_those_of_inner_classes() {
         let source = r#"abstract class Left {
   abstract int declared(int[] xs);
   Left() { }
@@ -363,6 +420,7 @@ mod tests {
     Runnable r = new Runnable() {
       public void run() { }
     };
+    Runnable l = () -> { };
     return xs.length;
   }
   int beta(int[] ys) {
@@ -372,13 +430,37 @@ mod tests {
 "#;
         assert_eq!(
             spans(Language::Java, "a.java", source),
-            vec![(4, 9), (10, 12)]
+            vec![(4, 10), (6, 6), (11, 13)]
         );
     }
 
-    // DR-11: Go candidates are functions and methods with a body; a function literal stays inside.
+    // DR-17: a method of a local class, and a method of a class inside that method, are candidates.
     #[test]
-    fn dr11_go_compares_functions_and_methods_with_a_body_only() {
+    fn dr17_java_a_method_of_a_local_class_is_its_own_candidate() {
+        let source = r#"class Outer {
+  int alpha(int[] xs) {
+    class Local {
+      int count(int[] ys) {
+        Object o = new Object() {
+          public String toString() { return "x"; }
+        };
+        return ys.length;
+      }
+    }
+    return new Local().count(xs);
+  }
+}
+"#;
+        assert_eq!(
+            spans(Language::Java, "a.java", source),
+            vec![(2, 12), (4, 9), (6, 6)]
+        );
+    }
+
+    // DR-11, DR-17: Go candidates are functions and methods with a body. A function literal
+    // that a short variable declaration binds to a name is its own candidate.
+    #[test]
+    fn dr11_dr17_go_compares_functions_methods_and_named_function_literals() {
         let source = r#"package demo
 
 func declared(xs []int)
@@ -392,13 +474,47 @@ func (b *Board) beta() int {
     return 2
 }
 "#;
-        assert_eq!(spans(Language::Go, "a.go", source), vec![(5, 8), (10, 12)]);
+        assert_eq!(
+            spans(Language::Go, "a.go", source),
+            vec![(5, 8), (6, 6), (10, 12)]
+        );
     }
 
-    // DR-11: TypeScript candidates are functions, methods, and top-level arrow functions;
-    // callbacks nested inside another function are excluded.
+    // DR-17: a Go function literal is a candidate only when a name binds it inside a function.
+    // A var declaration binds it too. A goroutine, a callback, a call, an assignment, a
+    // declaration of several names, and a package-level variable are not candidates.
     #[test]
-    fn dr11_typescript_compares_functions_methods_and_top_level_arrows() {
+    fn dr17_go_only_a_named_function_literal_inside_a_function_is_a_candidate() {
+        let source = r#"package demo
+
+var top = func() int { return 0 }
+
+func alpha(xs []int) int {
+    var g = func() int { return 2 }
+    h := func() int { return 3 }()
+    var k func() int
+    k = func() int { return 4 }
+    a, b := func() int { return 5 }, 1
+    go func() { println(1) }()
+    each(xs, func(x int) { println(x) })
+    nest := func() int {
+        deep := func() int { return 6 }
+        return deep()
+    }
+    return g() + h + k() + a + b + nest()
+}
+"#;
+        assert_eq!(
+            spans(Language::Go, "a.go", source),
+            vec![(5, 18), (6, 6), (13, 16), (14, 14)]
+        );
+    }
+
+    // DR-11, DR-17: TypeScript candidates are functions, methods, and arrow functions that a
+    // declaration binds to a name. An arrow function that a name binds inside a function is
+    // its own candidate. A callback stays inside its function.
+    #[test]
+    fn dr11_dr17_typescript_compares_functions_methods_and_named_arrows() {
         let source = r#"export function alpha(xs: number[]): number[] {
   return xs;
 }
@@ -413,12 +529,12 @@ export const beta = (zs: number[]): number[] => {
 xs.map((item: number) => item + 1);
 export function outer(ws: number[]): number[] {
   const cb = (vs: number[]) => vs;
-  return ws.map(cb);
+  return ws.map(cb).map((u: number) => u);
 }
 "#;
         assert_eq!(
             spans(Language::TypeScript, "a.ts", source),
-            vec![(1, 3), (5, 7), (9, 11), (13, 16)]
+            vec![(1, 3), (5, 7), (9, 11), (13, 16), (14, 14)]
         );
     }
 
@@ -472,10 +588,10 @@ export function outer(ws: number[]): number[] {
         );
     }
 
-    // DR-11: Rust candidates are functions and methods with a body; functions in mod tests,
-    // closures, and functions nested in a function body are excluded.
+    // DR-11, DR-17: Rust candidates are functions and methods with a body, and fn items nested in
+    // them; functions in mod tests and closures are excluded.
     #[test]
-    fn dr11_rust_compares_fns_and_methods_with_a_body() {
+    fn dr11_dr17_rust_compares_fns_and_methods_with_a_body() {
         let source = r#"struct Board;
 impl Board {
     fn alpha(&self, xs: Vec<i32>) -> usize {
@@ -493,7 +609,10 @@ mod tests {
     }
 }
 "#;
-        assert_eq!(spans(Language::Rust, "a.rs", source), vec![(3, 7), (9, 11)]);
+        assert_eq!(
+            spans(Language::Rust, "a.rs", source),
+            vec![(3, 7), (5, 5), (9, 11)]
+        );
     }
 
     // DR-15: a function in a module with the attribute #[cfg(test)] is test code, whatever the module is named.
@@ -550,12 +669,16 @@ mod tests {
         assert_eq!(spans(Language::Rust, "a.rs", source), vec![(10, 12)]);
     }
 
-    // DR-11: Python candidates are functions and methods; nested functions are excluded.
+    // DR-11, DR-17: Python candidates are functions and methods. A function inside a function is
+    // its own candidate, at any depth. A lambda is not.
     #[test]
-    fn dr11_python_compares_functions_and_methods_not_nested_ones() {
+    fn dr11_dr17_python_compares_functions_methods_and_nested_functions() {
         let source = r#"def alpha(xs):
     def inner(ys):
-        return ys
+        def deepest(zs):
+            return zs
+        return deepest(ys)
+    f = lambda ws: ws
     return inner(xs)
 class Board:
     def beta(self, xs):
@@ -568,11 +691,11 @@ def outer(xs):
 "#;
         assert_eq!(
             spans(Language::Python, "a.py", source),
-            vec![(1, 4), (6, 7), (8, 12), (10, 11)]
+            vec![(1, 7), (2, 5), (3, 4), (9, 10), (11, 15), (13, 14)]
         );
     }
 
-    // DR-11: a method of a class inside a function is kept, because the class ends the nesting.
+    // DR-11: a method of a class inside a function is kept.
     #[test]
     fn dr11_python_keeps_a_method_of_a_class_inside_a_function() {
         let source = "def outer(xs):\n    class Panel:\n        def gamma(self, ys):\n            return ys\n    return Panel\n";
@@ -590,11 +713,111 @@ def outer(xs):
         assert_eq!(spans(Language::Rust, "a.rs", source), vec![(2, 4)]);
     }
 
-    // DR-11: a TypeScript function declared inside a function is not a candidate.
+    // DR-17: a TypeScript function declared inside a function is its own candidate.
     #[test]
-    fn dr11_typescript_function_declared_inside_a_function_is_not_compared() {
+    fn dr17_typescript_function_declared_inside_a_function_is_compared() {
         let source = "export function outer(xs: number[]): number[] {\n  function inner(ys: number[]): number[] {\n    return ys;\n  }\n  return inner(xs);\n}\n";
-        assert_eq!(spans(Language::TypeScript, "a.ts", source), vec![(1, 6)]);
+        assert_eq!(
+            spans(Language::TypeScript, "a.ts", source),
+            vec![(1, 6), (2, 4)]
+        );
+    }
+
+    // DR-17: JavaScript is the same. A function expression that a name binds, a method of a
+    // class inside a function, and a function declared two levels deep are candidates. A
+    // callback, a function expression that a call takes, and a property value are not.
+    #[test]
+    fn dr17_javascript_named_functions_inside_a_function_are_candidates() {
+        let source = r#"function outer(xs) {
+  const named = function (ys) {
+    return ys;
+  };
+  class Panel {
+    show(zs) {
+      return zs;
+    }
+  }
+  function mid(ws) {
+    function low(vs) {
+      return vs;
+    }
+    return low(ws);
+  }
+  xs.forEach(function (item) {
+    return item;
+  });
+  const wrapped = wrap((us) => us);
+  const bag = { run: (ts) => ts };
+  return [named, Panel, mid, wrapped, bag];
+}
+"#;
+        assert_eq!(
+            spans(Language::TypeScript, "a.js", source),
+            vec![(1, 22), (2, 4), (6, 8), (10, 15), (11, 13)]
+        );
+    }
+
+    // DR-17: a Rust fn item inside a function or a method is its own candidate, at any depth.
+    // A closure is not.
+    #[test]
+    fn dr17_rust_a_fn_item_inside_a_function_is_its_own_candidate() {
+        let source = r#"struct Board;
+impl Board {
+    fn run(&self) -> usize {
+        fn helper() -> usize {
+            fn deeper() -> usize {
+                2
+            }
+            deeper()
+        }
+        let f = |x: usize| x + 1;
+        helper() + f(0)
+    }
+}
+fn outer() -> usize {
+    fn inner() -> usize {
+        1
+    }
+    inner()
+}
+"#;
+        assert_eq!(
+            spans(Language::Rust, "a.rs", source),
+            vec![(3, 12), (4, 9), (5, 7), (14, 19), (15, 17)]
+        );
+    }
+
+    // DR-17, DR-15: a fn item inside test code is test code. This holds inside a function that
+    // has a test attribute and inside a test module.
+    #[test]
+    fn dr17_dr15_rust_a_fn_item_inside_test_code_is_not_compared() {
+        let source = r#"#[test]
+fn checks() {
+    fn helper() -> usize {
+        1
+    }
+    helper();
+}
+#[cfg(test)]
+mod unit_tests {
+    fn setup() {
+        fn inner() {
+            ()
+        }
+        inner();
+    }
+}
+fn plain() {
+    fn inner() {
+        ()
+    }
+    inner();
+}
+"#;
+        assert_eq!(
+            spans(Language::Rust, "a.rs", source),
+            vec![(17, 22), (18, 20)]
+        );
     }
 
     // DR-8: the end line of a function is its last occupied row.

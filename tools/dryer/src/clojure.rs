@@ -10,6 +10,7 @@
 //! Reader conditionals keep the `:clj` branch, which is what dry4clj selects.
 //! Syntax-quote is kept as a `syntax-quote` list instead of being expanded.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -670,6 +671,78 @@ pub fn is_candidate_form(form: &Form) -> bool {
         },
         _ => false,
     }
+}
+
+/// The head symbol and the other items of a list form, or none for any other form.
+fn list_parts(form: &Form) -> Option<(&str, &[Form])> {
+    match form {
+        Form::Coll {
+            kind: CollKind::List,
+            items,
+            ..
+        } => match items.split_first() {
+            Some((Form::Sym { name, .. }, rest)) => Some((name.as_str(), rest)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// DR-17: a letfn binding such as `(twice [x] ...)` read as the named function `(fn twice [x] ...)`.
+fn letfn_binding(binding: &Form) -> Option<Form> {
+    let Form::Coll { items, line, .. } = binding else {
+        return None;
+    };
+    list_parts(binding)?;
+    let mut all = vec![Form::Sym {
+        name: "fn".to_string(),
+        line: *line,
+    }];
+    all.extend(items.iter().cloned());
+    Some(Form::Coll {
+        kind: CollKind::List,
+        line: *line,
+        items: all,
+        pairs: Vec::new(),
+    })
+}
+
+/// DR-17: the named functions that one form declares. A `fn`, `defn`, or `defn-` form with a symbol
+/// as its name is the function itself. A `letfn` form declares one function for each binding.
+fn declared_functions(form: &Form) -> Vec<Cow<'_, Form>> {
+    match list_parts(form) {
+        Some(("fn" | "defn" | "defn-", [Form::Sym { .. }, ..])) => vec![Cow::Borrowed(form)],
+        Some(("letfn", [Form::Coll { items, .. }, ..])) => items
+            .iter()
+            .filter_map(letfn_binding)
+            .map(Cow::Owned)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// DR-17: the named functions inside the body of a top-level `defn` or `defn-` form, outer before
+/// inner. The walk is iterative, like the other walks of this file.
+pub fn nested_functions(top: &Form) -> Vec<Cow<'_, Form>> {
+    let mut found = Vec::new();
+    if !matches!(list_parts(top), Some(("defn" | "defn-", _))) {
+        return found;
+    }
+    let mut stack: Vec<&Form> = norm_children(top)
+        .into_iter()
+        .rev()
+        .map(|(child, _)| child)
+        .collect();
+    while let Some(node) = stack.pop() {
+        found.extend(declared_functions(node));
+        stack.extend(
+            norm_children(node)
+                .into_iter()
+                .rev()
+                .map(|(child, _)| child),
+        );
+    }
+    found
 }
 
 /// Largest source line mentioned anywhere in the form. Iterative: no recursion.

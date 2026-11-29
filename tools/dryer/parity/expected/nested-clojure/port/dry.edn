@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 0.675
+  :language "clojure"
+  :left {:file "src/a.clj", :start-line 4, :end-line 9}
+  :right {:file "src/b.clj", :start-line 3, :end-line 7}
+  :left-nodes 78
+  :right-nodes 64}
+]}
