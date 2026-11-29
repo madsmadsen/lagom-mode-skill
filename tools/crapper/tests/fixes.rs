@@ -282,9 +282,39 @@ fn fix_python_routes_makes_route_handlers_their_own_entries() {
             && out.stdout.contains("POST /users")
             && out.stdout.contains("GET|POST /sync")
             && out.stdout.contains("GET /users#2")
-            && !out.stdout.contains("patched")
             && factory.split_whitespace().any(|c| c == "3")
     });
+}
+
+// fix: python-nested-functions (CR-27, AC-38). An ordinary nested function is
+// its own row. The archived python-routes recording of the original is the
+// negative oracle for the exact same `decorate` function and module: the
+// original gives `decorate` CC 2 and no child row.
+#[test]
+fn fix_python_nested_functions_makes_ordinary_nested_functions_their_own_entries() {
+    let original = recorded("python-routes");
+    let original_decorate = row_of(&original, "decorate").expect("original decorate row");
+    assert_eq!(original_decorate.split_whitespace().nth(2), Some("2"));
+    assert!(row_of(&original, "decorate.patched").is_none());
+
+    let port = produced("python-nested-functions");
+    assert_eq!(port.code, 0, "{}", port.stdout);
+    let decorate = row_of(&port, "decorate").expect("port decorate row");
+    let patched = row_of(&port, "decorate.patched").expect("port decorate.patched row");
+    assert_eq!(
+        [
+            decorate.split_whitespace().nth(1),
+            decorate.split_whitespace().nth(2)
+        ],
+        [Some("demo.api"), Some("1")]
+    );
+    assert_eq!(
+        [
+            patched.split_whitespace().nth(1),
+            patched.split_whitespace().nth(2)
+        ],
+        [Some("demo.api"), Some("2")]
+    );
 }
 
 // fix: jacoco-doctype-subset (CR-24, AC-33). A DOCTYPE with an internal subset gives 75.0 for place.

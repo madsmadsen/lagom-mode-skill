@@ -471,6 +471,47 @@ fn choose_row(out: &str) -> String {
         .to_string()
 }
 
+// CR-22, AC-31, CR-26: a nested-only line still scores both containing functions.
+#[test]
+fn cr_22_ac_31_nested_body_can_fail_the_threshold() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(
+        root,
+        "app.py",
+        "def outer():\n    def inner(x):\n        if x and x > 1:\n            return 1\n        return 0\n    return inner\n\ndef unrelated():\n    return 1\n",
+    );
+    write_lcov(
+        root,
+        "SF:app.py\nDA:1,1\nDA:2,0\nDA:3,0\nDA:4,0\nDA:5,0\nDA:6,1\nend_of_record\n",
+    );
+
+    let filtered = crapper_in(
+        root,
+        &[
+            "--use-existing-coverage",
+            "--threshold",
+            "10",
+            "--lines",
+            "4",
+            "app.py",
+        ],
+    );
+    let report = stdout(&filtered);
+    assert_eq!(exit_code(&filtered), 2, "{report}");
+    assert!(report.contains("outer.inner"), "{report}");
+    let snapshot = fs::read_to_string(root.join(".metrics/crap.edn")).expect("snapshot");
+    assert_eq!(
+        snapshot,
+        concat!(
+        "{:entries [\n",
+        "  {:name \"outer.inner\", :namespace \"app\", :complexity 3, :coverage 0.0, :crap 12.0}\n",
+        "  {:name \"outer\", :namespace \"app\", :complexity 1, :coverage 33.3333, :crap 1.2963}\n",
+        "]}\n",
+    )
+    );
+}
+
 // CR-13, CR-3
 #[test]
 fn cr_13_cr_3_failed_coverage_command_status_3_reads_no_reports() {

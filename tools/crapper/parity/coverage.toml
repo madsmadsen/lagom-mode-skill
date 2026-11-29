@@ -589,3 +589,14 @@ setup = []
 requires = []
 covers = []
 fix = "javascript-language-label"
+
+# CR-28: ordinary nested functions
+[[run]]
+id = "fix-python-nested-functions"
+fixture = "python-nested-functions"
+args = ["--no-coverage"]
+# The fixture keeps its Python source as src/demo/api.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv src/demo/api.py.txt src/demo/api.py"]
+requires = []
+covers = []
+fix = "python-nested-functions"

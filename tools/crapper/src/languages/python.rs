@@ -9,11 +9,11 @@
 //! Decision points follow the same structural rule as the other languages:
 //! `if`, `elif`, `for`, `while`, `except`, each `match` case, a comprehension
 //! filter, a conditional expression, and each `and` / `or`. Module-level
-//! functions and class methods are entries. A nested function stays inside the
-//! enclosing function unless a route call decorates it. A route handler is an entry named
-//! by its route. A class method's namespace is `module.Class`.
+//! functions, class methods, and nested functions are separate entries. A nested
+//! function has a lexical name unless a route call supplies its label. A class
+//! method's namespace is `module.Class`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use tree_sitter::Node;
 
@@ -51,22 +51,22 @@ const PATH_KEYWORDS: &[&str] = &["path", "rule"];
 pub fn functions_in_source(source: &str, path: &str, project_root: &str) -> Vec<Function> {
     let (data, tree) = parse(source, Grammar::Python);
     let module = module_namespace(path, project_root);
-    let mut used = HashSet::new();
-    descendants(tree.root_node())
+    let nodes: Vec<Node> = descendants(tree.root_node())
         .into_iter()
         .filter(|node| node.kind() == "function_definition")
+        .collect();
+    let mut used = HashSet::new();
+    let labels = route_labels(&data, &nodes, &mut used);
+    nodes
+        .into_iter()
         .filter_map(|node| {
-            identity(&data, node, &module, &mut used).map(|id| record(&data, node, id, path))
+            identity(&data, node, &module, &mut used, &labels).map(|id| record(node, id, path))
         })
         .collect()
 }
 
 fn is_decision(node: Node) -> bool {
     DECISIONS.contains(&node.kind()) || node.kind() == "boolean_operator"
-}
-
-fn skip_nested_class(node: Node) -> bool {
-    node.kind() == "class_definition"
 }
 
 fn strip_root(relative: &str, source_root: &str) -> String {
@@ -233,15 +233,22 @@ fn route(data: &[u8], node: Node) -> Option<String> {
         .find_map(|decorator| route_label(data, decorator))
 }
 
-/// True for a function that a route decorator makes a route handler.
-fn is_route_handler(data: &[u8], node: Node) -> bool {
-    node.kind() == "function_definition" && route(data, node).is_some()
+/// Each nested route label, claimed in preorder, keyed by node ID. These labels
+/// join `used` before any lexical name, so a route handler keeps its historical
+/// label and a colliding lexical name takes the next suffix.
+fn route_labels(data: &[u8], nodes: &[Node], used: &mut HashSet<String>) -> HashMap<usize, String> {
+    nodes
+        .iter()
+        .filter(|node| is_nested_function(**node))
+        .filter_map(|node| route(data, *node).map(|label| (node.id(), claim(used, label))))
+        .collect()
 }
 
-/// Complexity of `node`, leaving out the route handlers and classes nested in it.
-fn complexity_without_routes(data: &[u8], node: Node) -> u32 {
+/// Complexity of `node`, excluding nested definitions but not their decorators.
+fn function_complexity(node: Node) -> u32 {
     complexity(node, is_decision, |current| {
-        current.id() != node.id() && (is_route_handler(data, current) || skip_nested_class(current))
+        current.id() != node.id()
+            && matches!(current.kind(), "function_definition" | "class_definition")
     })
 }
 
@@ -254,30 +261,44 @@ fn namespace_of(data: &[u8], node: Node, module: &str) -> String {
         .join(".")
 }
 
-/// The name and namespace of a function entry, or None when the function is not an entry.
-/// A nested function is an entry only when a route call decorates it, and then its name is the route.
+/// The lexical name of a nested function, including enclosing functions and classes.
+fn lexical_name(data: &[u8], node: Node, name: &str) -> String {
+    let mut names: Vec<_> = std::iter::successors(node.parent(), |n| n.parent())
+        .filter(|n| matches!(n.kind(), "function_definition" | "class_definition"))
+        .filter_map(|n| n.child_by_field_name("name"))
+        .map(|n| node_text(data, n))
+        .collect();
+    names.reverse();
+    names.push(name);
+    names.join(".")
+}
+
+/// The name and namespace of a function entry. Nested route labels take precedence.
 fn identity(
     data: &[u8],
     node: Node,
     module: &str,
     used: &mut HashSet<String>,
+    labels: &HashMap<usize, String>,
 ) -> Option<(String, String)> {
-    if is_nested_function(node) {
-        let label = route(data, node)?;
-        return Some((claim(used, label), module.to_string()));
-    }
-    let ident = child_of_type(node, &["identifier"])?;
-    Some((
-        node_text(data, ident).to_string(),
-        namespace_of(data, node, module),
-    ))
+    let name = node_text(data, node.child_by_field_name("name")?);
+    let id = if is_nested_function(node) {
+        let label = match labels.get(&node.id()) {
+            Some(label) => label.clone(),
+            None => claim(used, lexical_name(data, node, name)),
+        };
+        (label, module.to_string())
+    } else {
+        (name.to_string(), namespace_of(data, node, module))
+    };
+    Some(id)
 }
 
-fn record(data: &[u8], node: Node, (name, namespace): (String, String), path: &str) -> Function {
+fn record(node: Node, (name, namespace): (String, String), path: &str) -> Function {
     Function {
         name,
         namespace,
-        complexity: complexity_without_routes(data, node),
+        complexity: function_complexity(node),
         start_line: start_line(node),
         end_line: end_line(node),
         path: path.to_string(),
@@ -297,7 +318,117 @@ mod tests {
             .collect()
     }
 
-    // CR-8 CR-11: module functions, methods, nested functions stay inside their outer function, async defs.
+    // CR-22: a route label outranks a lexical name, so the route handler owns the
+    // unsuffixed label and the colliding lexical name takes the #2 suffix.
+    #[test]
+    fn cr_22_route_collision_lexical_declared_before_the_route() {
+        let source = r#"
+def OUTER():
+    def INNER():
+        return 1
+
+    return INNER
+
+
+def build(app):
+    @app.route("", methods=["OUTER.INNER"])
+    def register(flag):
+        return 1 if flag else 0
+
+    return register
+"#;
+        let functions = functions_in_source(source, "src/demo/api.py", "/proj");
+        assert_eq!(
+            summary(&functions),
+            [
+                ("demo.api", "OUTER", 1),
+                ("demo.api", "OUTER.INNER#2", 1),
+                ("demo.api", "build", 1),
+                ("demo.api", "OUTER.INNER", 2),
+            ]
+        );
+    }
+
+    // CR-22: the same collision in the other declaration order keeps the route
+    // handler on the unsuffixed label.
+    #[test]
+    fn cr_22_route_collision_route_declared_before_the_lexical() {
+        let source = r#"
+def build(app):
+    @app.route("", methods=["OUTER.INNER"])
+    def register(flag):
+        return 1 if flag else 0
+
+    return register
+
+
+def OUTER():
+    def INNER():
+        return 1
+
+    return INNER
+"#;
+        let functions = functions_in_source(source, "src/demo/api.py", "/proj");
+        assert_eq!(
+            summary(&functions),
+            [
+                ("demo.api", "build", 1),
+                ("demo.api", "OUTER.INNER", 2),
+                ("demo.api", "OUTER", 1),
+                ("demo.api", "OUTER.INNER#2", 1),
+            ]
+        );
+    }
+
+    // CR-22: route labels take the base label and the first suffix, and the two
+    // lexicals fall to #3 and #4 in source order.
+    #[test]
+    fn cr_22_route_collision_two_lexicals_then_two_routes() {
+        let source = r#"
+def OUTER():
+    def INNER():
+        return 1
+
+    return INNER
+
+
+def OUTER():
+    def INNER():
+        return 2
+
+    return INNER
+
+
+def build(app):
+    @app.route("", methods=["OUTER.INNER"])
+    def register(flag):
+        return 1 if flag else 0
+
+    @app.route("", methods=["OUTER.INNER"])
+    def enroll(flag, other):
+        return 1 if flag else (0 if other else 2)
+
+    return register
+"#;
+        let functions = functions_in_source(source, "src/demo/api.py", "/proj");
+        assert_eq!(
+            summary(&functions),
+            [
+                ("demo.api", "OUTER", 1),
+                ("demo.api", "OUTER.INNER#3", 1),
+                ("demo.api", "OUTER", 1),
+                ("demo.api", "OUTER.INNER#4", 1),
+                ("demo.api", "build", 1),
+                ("demo.api", "OUTER.INNER", 2),
+                ("demo.api", "OUTER.INNER#2", 3),
+            ]
+        );
+        // CR-22: #3 belongs to the first INNER and #4 to the second one.
+        assert!(functions[1].start_line < functions[3].start_line);
+        assert!(functions[3].start_line < functions[4].start_line);
+    }
+
+    // CR-8 CR-11 CR-22: module functions, methods, nested functions, and async defs.
     #[test]
     fn cr_8_cr_11_function_method_and_nested_function() {
         let source = r#"
@@ -353,7 +484,8 @@ async def load():
                 ("demo.box", "choose", 14),
                 ("demo.box.Box", "open", 2),
                 ("demo.box.Box", "shut", 2),
-                ("demo.box", "outer", 2),
+                ("demo.box", "outer", 1),
+                ("demo.box", "outer.inner", 2),
                 ("demo.box", "load", 2),
             ]
         );
@@ -518,7 +650,7 @@ def build_router(config):
         assert_eq!(
             summary(&functions),
             [
-                ("demo.api", "build_router", 4),
+                ("demo.api", "build_router", 3),
                 ("demo.api", "GET /users/{user_id}", 2),
                 ("demo.api", "POST /users", 2),
                 ("demo.api", "GET|POST /sync", 1),
@@ -528,6 +660,7 @@ def build_router(config):
                 ("demo.api", "DELETE PATHS.user", 1),
                 ("demo.api", "GET {PREFIX}/items", 1),
                 ("demo.api", "GET", 1),
+                ("demo.api", "build_router.helper", 2),
             ]
         );
         // CR-22 item 9: the handler lines are still inside the lines of the factory.
@@ -535,9 +668,9 @@ def build_router(config):
         assert!(functions[0].start_line < 8 && functions[0].end_line > 11);
     }
 
-    // CR-22, AC-31: top-level handlers and methods keep their names, and look-alikes stay nested.
+    // CR-22, AC-31: top-level handlers and methods keep their names, and look-alikes use lexical names.
     #[test]
-    fn cr_22_ac_31_top_level_handlers_keep_their_names_and_lookalikes_stay_nested() {
+    fn cr_22_ac_31_top_level_handlers_keep_their_names_and_lookalikes_are_qualified() {
         let source = r#"
 @app.get("/health")
 def health():
@@ -582,8 +715,46 @@ def decorate(fn):
             [
                 ("demo.api", "health", 1),
                 ("demo.api.Views", "items", 1),
-                ("demo.api", "decorate", 6),
+                ("demo.api", "decorate", 1),
+                ("demo.api", "decorate.wrapper", 2),
+                ("demo.api", "decorate.patched", 2),
+                ("demo.api", "decorate.unrouted", 2),
+                ("demo.api", "decorate.computed", 2),
+                ("demo.api", "decorate.cached", 2),
                 ("demo.api", "GET /many", 1),
+            ]
+        );
+    }
+
+    // CR-22, AC-31: lexical names distinguish nested async functions across scopes.
+    #[test]
+    fn cr_22_ac_31_nested_async_names_include_their_lexical_scope() {
+        let source = r#"
+class Box:
+    def open(self):
+        @wrap(debug or verbose)
+        async def helper(x):
+            if x:
+                def leaf():
+                    return 1 if x else 0
+                return leaf()
+        async def helper():
+            return 0
+
+    def close(self):
+        async def helper():
+            return 0
+"#;
+        let functions = functions_in_source(source, "src/demo/api.py", "/proj");
+        assert_eq!(
+            summary(&functions),
+            [
+                ("demo.api.Box", "open", 2),
+                ("demo.api", "Box.open.helper", 2),
+                ("demo.api", "Box.open.helper.leaf", 2),
+                ("demo.api", "Box.open.helper#2", 1),
+                ("demo.api.Box", "close", 1),
+                ("demo.api", "Box.close.helper", 1),
             ]
         );
     }
