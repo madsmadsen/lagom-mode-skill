@@ -1,0 +1,7 @@
+export function outer(a: number): boolean {
+  function inner(b: number): boolean {
+    return b > 1;
+  }
+  const arrow = (c: number): boolean => c > 2;
+  return inner(a) && arrow(a) && a > 3;
+}
