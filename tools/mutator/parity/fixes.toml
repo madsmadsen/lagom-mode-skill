@@ -162,6 +162,20 @@ test = "tests/mu30_config_copies.rs::mu_30_ac_24_a_worker_holds_real_copies_of_r
 changes_snapshot_keys_or_shape = false
 approved = false
 
+[[fix]]
+id = "nested-functions"
+requirement = "MU-31"
+description = """Difference from the original, not from an upstream issue (MU-31, MU-32). The original gives a
+function that is declared inside another function no entry of its own. Each site in it belongs to the
+enclosing function, and the enclosing function counts the nested function in its text. The port makes
+each named function that is declared inside the body of another function its own entry, in Python, Rust,
+TypeScript and JavaScript, Clojure, Java, and Go."""
+changed_behavior = "A named function inside a function has its own form. Its name lists the enclosing names and ends with its own name, joined by dots, with #2, #3 for a repeated name in the file. Its sites, its line range, its digest, and its privacy are its own. The enclosing function keeps its full line range and its other sites. Anonymous closures, lambdas, and callbacks stay inside the enclosing function."
+fixture = "fixtures/nested-functions"
+test = "tests/mu31_nested_functions.rs::mu_31_ac_26_scan_binds_nested_sites_to_the_nested_entry"
+changes_snapshot_keys_or_shape = true
+approved = false
+
 # Not listed on purpose (MU-PB-5): `bugs/python-tests-run-with-mutators-virtualenv.md` comes from
 # Python only. The port has no interpreter of its own and uses the project's `.venv` or `venv`
 # Python, else `python3` on the PATH.

@@ -130,6 +130,15 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    configuration that builds paths from its own location then points into the project, outside the
    worker, and the build fails. A helper that the configuration imports can build paths from its own
    location too. MU-27 reports such a failure.
+13. `nested-functions` (MU-31, MU-32). A named function inside the body of another function is its
+   own form, with its own sites and its own line range. Its name lists the enclosing names and ends
+   with its own name, joined by dots, for example `Box.open.helper`, `run.<anon>.f`, or
+   `Outer.helper`. A repeated name in a file gets `#2`, `#3`. The languages are Python, Rust,
+   TypeScript and JavaScript, Clojure, Java (methods of local and anonymous classes), and Go
+   (function literals that a name binds). Closures, lambdas, and callbacks stay inside the enclosing
+   function. The original gives every site of a nested function to the enclosing function. A change
+   in a nested function also changes the digest of the enclosing function, so a differential run
+   repeats the sites of both.
 
 ## Coverage installs and the network
 

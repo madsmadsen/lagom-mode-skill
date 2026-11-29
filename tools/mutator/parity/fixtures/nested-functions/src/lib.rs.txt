@@ -1,0 +1,10 @@
+pub struct Widget;
+
+impl Widget {
+    pub fn run(&self, a: i32) -> bool {
+        fn helper(b: i32) -> bool {
+            b > 1
+        }
+        helper(a) && a > 2
+    }
+}
