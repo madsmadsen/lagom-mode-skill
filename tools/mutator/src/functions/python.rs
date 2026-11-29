@@ -2,35 +2,56 @@
 // SPDX-License-Identifier: MIT
 //! Port of crapper languages/python.py without complexity.
 
+use std::collections::HashSet;
+
 use tree_sitter::Node;
 
-use super::{named_ancestors, strip_src};
+use super::{claim, dotted, named_ancestors, strip_src};
 use crate::model::Function;
 use crate::ts::{child_of_type, descendants, end_line, node_text, parse, start_line};
 
-/// Functions and methods of a Python source file, in source order (MU-9).
+/// Functions, methods, and nested functions of a Python source file, in source order (MU-9, MU-31).
 pub fn functions_in_source(source: &str, path: &str, source_root: Option<&str>) -> Vec<Function> {
     let Some(tree) = parse(source, "python") else {
         return Vec::new();
     };
     let data = source.as_bytes();
     let module = module_namespace(path, source_root);
+    let mut used = HashSet::new();
     descendants(tree.root_node())
         .into_iter()
-        .filter(|node| node.kind() == "function_definition" && !is_nested_function(*node))
-        .filter_map(|node| function_entry(data, node, &module))
+        .filter(|node| node.kind() == "function_definition")
+        .filter_map(|node| function_entry(data, node, &module, &mut used))
         .collect()
 }
 
-fn function_entry(data: &[u8], node: Node, module: &str) -> Option<Function> {
-    let ident = child_of_type(node, &["identifier"])?;
-    let classes = named_ancestors(data, node, &["class_definition"], &["identifier"]);
-    let namespace = std::iter::once(module)
-        .chain(classes.iter().map(String::as_str))
-        .collect::<Vec<_>>()
-        .join(".");
+/// The name and namespace of a function entry. A nested function lives in the module namespace
+/// and is named by its enclosing functions and classes (MU-31).
+fn function_entry(
+    data: &[u8],
+    node: Node,
+    module: &str,
+    used: &mut HashSet<String>,
+) -> Option<Function> {
+    let own = node_text(data, child_of_type(node, &["identifier"])?);
+    let scopes = named_ancestors(
+        data,
+        node,
+        &["class_definition", "function_definition"],
+        &["identifier"],
+    );
+    let (name, namespace) = if is_nested_function(node) {
+        (claim(used, dotted(&scopes, own)), module.to_string())
+    } else {
+        let classes = named_ancestors(data, node, &["class_definition"], &["identifier"]);
+        let namespace = std::iter::once(module)
+            .chain(classes.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(".");
+        (own.to_string(), namespace)
+    };
     Some(Function {
-        name: node_text(data, ident).to_string(),
+        name,
         namespace,
         start_line: start_line(node),
         end_line: end_line(node),
@@ -95,8 +116,8 @@ mod tests {
     }
 
     #[test]
-    // MU-9: module functions, class methods, nested functions stay inside, async defs
-    fn mu_9_python_method_namespace_and_nested_function_stays_inside() {
+    // MU-9 MU-31: module functions, class methods, async defs, and a nested function as its own entry
+    fn mu_9_python_method_namespace_and_nested_function_is_its_own_entry() {
         let source = r#"
 def choose(x, ready):
     if x > 0 and x < 10:
@@ -150,6 +171,7 @@ async def load():
                 "demo.box.Box open",
                 "demo.box.Box shut",
                 "demo.box outer",
+                "demo.box outer.inner",
                 "demo.box load",
             ]
         );
@@ -250,6 +272,50 @@ def literal():
             found
                 .iter()
                 .all(|f| f.start_byte.is_none() && f.end_byte.is_none())
+        );
+    }
+
+    #[test]
+    // MU-31: a nested function is named by its enclosing functions and classes, in the module
+    // namespace, with `#N` for a repeated name; its decorators stay with the enclosing function
+    fn mu_31_python_nested_names_use_enclosing_scopes_and_suffixes() {
+        let source = r#"
+class Box:
+    def open(self):
+        @wrap(debug or verbose)
+        async def helper(x):
+            if x:
+                def leaf():
+                    return 1
+                return leaf()
+        async def helper():
+            return 0
+
+def outer():
+    def inner():
+        return 1
+
+def outer():
+    def inner():
+        return 2
+"#;
+        let found = functions_in_source(source, "src/demo/api.py", Some("/proj"));
+        let spans: Vec<_> = found
+            .iter()
+            .map(|f| format!("{} {} {}-{}", f.namespace, f.name, f.start_line, f.end_line))
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                "demo.api.Box open 3-11",
+                "demo.api Box.open.helper 5-9",
+                "demo.api Box.open.helper.leaf 7-8",
+                "demo.api Box.open.helper#2 10-11",
+                "demo.api outer 13-15",
+                "demo.api outer.inner 14-15",
+                "demo.api outer 17-19",
+                "demo.api outer.inner#2 18-19",
+            ]
         );
     }
 }
