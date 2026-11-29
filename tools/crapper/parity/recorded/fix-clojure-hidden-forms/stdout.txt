@@ -4,9 +4,4 @@ Languages: clojure
 
 Function                       Namespace                             CC    Cov%     CRAP
 ----------------------------------------------------------------------------------------
-host.dead                      demo.hidden                            2   N/A       N/A
-host.live                      demo.hidden                            2   N/A       N/A
-host                           demo.hidden                            1   N/A       N/A
-host.quoted-list               demo.hidden                            1   N/A       N/A
-host.quoted-vector             demo.hidden                            1   N/A       N/A
-host.spaced                    demo.hidden                            1   N/A       N/A
+host                           demo.hidden                            3   N/A       N/A

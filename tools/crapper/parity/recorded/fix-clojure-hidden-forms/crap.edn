@@ -1,8 +1,3 @@
 {:entries [
-  {:name "host.dead", :namespace "demo.hidden", :complexity 2, :coverage nil, :crap nil}
-  {:name "host.live", :namespace "demo.hidden", :complexity 2, :coverage nil, :crap nil}
-  {:name "host", :namespace "demo.hidden", :complexity 1, :coverage nil, :crap nil}
-  {:name "host.quoted-list", :namespace "demo.hidden", :complexity 1, :coverage nil, :crap nil}
-  {:name "host.quoted-vector", :namespace "demo.hidden", :complexity 1, :coverage nil, :crap nil}
-  {:name "host.spaced", :namespace "demo.hidden", :complexity 1, :coverage nil, :crap nil}
+  {:name "host", :namespace "demo.hidden", :complexity 3, :coverage nil, :crap nil}
 ]}

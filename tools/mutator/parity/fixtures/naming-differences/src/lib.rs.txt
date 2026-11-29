@@ -1,0 +1,7 @@
+pub fn prod(a: i32) -> bool {
+    #[cfg(test)]
+    fn helper(b: i32) -> bool {
+        b > 7
+    }
+    a > 1
+}
