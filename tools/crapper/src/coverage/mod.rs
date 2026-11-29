@@ -53,7 +53,8 @@ impl CoverageBundle {
 
     fn java_percent(&self, function: &Function) -> Option<f64> {
         let names = java_class_names(function);
-        jacoco_percent(&self.jacoco, &names, &function.name, function.start_line)
+        let method = java_method_name(&function.name);
+        jacoco_percent(&self.jacoco, &names, method, function.start_line)
     }
 
     fn line_percent(&self, function: &Function) -> Option<f64> {
@@ -67,7 +68,15 @@ impl CoverageBundle {
     }
 }
 
+/// The JaCoCo name of a method. A nested entry (CR-32) is named `outer.Local.method` or `outer.Local.method#2`,
+/// and JaCoCo knows it as `method`. The name of any other Java entry has no dot and no `#`.
+fn java_method_name(name: &str) -> &str {
+    let base = name.split('#').next().unwrap_or(name);
+    base.rsplit('.').next().unwrap_or(base)
+}
+
 /// Python `_java_class_names`: the function's JaCoCo class, then its namespace if not already present.
+/// A nested entry (CR-32) has only its own class. Its namespace class does not hold its method.
 fn java_class_names(function: &Function) -> Vec<&str> {
     let mut names: Vec<&str> = Vec::new();
     if let Some(class) = function
@@ -77,7 +86,8 @@ fn java_class_names(function: &Function) -> Vec<&str> {
     {
         names.push(class);
     }
-    if !names.contains(&function.namespace.as_str()) {
+    let nested = function.name.contains('.');
+    if !nested && !names.contains(&function.namespace.as_str()) {
         names.push(&function.namespace);
     }
     names
@@ -394,6 +404,43 @@ mod tests {
         };
         assert_eq!(bundle.percent_for(&outer), Some(75.0));
         assert_eq!(bundle.percent_for(&inner), Some(100.0));
+    }
+
+    // CR-10, CR-32: a nested Java entry joins on the javac class of its method and on the bare method name.
+    // With no javac class, it takes no coverage, even from a member method of the same bare name.
+    #[test]
+    fn cr_10_cr_32_a_nested_java_entry_joins_on_its_javac_class_and_bare_method_name() {
+        let xml = r#"<?xml version="1.0"?>
+    <report>
+      <package>
+        <class name="demo/pkg/Board">
+          <method name="tick" line="4">
+            <counter type="INSTRUCTION" missed="3" covered="1"/>
+          </method>
+        </class>
+        <class name="demo/pkg/Board$1Local">
+          <method name="tick" line="9">
+            <counter type="INSTRUCTION" missed="0" covered="2"/>
+          </method>
+        </class>
+      </package>
+    </report>
+    "#;
+        let bundle = CoverageBundle {
+            jacoco: formats::parse_jacoco_index(xml).expect("valid jacoco"),
+            ..Default::default()
+        };
+        let nested = |name: &str, class: Option<&str>| Function {
+            name: name.to_string(),
+            namespace: "demo.pkg.Board".to_string(),
+            jacoco_class: class.map(str::to_string),
+            ..function("java", "src/demo/pkg/Board.java", 9, 10)
+        };
+        let local = nested("play.Local.tick", Some("demo.pkg.Board$1Local"));
+        assert_eq!(bundle.percent_for(&local), Some(100.0));
+        let repeated = nested("play.Local.tick#2", Some("demo.pkg.Board$1Local"));
+        assert_eq!(bundle.percent_for(&repeated), Some(100.0));
+        assert_eq!(bundle.percent_for(&nested("play.Local.tick", None)), None);
     }
 
     // CR-10: with no Go profile loaded, a Go function scores None.

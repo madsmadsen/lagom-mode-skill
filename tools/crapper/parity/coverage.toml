@@ -633,3 +633,14 @@ setup = ["mv src/box.ts.txt src/box.ts", "mv src/util.js.txt src/util.js"]
 requires = []
 covers = []
 fix = "ts-nested-functions"
+
+# CR-32: nested functions in Java (methods of local and anonymous classes)
+[[run]]
+id = "fix-java-nested-functions"
+fixture = "java-nested-functions"
+args = ["--no-coverage"]
+# The fixture keeps its Java source as Board.java.txt, so the quality gates do not score it as source of the port.
+setup = ["mv src/main/java/demo/pkg/Board.java.txt src/main/java/demo/pkg/Board.java"]
+requires = []
+covers = []
+fix = "java-nested-functions"
