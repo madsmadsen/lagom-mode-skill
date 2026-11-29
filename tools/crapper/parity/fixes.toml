@@ -89,7 +89,7 @@ fixture = "python-nested-functions"
 [[fix]]
 id = "rust-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-29). In Rust, an fn item inside a function body is its own entry. The original leaves it inside the enclosing function."
-behavior = "The port gives each fn item in the body of a function or method its own row in the module namespace. Its name lists the enclosing functions, impl types, and traits, then its own name, joined by dots, for example Widget.run.helper. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The nested function keeps its own complexity and its own lines, and its decision points leave the enclosing function. A closure is not an entry. A function nested in test code is not an entry (CR-25)."
+behavior = "The port gives each fn item in the body of a function or method its own row in the module namespace. Its name lists the enclosing functions, impl types, implemented traits, and traits, then its own name, joined by dots, for example Widget.run.helper or Widget.Display.fmt.helper. Its decision points leave every enclosing function, also when an impl block or a trait holds it. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The nested function keeps its own complexity and its own lines, and its decision points leave the enclosing function. A closure is not an entry. A function nested in test code is not an entry (CR-25)."
 fixture = "rust-nested-functions"
 
 [[fix]]
