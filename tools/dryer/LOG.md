@@ -441,3 +441,13 @@ Loop log (lagom-mode). Worktree `/tmp/lagom-wt/dryer`. Loop branch `lagom-mode/r
 ## 2026-11-29: license header exemption of fixtures
 
 - `docs/prd/dryer.md` DR-NFR-5: the exemption named only `parity/fixtures/rust/` and `parity/fixtures/rust-test-code/`, but `parity/fixtures/nested-rust/src/a.rs` has no header either. The exemption now covers each `.rs` file under `tools/dryer/parity/fixtures/` and says why: a header would shift the fixture lines. No fixture file changed. The header test in `tests/meta.rs` reads only `src/` and `tests/`.
+
+## 2026-11-29: Clojure hidden forms (DR-17)
+
+Worktree `/tmp/lagom-mode-skill-lagom-fix-a`, loop branch `lagom-mode/fix-review-a`, source branch `master`, base commit `14ecf0a`.
+
+- Review item 3 (real). `nested_functions` went into every form, so a function in `'(...)`, `(quote ...)`, `(comment ...)`, or after a quote and a `#_` form was a candidate. The reader gives `(quote x)` for `'x` and `(syntax-quote x)` for a syntax quote, so `nested_functions` skips lists with the head `quote`, `syntax-quote`, or `comment`. A quote with only a discarded form after it is read as an empty `(quote)`. `walked_children` hides the next form that follows such a quote. The policy is CR-34 in `docs/prd/crapper.md`, and DR-17 and the README repeat it.
+- Tests: `dr17_clojure_each_hidden_form_holds_no_candidate` failed first on `(fn inner [] 1)` after a quote. It then failed on a quote, a discard, and the form. `dr17_clojure_only_the_form_after_the_quote_is_hidden` pins the neighbors. `fixes.toml` has no new entry: the text of `nested-clojure-function-own-form` says that a function in a hidden form is no form.
+- One difference stays (decision, not asked of the owner): the reader ends a symbol at a quote, as the original does, so `(inc' (fn f [] 1))` hides the fn. I did not change the reader, because that would differ from the original and needs its own entry. `dr17_clojure_a_quote_inside_a_symbol_still_hides_the_next_form` pins it and DR-17 says it.
+- Gates (scratch copy `/tmp/fra-gate/dryer`, with a copy of `ci/` at `/tmp/ci` because `tests/meta.rs` reads `../../ci`): dryer gate on the files of this crate: no candidates. Crapper gate on `src/clojure.rs` and `src/extract.rs`: exit 0, worst CRAP 4.0. Mutator gate on `src/clojure.rs` (`--max-workers 2`, test command `cargo test -- --skip ac_14_dr_nfr_3`, because the worker directory has no `../../ci`): 2 killed, 0 survivors, 0 uncovered. `src/extract.rs` has only test lines in the diff, so it has no site.
+- Tests: `cargo test --no-fail-fast` passes. Clippy and `cargo fmt --check` are clean.
