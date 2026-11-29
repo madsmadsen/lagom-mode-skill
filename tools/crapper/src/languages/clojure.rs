@@ -496,8 +496,8 @@ fn starts_token(clean: &[char], index: usize) -> bool {
         .is_none_or(|ch| !(ch.is_alphanumeric() || SYMBOL_PUNCTUATION.contains(*ch)))
 }
 
-/// Index just after the form that starts at or after `at` in masked text. A reader prefix and the
-/// metadata of a form belong to it.
+/// Index just after the form that starts at or after `at` in masked text. A reader prefix, such as the
+/// quote at `at`, and the metadata of a form belong to it.
 fn masked_form_end(clean: &[char], at: usize) -> usize {
     let mut at = skip_space(clean, at);
     loop {
@@ -540,7 +540,7 @@ fn nested_spans(clean: &[char]) -> Vec<Span> {
     while index < clean.len() {
         let ch = clean[index];
         if matches!(ch, '\'' | '`') && starts_token(clean, index) {
-            index = masked_form_end(clean, index + 1);
+            index = masked_form_end(clean, index);
         } else if ch == '(' && is_hidden_list(clean, index) {
             index = balanced_end(clean, index);
         } else {
