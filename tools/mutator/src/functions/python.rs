@@ -56,7 +56,7 @@ fn function_entry(
     labels: &HashMap<usize, String>,
 ) -> Option<Function> {
     let own = node_text(data, child_of_type(node, &["identifier"])?);
-    let route = is_nested_function(node) && labels.contains_key(&node.id());
+    let route = labels.contains_key(&node.id());
     let (name, namespace) = if is_nested_function(node) {
         let name = match labels.get(&node.id()) {
             Some(label) => label.clone(),
