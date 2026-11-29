@@ -15,6 +15,8 @@
 (defn quote-set [] '#{(fn inner [] 1)})
 (defn quote-anon [] '#(fn inner [] 1))
 (defn quote-twice [] ''(fn inner [] 1))
+(defn quote-meta [] '^:k (fn inner [] 1))
+(defn quote-meta-map [] '^{:a 1} (fn inner [] 1))
 (defn comment-list [] (comment (fn inner [] 1)))
 (defn comment-defn []
   (comment

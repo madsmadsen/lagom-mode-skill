@@ -222,11 +222,12 @@ fn cr_35_ac_46_the_sources_on_disk_are_the_sources_in_the_expected_file() {
 
 // CR-35, AC-46: when the `mutator` crate sits beside this one, its copy of the corpus is byte for byte
 // the same. The test reads files only. This crate does not depend on `mutator`. `ci/naming-corpus.sh
-// check` makes the same check outside of cargo. A crate that is alone has nothing to compare.
+// check` makes the same check outside of cargo. A crate that is alone has nothing to compare. The
+// regeneration run skips the check, because the copy is stale until `ci/naming-corpus.sh sync`.
 #[test]
 fn cr_35_ac_46_the_copy_of_the_corpus_in_mutator_is_identical() {
     let other = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mutator/tests/naming");
-    if !other.is_dir() {
+    if !other.is_dir() || std::env::var_os("NAMING_REGENERATE").is_some() {
         return;
     }
     assert!(
