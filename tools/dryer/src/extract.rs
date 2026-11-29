@@ -21,7 +21,7 @@ const DEFINITION_PARENTS: &[&str] = &[
 const CFG_TEST: &str = "#[cfg(test)]";
 const TEST_ATTRIBUTE: &str = "#[test]";
 // DR-17: a Go function literal that a name binds is a form only inside one of these.
-const GO_FUNCTIONS: &[&str] = &["function_declaration", "method_declaration", "func_literal"];
+const GO_FUNCTIONS: &[&str] = &["function_declaration", "method_declaration"];
 
 // DR-14: JavaScript files (JSX included) are parsed with the JavaScript grammar, which accepts JSX.
 fn typescript_grammar(path: &str) -> &'static str {
@@ -130,51 +130,62 @@ fn java_nodes(root: Node) -> Vec<Node> {
         .collect()
 }
 
-/// DR-17: the only named child of a list node.
-fn sole_child(list: Node) -> Option<Node> {
-    if list.named_child_count() == 1 {
-        list.named_child(0)
-    } else {
-        None
-    }
+/// DR-17: the named children of a list node, without comments. A comment between two items does not
+/// move an item to another position.
+fn go_items(list: Node) -> Vec<Node> {
+    let mut cursor = list.walk();
+    list.named_children(&mut cursor)
+        .filter(|item| item.kind() != "comment")
+        .collect()
 }
 
-/// DR-17: how many names a Go declaration binds. A short declaration lists them in `left`,
-/// a `var` spec has one `name` field for each.
-fn go_name_count(node: Node) -> usize {
-    match node.child_by_field_name("left") {
-        Some(list) => list.named_child_count(),
-        None => node
-            .children_by_field_name("name", &mut node.walk())
-            .count(),
-    }
-}
-
-/// DR-17: a declaration that binds one name to one function literal, such as `f := func() {}`.
-fn go_binds_one_literal(node: Node) -> bool {
-    let values = node
-        .child_by_field_name("right")
-        .or_else(|| node.child_by_field_name("value"));
-    go_name_count(node) == 1
-        && values
-            .and_then(sole_child)
-            .is_some_and(|value| value.kind() == "func_literal")
-}
-
-fn go_form(node: Node) -> bool {
+/// DR-17: the names and the values of a Go declaration. A short declaration lists them in `left` and
+/// `right`. A `var` spec has one `name` field for each name and lists the values in `value`.
+fn go_names_and_values(node: Node) -> Option<(Vec<Node>, Vec<Node>)> {
     match node.kind() {
-        "function_declaration" | "method_declaration" => has(node, &["block"]),
-        "short_var_declaration" | "var_spec" => {
-            go_binds_one_literal(node) && inside(node, GO_FUNCTIONS)
+        "short_var_declaration" => Some((
+            go_items(node.child_by_field_name("left")?),
+            go_items(node.child_by_field_name("right")?),
+        )),
+        "var_spec" => {
+            let mut cursor = node.walk();
+            let names = node.children_by_field_name("name", &mut cursor).collect();
+            Some((names, go_items(node.child_by_field_name("value")?)))
         }
-        _ => false,
+        _ => None,
     }
 }
 
-fn go_nodes(root: Node) -> Vec<Node> {
+/// DR-17 (CR-33): the forms of a Go declaration inside a function or a method. Each function literal
+/// that gets a name other than `_` is a form. A declaration of one name and one value is the form
+/// itself, so it starts at the name. In a declaration of several names, the form is the literal.
+fn go_declaration_forms<'a>(data: &[u8], node: Node<'a>) -> Vec<Node<'a>> {
+    let Some((names, values)) = go_names_and_values(node) else {
+        return Vec::new();
+    };
+    if !inside(node, GO_FUNCTIONS) {
+        return Vec::new();
+    }
+    let single = names.len() == 1 && values.len() == 1;
+    names
+        .iter()
+        .zip(&values)
+        .filter(|(name, value)| value.kind() == "func_literal" && node_text(data, **name) != "_")
+        .map(|(_, value)| if single { node } else { *value })
+        .collect()
+}
+
+fn go_forms<'a>(data: &[u8], node: Node<'a>) -> Vec<Node<'a>> {
+    match node.kind() {
+        "function_declaration" | "method_declaration" if has(node, &["block"]) => vec![node],
+        _ => go_declaration_forms(data, node),
+    }
+}
+
+fn go_nodes<'a>(data: &[u8], root: Node<'a>) -> Vec<Node<'a>> {
     descendants(root)
         .into_iter()
-        .filter(|node| go_form(*node))
+        .flat_map(|node| go_forms(data, node))
         .collect()
 }
 
@@ -229,7 +240,7 @@ fn rust_nodes<'a>(data: &[u8], root: Node<'a>) -> Vec<Node<'a>> {
 fn pick_nodes<'a>(language: Language, data: &[u8], root: Node<'a>) -> Vec<Node<'a>> {
     match language {
         Language::Java => java_nodes(root),
-        Language::Go => go_nodes(root),
+        Language::Go => go_nodes(data, root),
         Language::Python => python_nodes(root),
         Language::TypeScript => typescript_nodes(root),
         Language::Rust => rust_nodes(data, root),
@@ -555,14 +566,18 @@ func (b *Board) beta() int {
         );
     }
 
-    // DR-17: a Go function literal is a candidate only when a name binds it inside a function.
-    // A var declaration binds it too. A goroutine, a callback, a call, an assignment, a
-    // declaration of several names, and a package-level variable are not candidates.
+    // DR-17 (CR-33): a Go function literal is a candidate only when a name binds it inside a function
+    // or a method. A var declaration binds it too, and so does each literal of a declaration of several
+    // names. A goroutine, a callback, a call, an assignment, a blank name, and a package-level
+    // variable are not candidates, and neither is a bound literal inside a package-level literal.
     #[test]
     fn dr17_go_only_a_named_function_literal_inside_a_function_is_a_candidate() {
         let source = r#"package demo
 
-var top = func() int { return 0 }
+var top = func() int {
+    inner := func() int { return 9 }
+    return inner()
+}
 
 func alpha(xs []int) int {
     var g = func() int { return 2 }
@@ -581,7 +596,32 @@ func alpha(xs []int) int {
 "#;
         assert_eq!(
             spans(Language::Go, "a.go", source),
-            vec![(5, 18), (6, 6), (13, 16), (14, 14)]
+            vec![(8, 21), (9, 9), (13, 13), (16, 19), (17, 17)]
+        );
+    }
+
+    // DR-17 (CR-33): a blank name binds nothing, and a declaration of several names makes one form
+    // for each literal. A comment in a list of names or values does not move a literal to another name.
+    #[test]
+    fn dr17_go_blank_names_and_lists_with_comments() {
+        let source = r#"package demo
+
+func alpha() {
+    var _ = func() int { return 1 }
+    _, e := func() int { return 2 }, func() int { return 3 }
+    a, b := func() int { return 4 }, // first
+        // second follows
+        func() int { return 5 }
+    var c, _ = func() int { return 6 },
+        /* note */ func() int { return 7 }
+    f, // one
+        g := 1, func() int { return 8 }
+    println(a, b, c, e, f, g)
+}
+"#;
+        assert_eq!(
+            spans(Language::Go, "a.go", source),
+            vec![(3, 14), (5, 5), (6, 6), (8, 8), (9, 9), (12, 12)]
         );
     }
 

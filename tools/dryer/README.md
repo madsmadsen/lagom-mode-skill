@@ -79,7 +79,7 @@ The snapshot is `.metrics/dry.edn`. It uses EDN, the Clojure data format. The sa
   - Rust: a `fn` item inside a function or a method. A `fn` item in test code stays out (DR-15).
   - TypeScript and JavaScript: a function declaration, a method, or an arrow function or function expression that a variable declaration or a class field binds to a name.
   - Java: a method of a local class or of an anonymous class inside a method.
-  - Go: a function literal that `:=` or `var` binds to one name inside a function.
+  - Go: a function literal that `:=` or `var` binds to a name other than `_` inside a function or a method, as CR-33 says. Each literal of a declaration of several names is a form. A literal at package level and the literals in it are not.
   - Clojure: a `(fn name ...)`, `(defn name ...)`, or `(defn- name ...)` form, and each `letfn` binding, inside a top-level `defn` or `defn-`.
     A function in a hidden form is not one: the form after a quote or a syntax quote, a `(quote ...)` list, a `(comment ...)` list, and a form that `#_` discards.
 
