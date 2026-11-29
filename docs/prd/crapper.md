@@ -125,7 +125,17 @@ This section holds a difference that does not come from an upstream issue or pul
 
 ## 7. Parity and bug fixes
 
-The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has nine deliberate differences that are not bug fixes: CR-25 leaves out Rust test code, CR-26 adds the option `--lines`, CR-27 names `javascript` in the Languages line, CR-28 makes each ordinary nested Python function its own entry, CR-29 makes each nested Rust function its own entry, CR-30 makes each named nested TypeScript and JavaScript function its own entry, CR-31 makes each named nested Clojure function its own entry, CR-32 makes each method of a local or anonymous Java class its own entry, and CR-33 makes each named Go function literal inside a function its own entry.
+The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has nine deliberate differences that are not bug fixes:
+
+- CR-25 leaves out Rust test code.
+- CR-26 adds the option `--lines`.
+- CR-27 names `javascript` in the Languages line.
+- CR-28 makes each ordinary nested Python function its own entry.
+- CR-29 makes each nested Rust function its own entry.
+- CR-30 makes each named nested TypeScript and JavaScript function its own entry.
+- CR-31 makes each named nested Clojure function its own entry.
+- CR-32 makes each method of a local or anonymous Java class its own entry.
+- CR-33 makes each named Go function literal inside a function its own entry.
 
 - CR-PB-1: `tools/crapper/parity/upstream.toml` records the pinned commit of the original and the exact versions of `tree-sitter`, `tree-sitter-language-pack`, and each other Python dependency of the original. The parity runner installs these versions.
 - CR-PB-2: A change of the pinned commit needs a passing parity run, as AC-1 defines a pass. The parity runner writes `tools/crapper/parity/last-run.toml` with the commit and the result.
