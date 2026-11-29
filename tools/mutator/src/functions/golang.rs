@@ -4,12 +4,15 @@
 //!
 //! Functions are namespaced by their package import path. Methods are namespaced by their
 //! receiver type (`import/path.Widget`). The import path comes from the nearest `go.mod`.
+//! A function literal that a name binds inside a function is its own entry (MU-31).
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use tree_sitter::Node;
 
+use super::{claim, dotted};
 use crate::model::Function;
 use crate::ts::{self, child_of_type, end_line, node_text, start_line};
 
@@ -22,9 +25,10 @@ pub fn functions_in_source(source: &str, path: &str, project_root: Option<&str>)
     let root = tree.root_node();
     let absolute = ts::absolute_path(path, project_root);
     let package_ns = package_namespace(&absolute, &package_clause(data, root));
+    let mut used = HashSet::new();
     ts::descendants(root)
         .into_iter()
-        .filter_map(|node| go_function(data, node, &package_ns))
+        .filter_map(|node| go_function(data, node, &package_ns, &mut used))
         .collect()
 }
 
@@ -36,21 +40,39 @@ fn package_clause(data: &[u8], root: Node<'_>) -> String {
         .unwrap_or_default()
 }
 
-fn go_function(data: &[u8], node: Node<'_>, package_ns: &str) -> Option<Function> {
+fn go_function(
+    data: &[u8],
+    node: Node<'_>,
+    package_ns: &str,
+    used: &mut HashSet<String>,
+) -> Option<Function> {
     child_of_type(node, &["block"])?;
-    let (name, namespace) = entry_identity(data, node, package_ns)?;
+    let (name, namespace) = entry_identity(data, node, package_ns, used)?;
     Some(Function {
         name,
         namespace,
         start_line: start_line(node),
         end_line: end_line(node),
-        start_byte: None,
-        end_byte: None,
+        start_byte: Some(node.start_byte()),
+        end_byte: Some(node.end_byte()),
     })
 }
 
-fn entry_identity(data: &[u8], node: Node<'_>, package_ns: &str) -> Option<(String, String)> {
+fn entry_identity(
+    data: &[u8],
+    node: Node<'_>,
+    package_ns: &str,
+    used: &mut HashSet<String>,
+) -> Option<(String, String)> {
     match node.kind() {
+        "func_literal" => {
+            let own = bound_name(data, node)?;
+            let scopes = scope_names(data, node);
+            if scopes.is_empty() {
+                return None;
+            }
+            Some((claim(used, dotted(&scopes, &own)), package_ns.to_string()))
+        }
         "function_declaration" => {
             let name = non_empty_child_text(data, node, "identifier")?;
             Some((name, package_ns.to_string()))
@@ -62,6 +84,56 @@ fn entry_identity(data: &[u8], node: Node<'_>, package_ns: &str) -> Option<(Stri
         }
         _ => None,
     }
+}
+
+/// The name that a short variable declaration or a `var` gives to the function literal `literal`.
+fn bound_name(data: &[u8], literal: Node<'_>) -> Option<String> {
+    let values = literal
+        .parent()
+        .filter(|parent| parent.kind() == "expression_list")?;
+    let declaration = values.parent()?;
+    let index = children(values)
+        .iter()
+        .position(|child| *child == literal)?;
+    let names = match declaration.kind() {
+        "short_var_declaration" if declaration.child_by_field_name("right") == Some(values) => {
+            children(declaration.child_by_field_name("left")?)
+        }
+        "var_spec" if declaration.child_by_field_name("value") == Some(values) => {
+            let mut cursor = declaration.walk();
+            declaration
+                .children_by_field_name("name", &mut cursor)
+                .collect()
+        }
+        _ => return None,
+    };
+    let name = names
+        .get(index)
+        .filter(|node| node.kind() == "identifier")?;
+    Some(node_text(data, *name).to_string()).filter(|text| text != "_")
+}
+
+fn children(node: Node<'_>) -> Vec<Node<'_>> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).collect()
+}
+
+/// Names of the functions around `node`, outermost first. A method gives `Receiver.name`.
+/// A function literal gives its bound name, and an unbound one gives nothing.
+fn scope_names(data: &[u8], node: Node<'_>) -> Vec<String> {
+    let mut names: Vec<String> = std::iter::successors(node.parent(), |ancestor| ancestor.parent())
+        .filter_map(|ancestor| match ancestor.kind() {
+            "function_declaration" => non_empty_child_text(data, ancestor, "identifier"),
+            "method_declaration" => {
+                let name = non_empty_child_text(data, ancestor, "field_identifier")?;
+                Some(format!("{}.{name}", receiver_type(data, ancestor)?))
+            }
+            "func_literal" => bound_name(data, ancestor),
+            _ => None,
+        })
+        .collect();
+    names.reverse();
+    names
 }
 
 fn non_empty_child_text(data: &[u8], node: Node<'_>, kind: &str) -> Option<String> {
@@ -157,7 +229,8 @@ func Branchy(x int, ch chan int) int {
         let found = functions_in_source(source, "sample.go", None);
         assert_eq!(pairs(&found), vec![("sample", "Branchy")]);
         assert_eq!((found[0].start_line, found[0].end_line), (3, 13));
-        assert_eq!((found[0].start_byte, found[0].end_byte), (None, None));
+        let text = &source[found[0].start_byte.unwrap_or(0)..found[0].end_byte.unwrap_or(0)];
+        assert!(text.starts_with("func Branchy(") && text.ends_with("}\n}"));
     }
 
     /// MU-9: methods are namespaced by receiver type; functions by package.
@@ -239,5 +312,66 @@ func (b *Board) Place() {
         let path = tmp.path().join("util.go");
         let found = functions_in_source(source, path.to_str().expect("utf-8 path"), None);
         assert_eq!(pairs(&found), vec![("util", "Helper")]);
+    }
+
+    /// MU-31: a function literal that a short variable declaration or a `var` names, inside a
+    /// function, is an entry in the package namespace. The name lists the enclosing names, with
+    /// the receiver type for a method. Goroutine, deferred, argument, and assigned literals stay
+    /// inside. A repeated name gets `#N`.
+    #[test]
+    fn mu_31_go_named_function_literals_are_entries() {
+        let source = r#"package sample
+
+func Outer() int {
+	helper := func(x int) bool {
+		return x > 1
+	}
+	var other = func() {}
+	go func() {
+		later := func() {}
+		_ = later
+	}()
+	defer func() {}()
+	cb(func() int { return 1 })
+	_ = func() {}
+	if true {
+		helper := func() {}
+		helper()
+	}
+	return 1
+}
+
+func (w *Widget) Run() {
+	step := func() {
+		inner := func() {}
+		inner()
+	}
+	step()
+}
+
+var pkg = func() {
+	inner := func() {}
+	inner()
+}
+"#;
+        let found = functions_in_source(source, "sample.go", None);
+        let listed: Vec<String> = found
+            .iter()
+            .map(|f| format!("{} {} {}-{}", f.namespace, f.name, f.start_line, f.end_line))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "sample Outer 3-20",
+                "sample Outer.helper 4-6",
+                "sample Outer.other 7-7",
+                "sample Outer.later 9-9",
+                "sample Outer.helper#2 16-16",
+                "sample.Widget Run 22-28",
+                "sample Widget.Run.step 23-26",
+                "sample Widget.Run.step.inner 24-24",
+                "sample pkg.inner 31-31",
+            ]
+        );
     }
 }
