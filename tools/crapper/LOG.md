@@ -2,6 +2,12 @@
 
 Orchestrated by `CrapperOrchestrator`. Every Rust file was written by an implementer agent (`implementer`, about 30 tasks in all). The orchestrator only wrote Cargo.toml, README, LICENSE, .gitignore, parity/upstream.toml and this log, and ran every build, test, format and lint step once per phase.
 
+## Route label compatibility and pending nested-function entry (CR-28)
+
+- Applied the patch `/tmp/crapper-nested-python.patch` (Python nested functions) on commit 29c3a57. The patch named the new requirement CR-27 and the new criterion AC-38. Both IDs were taken, so the port uses CR-28 and AC-39.
+- Route labels are assigned before lexical names, so a route handler keeps its historical label in both declaration orders. The patch has three CR-22 collision tests for this.
+- Added the fixture `python-nested-functions` and the entry `python-nested-functions` in `parity/fixes.toml`. The entry has no `approved_by` and stays pending until Mads Madsen approves it. AC-24 refuses the entry until then.
+
 ## Method (ub-mode)
 
 1. Make it work: data shape first (`Function`, `Entry`), tests ported from the Python tests before code, smallest change.
