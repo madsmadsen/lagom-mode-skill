@@ -537,6 +537,15 @@ fn outer(a: bool) -> i32 {
         assert_eq!(names_in(source), ["keep", "keep.kept"]);
     }
 
+    // CR-29, CR-25: a test fn in the body of a production fn adds no decision point to that fn.
+    #[test]
+    fn cr_29_cr_25_a_test_fn_in_a_production_fn_adds_no_decision_point() {
+        let source = "fn prod(a: bool) -> bool {\n    #[test]\n    fn check() { if true {} }\n    #[cfg(test)]\n    fn helper() { if true {} }\n    if a { true } else { false }\n}\n";
+        let dir = crate_named("demo");
+        let functions = functions_in(&dir, "src/lib.rs", source);
+        assert_eq!(summary(&functions), [("demo", "prod", 2)]);
+    }
+
     // CR-29, CR-25: a method of an impl block in test code is test code too, and makes no entry.
     #[test]
     fn cr_29_cr_25_a_method_of_an_impl_in_a_test_function_is_not_an_entry() {
