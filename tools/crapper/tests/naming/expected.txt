@@ -778,3 +778,12 @@ f.<anon>.N.hit	demo.pkg.Board	13	13
 == rust-a-test-fn-nested-in-a-production-fn.rs.txt src/lib.rs @tmp cargo=demo
 prod	demo	1	20
 prod.kept	demo	16	18
+== go-comments-in-declaration-lists.go.txt calc/comments.go -
+Outer	calc	8	19
+Outer.a	calc	10	10
+Outer.b	calc	12	12
+Outer.c	calc	13	13
+Outer.d	calc	14	14
+Outer.e	calc	15	15
+Outer.f	calc	17	17
+Outer.g	calc	17	17
