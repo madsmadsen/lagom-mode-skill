@@ -1,0 +1,49 @@
+function* gen(x) {
+  if (x) yield 1;
+  function helper(y) {
+    return y ? 1 : 0;
+  }
+  yield helper(x);
+}
+
+async function* feed(x) {
+  const step = (n) => (n ? 1 : 0);
+  yield step(x);
+}
+
+const made = function* (x) {
+  function local(y) {
+    return y ? 1 : 0;
+  }
+  yield local(x);
+};
+
+class Box {
+  walk = function* () {
+    function turn(z) {
+      return z && 1;
+    }
+    yield turn(1);
+  };
+  bound = () => {
+    function inBound() {
+      return 1;
+    }
+    return inBound();
+  };
+}
+
+function outer() {
+  function* inner(x) {
+    if (x) yield 1;
+  }
+  const bound = function* (x) {
+    if (x) yield 2;
+  };
+  run(function* () {
+    function anon() {
+      return 1;
+    }
+  });
+  return [inner, bound];
+}

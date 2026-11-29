@@ -52,9 +52,18 @@ const DEFAULT_FUNCTION_TYPES: &[&str] = &[
 ];
 const FUNCTION_TYPES: &[&str] = &[
     "function_declaration",
+    "generator_function_declaration",
     "method_definition",
     "arrow_function",
     "function_expression",
+    "generator_function",
+];
+// The function values that a declarator or a class field can bind. A route callback is only an
+// arrow function or a function expression.
+const VALUE_FUNCTION_TYPES: &[&str] = &[
+    "arrow_function",
+    "function_expression",
+    "generator_function",
 ];
 const CALLBACK_TYPES: &[&str] = &["arrow_function", "function_expression"];
 const ROUTE_METHODS: &[&str] = &[
@@ -80,11 +89,11 @@ pub fn functions_in_source(source: &str, path: &str, project_root: &str) -> Vec<
     let mut used = HashSet::new();
     for node in descendants(tree.root_node()) {
         match node.kind() {
-            "function_declaration" => {
+            "function_declaration" | "generator_function_declaration" => {
                 append_function(&mut found, &data, node, &module, path);
                 append_nested(&mut found, &mut used, &data, node, &module, path);
             }
-            "arrow_function" | "function_expression" => {
+            "arrow_function" | "function_expression" | "generator_function" => {
                 append_nested(&mut found, &mut used, &data, node, &module, path)
             }
             "method_definition" => append_method(&mut found, &data, node, &module, path),
@@ -167,12 +176,14 @@ fn inside_function(node: Node<'_>) -> bool {
 /// The name that one enclosing node adds to the lexical name of a nested function.
 fn lexical_segment<'a>(data: &'a [u8], node: Node<'_>) -> Option<&'a str> {
     let ident = match node.kind() {
-        "function_declaration" => child_of_type(node, &["identifier"]),
+        "function_declaration" | "generator_function_declaration" => {
+            child_of_type(node, &["identifier"])
+        }
         "method_definition" => child_of_type(node, &["property_identifier", "identifier"]),
         "class_declaration" | "abstract_class_declaration" => {
             child_of_type(node, &["type_identifier", "identifier"])
         }
-        "arrow_function" | "function_expression" => bound_name_node(node),
+        "arrow_function" | "function_expression" | "generator_function" => bound_name_node(node),
         _ => None,
     };
     ident.map(|ident| node_text(data, ident))
@@ -195,10 +206,10 @@ fn bound_name_node(node: Node<'_>) -> Option<Node<'_>> {
 /// and for a function that no named function or class encloses.
 fn nested_name<'t>(data: &[u8], node: Node<'t>) -> Option<(String, Node<'t>)> {
     let (own, entry) = match node.kind() {
-        "function_declaration" if has_body(node) => {
+        "function_declaration" | "generator_function_declaration" if has_body(node) => {
             (node_text(data, child_of_type(node, &["identifier"])?), node)
         }
-        "arrow_function" | "function_expression" => {
+        "arrow_function" | "function_expression" | "generator_function" => {
             let declarator = node
                 .parent()
                 .filter(|p| p.kind() == "variable_declarator")?;
@@ -471,7 +482,7 @@ fn append_arrows(
             continue;
         }
         let ident = child_of_type(declarator, &["identifier"]);
-        let value = child_of_type(declarator, &["arrow_function", "function_expression"]);
+        let value = child_of_type(declarator, VALUE_FUNCTION_TYPES);
         let (Some(ident), Some(value)) = (ident, value) else {
             continue;
         };
@@ -515,7 +526,7 @@ fn append_field(
     if inside_function(node) {
         return;
     }
-    let Some(value) = child_of_type(node, CALLBACK_TYPES) else {
+    let Some(value) = child_of_type(node, VALUE_FUNCTION_TYPES) else {
         return;
     };
     let Some(ident) = child_of_type(node, &["property_identifier"]) else {
@@ -1152,6 +1163,74 @@ export default function () {
         assert_eq!(
             located(&functions),
             vec![("demo.app", "outer", 1), ("demo.app", "outer.inner", 2)]
+        );
+    }
+
+    // CR-30, CR-8: a generator is a function. A declaration, an async generator, and a generator
+    // expression that a declarator or a class field binds are entries, and each is an enclosing
+    // function for the entries inside it.
+    #[test]
+    fn cr_30_generators_are_entries_and_enclosing_functions() {
+        let source = r#"
+function* gen(x) {
+  if (x) yield 1;
+  function helper(y) { return y ? 1 : 0; }
+  yield helper(x);
+}
+async function* feed(x) {
+  const step = (n) => (n ? 1 : 0);
+  yield step(x);
+}
+const made = function* (x) {
+  function local(y) { return y ? 1 : 0; }
+  yield local(x);
+};
+class Box {
+  walk = function* () {
+    function turn(z) { return z && 1; }
+    yield turn(1);
+  };
+}
+function outer() {
+  function* inner(x) { if (x) yield 1; }
+  const bound = function* (x) { if (x) yield 2; };
+  return [inner, bound];
+}
+"#;
+        let functions = functions_in_source(source, "src/demo/gen.js", "/proj");
+        assert_eq!(
+            located(&functions),
+            vec![
+                ("demo.gen", "gen", 2),
+                ("demo.gen", "gen.helper", 2),
+                ("demo.gen", "feed", 1),
+                ("demo.gen", "feed.step", 2),
+                ("demo.gen", "made", 1),
+                ("demo.gen", "made.local", 2),
+                ("demo.gen.Box", "walk", 1),
+                ("demo.gen", "Box.walk.turn", 2),
+                ("demo.gen", "outer", 1),
+                ("demo.gen", "outer.inner", 2),
+                ("demo.gen", "outer.bound", 2),
+            ]
+        );
+    }
+
+    // CR-30: a generator in TypeScript is an entry too, and an anonymous generator callback stays
+    // inside its function.
+    #[test]
+    fn cr_30_typescript_generators_and_anonymous_generator_callbacks() {
+        let source = r#"
+export function* gen(x: number) {
+  const each = run(function* () { if (x) yield 1; });
+  function helper(y: number) { return y ? 1 : 0; }
+  yield helper(x);
+}
+"#;
+        let functions = functions_in_source(source, "src/demo/gen.ts", "/proj");
+        assert_eq!(
+            located(&functions),
+            vec![("demo.gen", "gen", 2), ("demo.gen", "gen.helper", 2)]
         );
     }
 }
