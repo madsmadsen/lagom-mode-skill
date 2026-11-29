@@ -1,0 +1,99 @@
+use std::fmt;
+
+pub struct Widget;
+pub struct Gadget;
+
+impl fmt::Debug for Widget {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fn helper() -> i32 {
+            1
+        }
+        write!(f, "{}", helper())
+    }
+}
+
+impl fmt::Display for Widget {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        fn helper() -> i32 {
+            2
+        }
+        write!(f, "{}", helper())
+    }
+}
+
+impl From<i32> for Widget {
+    fn from(n: i32) -> Widget {
+        fn helper() -> i32 {
+            3
+        }
+        let _ = helper() + n;
+        Widget
+    }
+}
+
+impl From<u8> for Widget {
+    fn from(n: u8) -> Widget {
+        fn helper() -> i32 {
+            4
+        }
+        let _ = helper() + i32::from(n);
+        Widget
+    }
+}
+
+impl Shape for &Widget {
+    fn area(&self) -> i32 {
+        fn helper() -> i32 {
+            5
+        }
+        helper()
+    }
+}
+
+impl Shape for &mut Widget {
+    fn area(&self) -> i32 {
+        6
+    }
+}
+
+impl<'a> Shape for &'a Gadget {
+    fn area(&self) -> i32 {
+        fn helper() -> i32 {
+            7
+        }
+        helper()
+    }
+}
+
+impl Shape for i32 {
+    fn area(&self) -> i32 {
+        8
+    }
+}
+
+pub fn outer(a: bool) -> i32 {
+    struct Local;
+    impl Local {
+        fn go(&self, b: bool) -> i32 {
+            if b {
+                1
+            } else {
+                2
+            }
+        }
+    }
+    trait Tr {
+        fn dflt(&self, c: bool) -> i32 {
+            if c {
+                3
+            } else {
+                4
+            }
+        }
+    }
+    if a {
+        Local.go(a)
+    } else {
+        0
+    }
+}

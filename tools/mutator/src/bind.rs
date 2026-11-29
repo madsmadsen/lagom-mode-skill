@@ -1234,4 +1234,24 @@ mod tests {
             .collect();
         assert_eq!(ids, ["defn/GET /a.#b"]);
     }
+
+    // MU-31, MU-33: a site in a method of an `impl` inside a function binds to that method, and the
+    // other site of the function binds to the function.
+    #[test]
+    fn mu_31_a_site_in_a_method_of_a_local_impl_binds_to_the_method() {
+        let source = "pub fn outer(a: i32) -> i32 {\n    struct Local;\n    impl Local {\n        fn go(&self, b: i32) -> i32 {\n            b + 1\n        }\n    }\n    a + 2\n}\n";
+        let sites = sites_of("src/lib.rs", source);
+        let forms: Vec<(&str, &str)> = sites
+            .iter()
+            .map(|site| (site.namespace.as_str(), site.form_id.as_str()))
+            .collect();
+        assert!(sites.iter().any(|site| site.form_id == "defn-/go"));
+        assert!(sites.iter().any(|site| site.form_id == "defn/outer"));
+        assert!(
+            sites
+                .iter()
+                .all(|site| (site.line == 5) == (site.form_id == "defn-/go")),
+            "{forms:?}"
+        );
+    }
 }

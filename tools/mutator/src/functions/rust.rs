@@ -53,20 +53,29 @@ fn in_block(node: Node) -> bool {
     node.parent().is_some_and(|parent| parent.kind() == "block")
 }
 
-/// Names of the fns, impl types, and traits around `node`, outermost first, and whether a fn is
-/// among them. The list goes through the modules around `node` too, as crapper does (MU-33).
+/// The names that one enclosing item gives to a nested fn. A fn gives its name, a trait gives its
+/// name, and an impl gives its self type and then the implemented trait, if any (MU-33).
+fn item_names(data: &[u8], item: Node) -> Vec<String> {
+    let named = |kind: &str| child_of_type(item, &[kind]).map(|n| node_text(data, n).to_string());
+    match item.kind() {
+        "function_item" => named("identifier").into_iter().collect(),
+        "impl_item" => impl_type(data, item)
+            .into_iter()
+            .chain(impl_trait(data, item))
+            .collect(),
+        "trait_item" => named("type_identifier").into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Names of the fns, impl types, implemented traits, and traits around `node`, outermost first, and
+/// whether a fn is among them. The list goes through the modules around `node` too, as crapper does
+/// (MU-33).
 fn enclosing(data: &[u8], node: Node) -> (Vec<String>, bool) {
     let scopes: Vec<Node> = ancestors(node).collect();
     let mut names: Vec<String> = scopes
         .iter()
-        .filter_map(|scope| match scope.kind() {
-            "function_item" => child_of_type(*scope, &["identifier"])
-                .map(|ident| node_text(data, ident).to_string()),
-            "impl_item" => impl_type(data, *scope),
-            "trait_item" => child_of_type(*scope, &["type_identifier"])
-                .map(|ident| node_text(data, ident).to_string()),
-            _ => None,
-        })
+        .flat_map(|scope| item_names(data, *scope).into_iter().rev())
         .collect();
     names.reverse();
     let has_function = scopes.iter().any(|scope| scope.kind() == "function_item");
@@ -155,24 +164,32 @@ fn impl_owner(data: &[u8], node: Node) -> Option<String> {
     impl_type(data, imp)
 }
 
-/// The self type of an impl: the type after `for` in a trait impl, else the only type.
+/// The name of a self type: a type name, a generic type, or a path type, also behind a reference.
+fn self_type_name(data: &[u8], node: Node) -> Option<String> {
+    match node.kind() {
+        "reference_type" => self_type_name(data, node.child_by_field_name("type")?),
+        kind if TYPE_KINDS.contains(&kind) => first_type_name(data, node),
+        _ => None,
+    }
+}
+
+/// The self type of an impl: its `type` field, which comes after `for` in a trait impl.
 fn impl_type(data: &[u8], imp: Node) -> Option<String> {
-    let mut cursor = imp.walk();
-    let children: Vec<Node> = imp.children(&mut cursor).collect();
-    let for_at = children.iter().position(|child| child.kind() == "for");
-    let scope = match for_at {
-        Some(index) => &children[index..],
-        None => &children[..],
-    };
-    let mut types = scope
-        .iter()
-        .filter(|child| TYPE_KINDS.contains(&child.kind()));
-    let chosen = if for_at.is_some() {
-        types.next()
-    } else {
-        types.next_back()
-    };
-    chosen.and_then(|child| first_type_name(data, *child))
+    self_type_name(data, imp.child_by_field_name("type")?)
+}
+
+/// The name of the trait that an impl implements, without its path and its type arguments.
+fn impl_trait(data: &[u8], imp: Node) -> Option<String> {
+    let mut current = imp.child_by_field_name("trait")?;
+    while matches!(current.kind(), "generic_type" | "scoped_type_identifier") {
+        let field = if current.kind() == "generic_type" {
+            "type"
+        } else {
+            "name"
+        };
+        current = current.child_by_field_name(field)?;
+    }
+    Some(node_text(data, current).to_string())
 }
 
 fn first_type_name(data: &[u8], node: Node) -> Option<String> {
@@ -628,5 +645,84 @@ trait Shape {
     fn mu_31_rust_fn_in_a_block_outside_any_fn_is_not_an_entry() {
         let source = "struct S;\nimpl S {\n    const C: i32 = {\n        fn helper() -> i32 { 1 }\n        helper()\n    };\n}\n";
         assert!(in_lib(source).is_empty());
+    }
+
+    /// MU-32, MU-33: the helper names of a trait impl list the type and then the implemented trait, so
+    /// two impls on one type do not depend on the order of the source. A trait declaration adds its
+    /// own name, and an impl of the same trait with other type arguments takes `#2`.
+    #[test]
+    fn mu_33_helper_names_in_a_trait_impl_list_the_trait() {
+        let source = "struct Widget;
+impl fmt::Display for Widget {
+    fn fmt(&self) { fn helper() {} }
+}
+impl fmt::Debug for Widget {
+    fn fmt(&self) { fn helper() {} }
+}
+impl Widget {
+    fn run(&self) { fn helper() {} }
+}
+trait Shape {
+    fn describe(&self) { fn helper() {} }
+}
+impl From<A> for Widget {
+    fn from(a: A) -> Widget { fn helper() {} Widget }
+}
+impl From<B> for Widget {
+    fn from(b: B) -> Widget { fn helper() {} Widget }
+}
+";
+        let names: Vec<String> = functions_in_source(source, "lib.rs", None)
+            .into_iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "fmt",
+                "Widget.Display.fmt.helper",
+                "fmt",
+                "Widget.Debug.fmt.helper",
+                "run",
+                "Widget.run.helper",
+                "describe",
+                "Shape.describe.helper",
+                "from",
+                "Widget.From.from.helper",
+                "from",
+                "Widget.From.from.helper#2",
+            ]
+        );
+    }
+
+    /// MU-33: the self type of an impl is the `type` field. A reference type keeps its receiver.
+    #[test]
+    fn mu_33_a_reference_self_type_keeps_the_receiver() {
+        let source = "impl Shape for &Widget {
+    fn area(&self) -> i32 { 7 }
+}
+impl Show for &mut Widget {
+    fn show(&self) { fn helper() {} }
+}
+impl<'a> Hide for &'a Gadget {
+    fn hide(&self) { fn helper() {} }
+}
+impl Shape for i32 {
+    fn area(&self) -> i32 { 1 }
+}
+";
+        let dir = crate_at("demo");
+        make_parents(&dir, "src/lib.rs");
+        assert_eq!(
+            listed(source, "src/lib.rs", Some(root_of(&dir))),
+            [
+                "demo::Widget area",
+                "demo::Widget show",
+                "demo Widget.Show.show.helper",
+                "demo::Gadget hide",
+                "demo Gadget.Hide.hide.helper",
+                "demo area",
+            ]
+        );
     }
 }
