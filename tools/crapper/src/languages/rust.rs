@@ -245,7 +245,7 @@ fn lexical_name(data: &[u8], node: Node, own: &str) -> String {
     names.join(".")
 }
 
-/// True when a function that encloses `node` is test code (CR-25).
+/// True when a function that encloses `node` is test code (CR-25). A method of an `impl` in such a function is test code too.
 fn in_test_function(data: &[u8], node: Node) -> bool {
     enclosing_functions(node).any(|outer| has_attribute(data, outer, &["#[test]", "#[cfg(test)]"]))
 }
@@ -281,8 +281,8 @@ fn record_function(
     if node.kind() != "function_item" || !has_block(node) {
         return None;
     }
-    if is_block_item(node)
-        && (enclosing_functions(node).next().is_none() || in_test_function(data, node))
+    if (is_block_item(node) && enclosing_functions(node).next().is_none())
+        || in_test_function(data, node)
     {
         return None;
     }
@@ -535,6 +535,13 @@ fn outer(a: bool) -> i32 {
     fn cr_29_cr_25_a_fn_nested_in_test_code_is_not_an_entry() {
         let source = "fn keep() { fn kept() { if true {} } }\n#[test]\nfn check() { fn helper() { if true {} } }\n#[cfg(test)]\nmod unit_tests {\n    fn setup() { fn deep() {} }\n}\nmod tests {\n    fn setup() { fn deep() {} }\n}\n";
         assert_eq!(names_in(source), ["keep", "keep.kept"]);
+    }
+
+    // CR-29, CR-25: a method of an impl block in test code is test code too, and makes no entry.
+    #[test]
+    fn cr_29_cr_25_a_method_of_an_impl_in_a_test_function_is_not_an_entry() {
+        let source = "fn keep() {}\n#[test]\nfn check() {\n    struct S;\n    impl S {\n        fn method() {}\n    }\n}\nfn outer() {\n    struct S;\n    impl S {\n        fn method() {}\n    }\n}\n";
+        assert_eq!(names_in(source), ["keep", "outer", "method"]);
     }
 
     // CR-29: a nested fn in an inline module and in a trait default method uses the module namespace.
