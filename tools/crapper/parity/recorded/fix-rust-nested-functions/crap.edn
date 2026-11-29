@@ -1,0 +1,3 @@
+{:entries [
+  {:name "run", :namespace "rustnested::Widget", :complexity 3, :coverage nil, :crap nil}
+]}

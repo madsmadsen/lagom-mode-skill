@@ -11,8 +11,12 @@
 //! module path (`crate::foo::bar`). Methods are namespaced by the self type
 //! (`crate::foo::Widget`) so uml-viewer can join them to that type. Test code is not
 //! scored (CR-25): a function in `mod tests` or in a `#[cfg(test)]` module, and a
-//! function with `#[test]` or `#[cfg(test)]`.
+//! function with `#[test]` or `#[cfg(test)]`. An `fn` item in the body of a function
+//! is its own entry (CR-29). Its name lists the enclosing functions, `impl` types,
+//! and traits, then its own name, joined by dots, for example `Widget.run.helper`.
+//! Its namespace is the module namespace. A closure is not an entry.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -21,8 +25,8 @@ use regex::Regex;
 use tree_sitter::Node;
 
 use crate::languages::ts::{
-    absolute_path, ancestor_names, binary_logic, child_of_type, complexity, descendants, end_line,
-    node_text, parse, resolve, start_line, Grammar,
+    absolute_path, ancestor_names, binary_logic, child_of_type, claim, complexity, descendants,
+    end_line, node_text, parse, resolve, start_line, Grammar,
 };
 use crate::model::Function;
 
@@ -46,18 +50,15 @@ pub fn functions_in_source(source: &str, path: &str, project_root: &str) -> Vec<
     let located = PathBuf::from(absolute_path(path, root));
     let (crate_name, crate_root) = crate_name(&located);
     let modules = file_modules(&located, &crate_name, crate_root.as_deref());
+    let mut used = HashSet::new();
     descendants(tree.root_node())
         .into_iter()
-        .filter_map(|node| record_function(&data, node, &modules, path))
+        .filter_map(|node| record_function(&data, node, &modules, path, &mut used))
         .collect()
 }
 
 fn is_decision(node: Node) -> bool {
     DECISIONS.contains(&node.kind()) || binary_logic(node)
-}
-
-fn no_skip(_node: Node) -> bool {
-    false
 }
 
 fn has_block(node: Node) -> bool {
@@ -208,11 +209,81 @@ fn has_attribute(data: &[u8], item: Node, wanted: &[&str]) -> bool {
         })
 }
 
-fn record_function(data: &[u8], node: Node, modules: &[String], path: &str) -> Option<Function> {
+/// The kinds of item that name a nested function: functions, `impl` blocks, and traits.
+fn is_naming_item(node: Node) -> bool {
+    matches!(node.kind(), "function_item" | "impl_item" | "trait_item")
+}
+
+fn item_name(data: &[u8], item: Node) -> Option<String> {
+    match item.kind() {
+        "impl_item" => impl_type(data, item),
+        "trait_item" => {
+            child_of_type(item, &["type_identifier"]).map(|n| node_text(data, n).to_string())
+        }
+        _ => child_of_type(item, &["identifier"]).map(|n| node_text(data, n).to_string()),
+    }
+}
+
+/// True for a function item in a block. Such an item is a nested function when a function encloses the block.
+fn is_block_item(node: Node) -> bool {
+    node.parent().is_some_and(|p| p.kind() == "block")
+}
+
+fn enclosing_functions(node: Node) -> impl Iterator<Item = Node> {
+    std::iter::successors(node.parent(), |n| n.parent()).filter(|n| n.kind() == "function_item")
+}
+
+/// The lexical name of a nested function: the names of the enclosing functions, `impl` types,
+/// and traits, outermost first, then its own name.
+fn lexical_name(data: &[u8], node: Node, own: &str) -> String {
+    let mut names: Vec<String> = std::iter::successors(node.parent(), |n| n.parent())
+        .filter(|n| is_naming_item(*n))
+        .filter_map(|n| item_name(data, n))
+        .collect();
+    names.reverse();
+    names.push(own.to_string());
+    names.join(".")
+}
+
+/// True when a function that encloses `node` is test code (CR-25).
+fn in_test_function(data: &[u8], node: Node) -> bool {
+    enclosing_functions(node).any(|outer| has_attribute(data, outer, &["#[test]", "#[cfg(test)]"]))
+}
+
+/// The name and the self type of a function entry. A nested function takes a lexical name.
+fn identity(
+    data: &[u8],
+    node: Node,
+    own: &str,
+    used: &mut HashSet<String>,
+) -> (String, Option<String>) {
+    if is_block_item(node) {
+        (claim(used, lexical_name(data, node, own)), None)
+    } else {
+        (own.to_string(), impl_owner(data, node))
+    }
+}
+
+/// Complexity of a function, leaving out the functions nested in its blocks.
+fn function_complexity(node: Node) -> u32 {
+    complexity(node, is_decision, |current| {
+        current.id() != node.id() && current.kind() == "function_item" && is_block_item(current)
+    })
+}
+
+fn record_function(
+    data: &[u8],
+    node: Node,
+    modules: &[String],
+    path: &str,
+    used: &mut HashSet<String>,
+) -> Option<Function> {
     if node.kind() != "function_item" || !has_block(node) {
         return None;
     }
-    if node.parent().is_some_and(|p| p.kind() == "block") {
+    if is_block_item(node)
+        && (enclosing_functions(node).next().is_none() || in_test_function(data, node))
+    {
         return None;
     }
     let mods = ancestor_names(data, node, "mod_item");
@@ -220,10 +291,11 @@ fn record_function(data: &[u8], node: Node, modules: &[String], path: &str) -> O
         return None;
     }
     let ident = child_of_type(node, &["identifier"])?;
+    let (name, type_name) = identity(data, node, node_text(data, ident), used);
     Some(Function {
-        name: node_text(data, ident).to_string(),
-        namespace: namespace(modules, &mods, impl_owner(data, node).as_deref()),
-        complexity: complexity(node, is_decision, no_skip),
+        name,
+        namespace: namespace(modules, &mods, type_name.as_deref()),
+        complexity: function_complexity(node),
         start_line: start_line(node),
         end_line: end_line(node),
         path: path.to_string(),
@@ -291,7 +363,7 @@ fn outer() {
             .collect()
     }
 
-    // CR-8 CR-11: free functions and methods are namespaced; mod tests is skipped; nested fns count in the outer fn.
+    // CR-8 CR-11 CR-29: free functions and methods are namespaced; mod tests is skipped; a nested fn is its own entry.
     #[test]
     fn cr_8_cr_11_functions_methods_and_skipped_tests() {
         let dir = crate_named("demo-game");
@@ -302,7 +374,8 @@ fn outer() {
                 ("demo_game", "choose", 6),
                 ("demo_game::Sample", "run", 2),
                 ("demo_game::Sample", "draw", 1),
-                ("demo_game", "outer", 2),
+                ("demo_game", "outer", 1),
+                ("demo_game", "outer.inner", 2),
             ]
         );
     }
@@ -373,6 +446,119 @@ mod unit_tests {
         let dir = crate_named("demo");
         let functions = functions_in(&dir, "src/lib.rs", source);
         assert_eq!(summary(&functions), [("demo::Board", "place", 1)]);
+    }
+
+    fn nested_source() -> &'static str {
+        r#"
+impl Widget {
+    pub fn run(&self, a: bool) -> i32 {
+        fn helper(x: i32) -> i32 {
+            if x > 0 && x < 9 { 1 } else { 0 }
+        }
+        let add = |y: i32| if y > 0 { y } else { 0 };
+        if a { helper(1) } else { add(2) }
+    }
+}
+
+fn outer(a: bool) -> i32 {
+    fn inner(x: i32) -> i32 {
+        fn leaf() -> i32 {
+            for _ in 0..3 {}
+            1
+        }
+        if x > 0 { leaf() } else { 0 }
+    }
+    if a {
+        fn inner(z: i32) -> i32 { z }
+        inner(2)
+    } else {
+        inner(1)
+    }
+}
+"#
+    }
+
+    // CR-29: a nested fn has its own entry with a dotted lexical name in the module namespace.
+    #[test]
+    fn cr_29_a_nested_fn_is_its_own_entry_named_by_its_enclosing_items() {
+        let dir = crate_named("demo");
+        let functions = functions_in(&dir, "src/lib.rs", nested_source());
+        assert_eq!(
+            summary(&functions),
+            [
+                ("demo::Widget", "run", 3),
+                ("demo", "Widget.run.helper", 3),
+                ("demo", "outer", 2),
+                ("demo", "outer.inner", 2),
+                ("demo", "outer.inner.leaf", 2),
+                ("demo", "outer.inner#2", 1),
+            ]
+        );
+    }
+
+    // CR-29: the nested fn has its own lines, and the enclosing fn keeps its full range.
+    #[test]
+    fn cr_29_a_nested_fn_has_its_own_lines_and_the_outer_range_still_holds_them() {
+        let dir = crate_named("demo");
+        let functions = functions_in(&dir, "src/lib.rs", nested_source());
+        let lines: Vec<_> = functions
+            .iter()
+            .map(|f| (f.name.as_str(), f.start_line, f.end_line))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("run", 3, 9),
+                ("Widget.run.helper", 4, 6),
+                ("outer", 12, 26),
+                ("outer.inner", 13, 19),
+                ("outer.inner.leaf", 14, 17),
+                ("outer.inner#2", 21, 21),
+            ]
+        );
+    }
+
+    // CR-29: a closure is not an entry. A fn inside a closure belongs to the enclosing fn.
+    #[test]
+    fn cr_29_a_closure_stays_inside_and_a_fn_in_a_closure_names_the_enclosing_fn() {
+        let source = "fn outer() {\n    let f = |x: i32| if x > 0 { 1 } else { 0 };\n    let g = || {\n        fn deep() { if true {} }\n        deep()\n    };\n}\n";
+        let dir = crate_named("demo");
+        let functions = functions_in(&dir, "src/lib.rs", source);
+        assert_eq!(
+            summary(&functions),
+            [("demo", "outer", 2), ("demo", "outer.deep", 2)]
+        );
+    }
+
+    // CR-29, CR-25: test code stays out, and so does a fn nested in test code.
+    #[test]
+    fn cr_29_cr_25_a_fn_nested_in_test_code_is_not_an_entry() {
+        let source = "fn keep() { fn kept() { if true {} } }\n#[test]\nfn check() { fn helper() { if true {} } }\n#[cfg(test)]\nmod unit_tests {\n    fn setup() { fn deep() {} }\n}\nmod tests {\n    fn setup() { fn deep() {} }\n}\n";
+        assert_eq!(names_in(source), ["keep", "keep.kept"]);
+    }
+
+    // CR-29: a nested fn in an inline module and in a trait default method uses the module namespace.
+    #[test]
+    fn cr_29_a_nested_fn_uses_the_module_namespace_of_its_enclosing_item() {
+        let source = "mod inner {\n    pub fn f() { fn g() {} }\n}\ntrait T {\n    fn d(&self) { fn e() {} }\n}\n";
+        let dir = crate_named("demo");
+        let functions = functions_in(&dir, "src/lib.rs", source);
+        assert_eq!(
+            summary(&functions),
+            [
+                ("demo::inner", "f", 1),
+                ("demo::inner", "f.g", 1),
+                ("demo", "d", 1),
+                ("demo", "T.d.e", 1),
+            ]
+        );
+    }
+
+    // CR-29: a block outside any function holds no entry.
+    #[test]
+    fn cr_29_a_fn_in_a_block_outside_any_function_is_not_an_entry() {
+        let source = "const X: i32 = { fn f() -> i32 { 1 } f() };\n";
+        assert!(names_in(source).is_empty());
     }
 
     // CR-8: impl for a generic self type takes the first type name after `for`.

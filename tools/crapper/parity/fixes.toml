@@ -85,3 +85,9 @@ id = "python-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-28). In Python, an ordinary function inside another function is its own entry. The original leaves it inside the enclosing function unless a route call decorates it."
 behavior = "The port gives each ordinary nested function its own row in the module namespace. Its lexical base name is <enclosing>.<name>, with enclosing function and class names joined by dots. Within each source file, the port first assigns historical nested route labels and their suffixes in source order under CR-22, even when a lexical name appears earlier. It then assigns lexical names in source order. It uses the lexical base when free. If a route label or an earlier lexical name already claims that base, it appends the lowest available #N suffix, starting at #2. The nested function keeps its own complexity and its own lines. Its decision points leave the enclosing function, and the decision points in its decorators stay with the enclosing function."
 fixture = "python-nested-functions"
+
+[[fix]]
+id = "rust-nested-functions"
+description = "Difference from the original, not from an upstream issue (CR-29). In Rust, an fn item inside a function body is its own entry. The original leaves it inside the enclosing function."
+behavior = "The port gives each fn item in the body of a function or method its own row in the module namespace. Its name lists the enclosing functions, impl types, and traits, then its own name, joined by dots, for example Widget.run.helper. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The nested function keeps its own complexity and its own lines, and its decision points leave the enclosing function. A closure is not an entry. A function nested in test code is not an entry (CR-25)."
+fixture = "rust-nested-functions"
