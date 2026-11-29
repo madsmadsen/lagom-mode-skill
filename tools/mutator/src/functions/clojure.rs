@@ -88,15 +88,7 @@ struct Visit<'a> {
 }
 
 /// Node kinds whose content is data, text, or commented out: they hold no function.
-const DATA_KINDS: &[&str] = &[
-    "comment",
-    "dis_expr",
-    "quoting_lit",
-    "syn_quoting_lit",
-    "str_lit",
-    "char_lit",
-    "regex_lit",
-];
+const DATA_KINDS: &[&str] = &["comment", "dis_expr", "str_lit", "char_lit", "regex_lit"];
 
 /// 1-based line of a byte offset, given the byte offsets of every newline.
 fn line_at(newlines: &[usize], offset: usize) -> usize {
@@ -117,7 +109,7 @@ fn nested_entries(
     push_forms(&mut stack, top.children.iter(), 1, Role::Plain);
     while let Some(visit) = stack.pop() {
         scopes.truncate(visit.depth);
-        if is_data(visit.node, source) {
+        if is_data(visit.node) {
             continue;
         }
         let own = local_name(visit.node, visit.role, source);
@@ -134,10 +126,12 @@ fn nested_entries(
             }
             None => visit.depth,
         };
-        let role = child_role(visit.node, visit.role, source);
-        let children = visit.node.children.iter().enumerate();
-        let tagged = children.map(|(index, child)| (child, role(index)));
-        let mut items: Vec<Visit> = tagged
+        let roles = child_roles(visit.node, visit.role, source);
+        let mut items: Vec<Visit> = visit
+            .node
+            .children
+            .iter()
+            .zip(roles)
             .map(|(node, role)| Visit { node, depth, role })
             .collect();
         items.reverse();
@@ -159,18 +153,37 @@ fn text_of<'s>(node: &CNode, source: &'s str) -> &'s str {
     source.get(node.start..node.end).unwrap_or("")
 }
 
+/// A form of the list kinds: a list, and an anonymous function literal, whose body reads as a list
+/// (`#(fn name [y] y)` holds a named `fn`).
+fn is_listlike(node: &CNode) -> bool {
+    matches!(node.kind, "list_lit" | "anon_fn_lit")
+}
+
+/// A discarded form or a comment between the parts of a form. The reader drops it.
+fn is_ignored(node: &CNode) -> bool {
+    matches!(node.kind, "dis_expr" | "comment")
+}
+
+/// The parts of `node` that the reader keeps, in order.
+fn parts(node: &CNode) -> impl Iterator<Item = &CNode> {
+    node.children.iter().filter(|child| !is_ignored(child))
+}
+
 /// The head symbol of a list form.
 fn head<'s>(node: &CNode, source: &'s str) -> Option<&'s str> {
-    let first = node
-        .children
-        .first()
-        .filter(|child| child.kind == "sym_lit")?;
+    let first = parts(node).next().filter(|child| child.kind == "sym_lit")?;
     Some(text_of(first, source))
 }
 
-fn is_data(node: &CNode, source: &str) -> bool {
+/// True for a form that holds no function: data, text, a comment, and a list that a quote or a
+/// syntax quote starts (CR-31). A quote in front of another form does not hide the forms in it.
+fn is_data(node: &CNode) -> bool {
     DATA_KINDS.contains(&node.kind)
-        || (node.kind == "list_lit" && matches!(head(node, source), Some("quote" | "comment")))
+        || (matches!(node.kind, "quoting_lit" | "syn_quoting_lit")
+            && node
+                .children
+                .first()
+                .is_some_and(|child| child.kind == "list_lit"))
 }
 
 /// The symbol text without its leading metadata, or None for an empty name.
@@ -187,11 +200,11 @@ fn symbol_name(text: &str) -> Option<String> {
 /// The name of the function that `node` declares: a `letfn` binding, `(fn name ...)`, `(defn name ...)`,
 /// or `(defn- name ...)`.
 fn local_name(node: &CNode, role: Role, source: &str) -> Option<String> {
-    if node.kind != "list_lit" {
+    if !is_listlike(node) {
         return None;
     }
     let symbol = |index: usize| {
-        let child = node.children.get(index).filter(|c| c.kind == "sym_lit")?;
+        let child = parts(node).nth(index).filter(|c| c.kind == "sym_lit")?;
         symbol_name(text_of(child, source))
     };
     match (role, head(node, source)) {
@@ -202,13 +215,23 @@ fn local_name(node: &CNode, role: Role, source: &str) -> Option<String> {
 }
 
 /// The role of each child of `node`: the binding vector of a `letfn`, then its bindings.
-fn child_role<'s>(node: &'s CNode, role: Role, source: &'s str) -> impl Fn(usize) -> Role + 's {
-    let letfn = node.kind == "list_lit" && head(node, source) == Some("letfn");
-    move |index| match (role, letfn, node.kind) {
-        (Role::Bindings, _, "vec_lit") => Role::Binding,
-        (_, true, _) if index == 1 => Role::Bindings,
-        _ => Role::Plain,
-    }
+fn child_roles(node: &CNode, role: Role, source: &str) -> Vec<Role> {
+    let letfn = is_listlike(node) && head(node, source) == Some("letfn");
+    let mut kept = 0;
+    node.children
+        .iter()
+        .map(|child| {
+            if is_ignored(child) {
+                return Role::Plain;
+            }
+            kept += 1;
+            match (role, letfn, node.kind) {
+                (Role::Bindings, _, "vec_lit") => Role::Binding,
+                (_, true, _) if kept == 2 => Role::Bindings,
+                _ => Role::Plain,
+            }
+        })
+        .collect()
 }
 
 /// Top-level `defn` and `defn-` forms, found by a reader-aware depth scan.
@@ -962,14 +985,23 @@ mod tests {
         );
     }
 
-    // MU-31: a form inside `(quote ...)` or `(comment ...)` is data, so it is not an entry, while
-    // the forms around it still are.
+    // MU-33 (CR-31): a list that a quote or a syntax quote starts is data, so it is not an entry. A
+    // `(quote ...)` list, a `(comment ...)` list, and a quote in front of a vector are not data.
     #[test]
-    fn mu_31_quote_and_comment_forms_hold_no_entries() {
-        let source =
-            "(defn g []\n  (comment (fn c [x] x))\n  (quote (fn q [y] y))\n  (fn real [z] z))\n";
+    fn mu_33_only_a_quoted_list_is_data() {
+        let source = "(defn g []\n  '(fn a [x] x)\n  `(fn b [x] x)\n  '[(fn c [x] x)]\n  (comment (fn d [x] x))\n  (quote (fn e [y] y))\n  (fn real [z] z))\n";
         let found = functions_in_source(source, "src/demo/core.clj", None);
         let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names, ["g", "g.real"]);
+        assert_eq!(names, ["g", "g.c", "g.d", "g.e", "g.real"]);
+    }
+
+    // MU-33 (CR-31): a discarded form or a comment between the parts of a form does not move the
+    // name, and the body of an anonymous function literal can hold a named `fn`.
+    #[test]
+    fn mu_33_discards_and_comments_between_parts_keep_the_name() {
+        let source = "(defn g []\n  (fn #_old named [x] x)\n  (fn ; note\n    other [y] y)\n  (letfn #_[(skip [z] z)] [(kept [z] z)] 1)\n  #(fn inside [q] q))\n";
+        let found = functions_in_source(source, "src/demo/core.clj", None);
+        let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["g", "g.named", "g.other", "g.kept", "g.inside"]);
     }
 }
