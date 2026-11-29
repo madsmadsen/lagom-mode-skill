@@ -1,0 +1,19 @@
+package calc
+
+var _ = func() int {
+	hidden := func() int { return 0 }
+	return hidden()
+}
+
+func Outer() {
+	var _ = func() int { return 1 }
+	a, b := func() int { return 2 }, // first
+		// second follows
+		func() int { return 3 }
+	var c, d = func() int { return 4 },
+		/* note */ func() int { return 5 }
+	_, e := func() int { return 6 }, func() int { return 7 }
+	f, // one
+		g := func() int { return 8 }, func() int { return 9 }
+	_, _, _, _, _, _, _ = a, b, c, d, e, f, g
+}

@@ -113,9 +113,13 @@ fn bound_name(data: &[u8], literal: Node<'_>) -> Option<String> {
     Some(node_text(data, *name).to_string()).filter(|text| text != "_")
 }
 
+/// The named children of `node` that are not comments. A comment between the items of a list
+/// must not move the pairing of a name with its value.
 fn children(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
-    node.named_children(&mut cursor).collect()
+    node.named_children(&mut cursor)
+        .filter(|child| child.kind() != "comment")
+        .collect()
 }
 
 /// True when a function declaration or a method encloses `node`. A literal that only a package-level
@@ -382,6 +386,21 @@ var pkg = func() {
                 "sample.Widget Run 22-28",
                 "sample Widget.Run.step 23-26",
                 "sample Widget.Run.step.inner 24-24",
+            ]
+        );
+    }
+
+    /// MU-33: a comment inside a declaration does not move the pairing of a name with its literal.
+    #[test]
+    fn mu_33_a_comment_in_a_multiline_list_does_not_shift_the_names() {
+        let source = "package sample\n\nfunc Outer() {\n\ta, b := func() int { return 1 }, // first\n\t\t// second follows\n\t\tfunc() int { return 2 }\n\tvar c, d = func() int { return 3 },\n\t\t/* note */ func() int { return 4 }\n\t_, e := func() {}, func() int { return 5 }\n\tf, // one\n\t\tg := func() int { return 6 }, func() int { return 7 }\n}\n";
+        let functions = functions_in_source(source, "sample.go", None);
+        let names: Vec<&str> = functions.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Outer", "Outer.a", "Outer.b", "Outer.c", "Outer.d", "Outer.e", "Outer.f",
+                "Outer.g"
             ]
         );
     }
