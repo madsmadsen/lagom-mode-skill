@@ -191,12 +191,11 @@ fn after_dangling_quote(node: &CNode) -> Vec<bool> {
     node.children
         .iter()
         .map(|child| {
-            if is_ignored(child) {
-                return false;
-            }
             let taken = pending;
-            pending = matches!(child.kind, "quoting_lit" | "syn_quoting_lit")
-                && parts(child).next().is_none();
+            if !is_ignored(child) {
+                pending = matches!(child.kind, "quoting_lit" | "syn_quoting_lit")
+                    && parts(child).next().is_none();
+            }
             taken
         })
         .collect()
