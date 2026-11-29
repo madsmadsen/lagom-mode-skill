@@ -66,6 +66,12 @@ pub(crate) fn dotted(names: &[String], own: &str) -> String {
         .join(".")
 }
 
+/// All children of `node`, named or not, in source order.
+pub(crate) fn children(node: Node) -> Vec<Node> {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).collect()
+}
+
 /// Names of the ancestors of `node` whose kind is in `kinds`, outermost first.
 /// Each name is the text of the first child whose kind is in `name_kinds`.
 pub(crate) fn named_ancestors(
@@ -135,6 +141,18 @@ mod tests {
         assert_eq!(strip_src("src/demo/app.py"), "demo/app.py");
         assert_eq!(strip_src("pkg/src/demo/app.py"), "demo/app.py");
         assert_eq!(strip_src("demo/app.py"), "demo/app.py");
+    }
+
+    // MU-33: children lists the named and the unnamed children of a node in source order
+    #[test]
+    fn mu_33_children_lists_every_child_in_source_order() {
+        let tree = crate::ts::parse("f(a, b)\n", "python").expect("python parses");
+        let call = crate::ts::descendants(tree.root_node())
+            .into_iter()
+            .find(|node| node.kind() == "argument_list")
+            .expect("arguments exist");
+        let kinds: Vec<&str> = children(call).iter().map(Node::kind).collect();
+        assert_eq!(kinds, ["(", "identifier", ",", "identifier", ")"]);
     }
 
     // MU-10: named_ancestors lists enclosing names outermost first

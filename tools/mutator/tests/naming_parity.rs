@@ -146,7 +146,6 @@ fn check(language: Language) {
 // AC-31 (MU-9, MU-31, MU-32, MU-33): for each source, the port gives the same entries as crapper:
 // the same names, namespaces, and lines, in the same order. One test for each language.
 #[test]
-#[ignore = "MU-33 pending"]
 fn mu_33_ac_31_python_names_the_same_functions_as_crapper() {
     check(Language::Python);
 }
