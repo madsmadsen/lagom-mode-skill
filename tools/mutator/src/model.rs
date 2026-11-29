@@ -30,14 +30,35 @@ impl Language {
     }
 }
 
+/// One entry of a source file: a function, a method, a nested function, or a route handler.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Function {
+    /// The display label. The reports show it. For most entries it is the name of the function.
     pub name: String,
     pub namespace: String,
     pub start_line: usize,
     pub end_line: usize,
     pub start_byte: Option<usize>,
     pub end_byte: Option<usize>,
+    /// The identifier that the source declares for the entry, when the last part of `name` is not
+    /// that identifier. A route entry has its route label as `name`, and it gives the name of its
+    /// handler here, or an empty text when the handler has no name (MU-34).
+    pub declared: Option<String>,
+    /// The name that the form id holds, when `name` would make one form of two different entries.
+    /// None means that the form id holds `name` (MU-34).
+    pub storage: Option<String>,
+}
+
+impl Function {
+    /// The text that the privacy rules read: the declared identifier, else `name`.
+    pub fn declared_name(&self) -> &str {
+        self.declared.as_deref().unwrap_or(&self.name)
+    }
+
+    /// The name that the form id of this entry holds.
+    pub fn form_name(&self) -> &str {
+        self.storage.as_deref().unwrap_or(&self.name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
