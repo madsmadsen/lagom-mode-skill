@@ -81,6 +81,7 @@ The snapshot is `.metrics/dry.edn`. It uses EDN, the Clojure data format. The sa
   - Java: a method of a local class or of an anonymous class inside a method.
   - Go: a function literal that `:=` or `var` binds to one name inside a function.
   - Clojure: a `(fn name ...)`, `(defn name ...)`, or `(defn- name ...)` form, and each `letfn` binding, inside a top-level `defn` or `defn-`.
+    A function in a hidden form is not one: the form after a quote or a syntax quote, a `(quote ...)` list, a `(comment ...)` list, and a form that `#_` discards.
 
   A lambda, a closure, a callback, a goroutine literal, and an anonymous `fn` stay inside their function. The report shows a form only by file and lines, so it gives a nested form no name.
 - The port never pairs two forms of one file when the line range of one holds the line range of the other (DR-18). The original pairs a form with the form that it holds.

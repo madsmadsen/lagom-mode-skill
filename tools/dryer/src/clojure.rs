@@ -721,26 +721,47 @@ fn declared_functions(form: &Form) -> Vec<Cow<'_, Form>> {
     }
 }
 
+/// CR-34: a form that holds no function: a `(quote ...)` list, which the reader also gives for a quote,
+/// a `syntax-quote` list for a syntax quote, and a `(comment ...)` list. A discarded form is not read.
+fn is_hidden(form: &Form) -> bool {
+    matches!(
+        list_parts(form),
+        Some(("quote" | "syntax-quote" | "comment", _))
+    )
+}
+
+/// CR-34: a quote that wraps nothing. The reader gives this for a quote with only a discarded form
+/// after it, as in `' #_x (fn f [] 1)`, so the quote takes the next form that the reader keeps.
+fn is_dangling_quote(form: &Form) -> bool {
+    matches!(list_parts(form), Some(("quote" | "syntax-quote", [])))
+}
+
+/// The children of `node` in normalization order, without the form that a dangling quote takes (CR-34).
+fn walked_children(node: &Form) -> Vec<&Form> {
+    let mut after_quote = false;
+    norm_children(node)
+        .into_iter()
+        .filter_map(|(child, _)| {
+            let taken = std::mem::replace(&mut after_quote, is_dangling_quote(child));
+            (!taken).then_some(child)
+        })
+        .collect()
+}
+
 /// DR-17: the named functions inside the body of a top-level `defn` or `defn-` form, outer before
-/// inner. The walk is iterative, like the other walks of this file.
+/// inner. A hidden form holds none (CR-34). The walk is iterative, like the other walks of this file.
 pub fn nested_functions(top: &Form) -> Vec<Cow<'_, Form>> {
     let mut found = Vec::new();
     if !matches!(list_parts(top), Some(("defn" | "defn-", _))) {
         return found;
     }
-    let mut stack: Vec<&Form> = norm_children(top)
-        .into_iter()
-        .rev()
-        .map(|(child, _)| child)
-        .collect();
+    let mut stack: Vec<&Form> = walked_children(top).into_iter().rev().collect();
     while let Some(node) = stack.pop() {
+        if is_hidden(node) {
+            continue;
+        }
         found.extend(declared_functions(node));
-        stack.extend(
-            norm_children(node)
-                .into_iter()
-                .rev()
-                .map(|(child, _)| child),
-        );
+        stack.extend(walked_children(node).into_iter().rev());
     }
     found
 }
