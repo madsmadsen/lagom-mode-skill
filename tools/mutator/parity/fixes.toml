@@ -176,6 +176,20 @@ test = "tests/mu31_nested_functions.rs::mu_31_ac_26_scan_binds_nested_sites_to_t
 changes_snapshot_keys_or_shape = true
 approved = false
 
+[[fix]]
+id = "naming-parity"
+requirement = "MU-33"
+description = """Difference from the original, not from an upstream issue (MU-33). The scanner of the original,
+which the port copied, gives other entries than the scanner of crapper for some files, so `crapper --lines`
+and `mutator --lines` do not name the same function. The port gives the entries of crapper: the Python
+route labels of CR-22, the TypeScript and JavaScript shapes of CR-21 and the naming rules of CR-30, the
+Go rule of CR-33, the Rust test code rules of CR-25 and CR-29, and the Clojure rules of CR-31."""
+changed_behavior = "A nested Python function that a route call decorates is named by its route label. A var arrow function, a method of a top-level object literal, a class field that holds a function, and an unnamed export default function are entries in TypeScript and JavaScript. A function that only anonymous callbacks enclose is no entry there. A Go literal at package level is no entry. A comment between a test attribute and a Rust function keeps the function out as test code. A comment list and a quote list in Clojure are ordinary lists."
+fixture = "tests/naming_parity.rs"
+test = "tests/naming_parity.rs::mu_33_ac_31_python_names_the_same_functions_as_crapper"
+changes_snapshot_keys_or_shape = true
+approved = false
+
 # Not listed on purpose (MU-PB-5): `bugs/python-tests-run-with-mutators-virtualenv.md` comes from
 # Python only. The port has no interpreter of its own and uses the project's `.venv` or `venv`
 # Python, else `python3` on the PATH.
