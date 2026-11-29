@@ -125,7 +125,7 @@ requirement = "DR-17"
 fixture = "nested-clojure"
 upstream = "none: there is no upstream issue or pull request. The original compares only the outer function in clojure, and leaves out a letfn binding inside a defn."
 original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
-changed_behavior = "The port compares a letfn binding inside a defn as its own form (DR-17). On this fixture it prints DUPLICATE score=0.68 for src/a.clj:4-9 and src/b.clj:3-7."
+changed_behavior = "The port compares a letfn binding inside a defn as its own form (DR-17). On this fixture it prints DUPLICATE score=0.68 for src/a.clj:4-9 and src/b.clj:3-7. A function in a quoted form, a (quote ...) list, a (comment ...) list, or a discarded form is no form (CR-34)."
 test = "tests/cli.rs::dr17_a_letfn_binding_is_compared"
 
 [[fix]]

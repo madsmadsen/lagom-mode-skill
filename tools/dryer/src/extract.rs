@@ -408,6 +408,64 @@ mod tests {
         );
     }
 
+    // DR-17 (CR-34): a hidden form holds no candidate. A quote before a form hides the form, a list, a
+    // vector, a map, or a set, with or without white space, a comment, or a discard between them. A
+    // `(quote ...)` list, a `(comment ...)` list, and a `#_` form are hidden too.
+    #[test]
+    fn dr17_clojure_each_hidden_form_holds_no_candidate() {
+        let hidden = [
+            "'(fn inner [] 1)",
+            "' (fn inner [] 1)",
+            "'\n  (fn inner [] 1)",
+            "' ;; note\n (fn inner [] 1)",
+            "' #_x (fn inner [] 1)",
+            "(quote (fn inner [] 1))",
+            "( quote (fn inner [] 1))",
+            "`(fn inner [] 1)",
+            "` (fn inner [] 1)",
+            "`(a ~(fn inner [] 1))",
+            "'[(fn inner [] 1)]",
+            "' [(fn inner [] 1)]",
+            "'{:a (fn inner [] 1)}",
+            "'#{(fn inner [] 1)}",
+            "'#(fn inner [] 1)",
+            "''(fn inner [] 1)",
+            "(comment (fn inner [] 1))",
+            "(comment\n  (defn inner [] 1))",
+            "#_(fn inner [] 1)",
+            "#_ (fn inner [] 1)",
+        ];
+        for text in hidden {
+            let source = format!("(defn outer [] {text})\n");
+            let found = spans(Language::Clojure, "a.clj", &source);
+            assert_eq!(found.len(), 1, "{text}: {found:?}");
+        }
+    }
+
+    // DR-17 (CR-34): a form next to a hidden form, a quoted atom or string, and a name with a `'` in it
+    // do not hide anything. Only the next form after the quote is hidden.
+    #[test]
+    fn dr17_clojure_only_the_form_after_the_quote_is_hidden() {
+        let shown = [
+            "(fn inner [] 1)",
+            "[(fn inner [] 1)]",
+            "'a (fn inner [] 1)",
+            "'\"text\" (fn inner [] 1)",
+            "'\\a (fn inner [] 1)",
+            "(inc' 1) (fn inner [] 1)",
+            "(quote a) (fn inner [] 1)",
+            "(comment 1) (fn inner [] 1)",
+            "(commented (fn inner [] 1))",
+            "(quoted (fn inner [] 1))",
+            "#_x (fn inner [] 1)",
+        ];
+        for text in shown {
+            let source = format!("(defn outer [] {text})\n");
+            let found = spans(Language::Clojure, "a.clj", &source);
+            assert_eq!(found.len(), 2, "{text}: {found:?}");
+        }
+    }
+
     // DR-11, DR-17: Java candidates are methods with a body, at any depth. Abstract methods,
     // constructors, and lambdas are not candidates. A method of an anonymous class inside a
     // method is its own candidate.
