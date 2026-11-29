@@ -85,39 +85,46 @@ id = "python-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-28). In Python, an ordinary function inside another function is its own entry. The original leaves it inside the enclosing function unless a route call decorates it."
 behavior = "The port gives each ordinary nested function its own row in the module namespace. Its lexical base name is <enclosing>.<name>, with enclosing function and class names joined by dots. Within each source file, the port first assigns historical nested route labels and their suffixes in source order under CR-22, even when a lexical name appears earlier. It then assigns lexical names in source order. It uses the lexical base when free. If a route label or an earlier lexical name already claims that base, it appends the lowest available #N suffix, starting at #2. The nested function keeps its own complexity and its own lines. Its decision points leave the enclosing function, and the decision points in its decorators stay with the enclosing function."
 fixture = "python-nested-functions"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "rust-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-29). In Rust, an fn item inside a function body is its own entry. The original leaves it inside the enclosing function."
 behavior = "The port gives each fn item in the body of a function or method its own row in the module namespace. Its name lists the enclosing functions, impl types, implemented traits, and traits, then its own name, joined by dots, for example Widget.run.helper or Widget.Display.fmt.helper. Its decision points leave every enclosing function, also when an impl block or a trait holds it. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The nested function keeps its own complexity and its own lines, and its decision points leave the enclosing function. A closure is not an entry. A function nested in test code is not an entry (CR-25)."
 fixture = "rust-nested-functions"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "go-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-33). In Go, a function literal that a declaration binds to a name inside a function is its own entry. The original leaves it inside the enclosing function."
 behavior = "The port gives each function literal that x := func() {} or var x = func() {} binds inside a function or method its own row in the package namespace. Its name lists the enclosing functions, receiver types, and bound literals, then the bound name, joined by dots, for example Widget.Run.step. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The literal keeps its own complexity and its own lines, and its decision points leave the enclosing function. Goroutine literals, callback literals, assignments, and literals bound to _ stay inside the enclosing function."
 fixture = "go-nested-functions"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "ts-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-30). In TypeScript and JavaScript, a named function inside a function is its own entry. The original leaves it inside the enclosing function."
 behavior = "The port gives each function declaration or generator declaration inside a function, and each arrow function, function expression, or generator expression that a variable declarator binds to a name inside a function, its own row in the module namespace. Its name lists the enclosing functions, methods, and classes, then its own name, joined by dots, for example Box.open.helper. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The nested function keeps its own complexity and its own lines, and its decision points leave the enclosing function. Callbacks, unbound function values, and route callbacks keep their old rules. A generator declaration outside a function is an entry too, and a generator is an enclosing function for the names inside it. The original makes an entry only for an unnamed export default generator."
 fixture = "ts-nested-functions"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "java-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-32). In Java, a method of a local class or of an anonymous class that sits in a method body is its own entry. The original ignores these methods."
 behavior = "The port gives each method of a local class or an anonymous class in the body of a method or constructor its own row in the namespace of the member type around it. Its name lists the enclosing methods, local classes, and anonymous classes (as <anon>), then its own name, joined by dots, for example play.Local.tick. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The method keeps its own complexity and its own lines, and its decision points stay out of the enclosing method. A lambda is not an entry. The jacoco_class of the row is the javac binary name when the rule is exact, and none otherwise. The coverage lookup of a nested row uses its own class and the bare method name."
 fixture = "java-nested-functions"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "clojure-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-31). In Clojure, a letfn binding, a named fn form, and an inner defn form inside a defn are their own entries. The original keeps them inside the enclosing defn."
 behavior = "The port gives each letfn binding, each named (fn name [...]) form, and each inner defn or defn- form in the body of a top-level defn its own row in the namespace of the file. Its name lists the enclosing function names, then its own name, joined by dots, for example total.positive. Within each source file, a repeated name takes the lowest free #N suffix, starting at #2, in source order. The nested function keeps its own complexity and its own lines, and its decision points leave the enclosing function. It counts as one form in the clauses of the cond around it. Anonymous fn forms and #(...) stay inside."
 fixture = "clojure-nested-functions"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "clojure-hidden-forms"
 description = "Difference from the original, not from an upstream issue (CR-34). In Clojure, a function that sits in a hidden form inside a defn is no entry. A hidden form is the form after a quote or a syntax quote, a (quote ...) list, a (comment ...) list, and a form that #_ discards. The original has no nested entries at all."
 behavior = "The port gives no row to a letfn binding, a named fn form, or an inner defn form that sits in a hidden form of a top-level defn. A quote hides the next form, a list, a vector, a map, or a set, with or without white space between them. The hidden form stays part of the text of the function around it, so its decision points still count for that function. Other forms next to a hidden form are entries as before (CR-31)."
 fixture = "clojure-hidden-forms"
+approved_by = "Mads Madsen"

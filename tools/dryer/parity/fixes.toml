@@ -82,6 +82,7 @@ upstream = "none: there is no upstream issue or pull request. The original compa
 original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
 changed_behavior = "The port compares a function inside a function as its own form (DR-17). On this fixture it prints DUPLICATE score=0.71 for src/a.py:2-9 and src/b.py:1-6."
 test = "tests/cli.rs::dr17_a_named_nested_python_function_is_compared"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "nested-rust-fn-own-form"
@@ -91,6 +92,7 @@ upstream = "none: there is no upstream issue or pull request. The original compa
 original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
 changed_behavior = "The port compares a fn item inside a function as its own form (DR-17). On this fixture it prints DUPLICATE score=0.68 for src/a.rs:2-15 and src/b.rs:1-12."
 test = "tests/cli.rs::dr17_a_nested_rust_fn_is_compared"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "nested-typescript-function-own-form"
@@ -100,6 +102,7 @@ upstream = "none: there is no upstream issue or pull request. The original compa
 original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
 changed_behavior = "The port compares an arrow function that a name binds inside a function as its own form (DR-17). On this fixture it prints DUPLICATE score=0.62 for src/a.ts:2-11 and src/b.ts:1-8."
 test = "tests/cli.rs::dr17_a_named_nested_typescript_arrow_function_is_compared"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "nested-java-method-own-form"
@@ -109,6 +112,7 @@ upstream = "none: there is no upstream issue or pull request. The original compa
 original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
 changed_behavior = "The port compares a method of a local class inside a method as its own form (DR-17). On this fixture it prints DUPLICATE score=0.67 for src/A.java:4-13 and src/B.java:2-9."
 test = "tests/cli.rs::dr17_a_method_of_a_local_java_class_is_compared"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "nested-go-function-literal-own-form"
@@ -118,6 +122,7 @@ upstream = "none: there is no upstream issue or pull request. The original compa
 original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
 changed_behavior = "The port compares a function literal that a name binds inside a function as its own form (DR-17). On this fixture it prints DUPLICATE score=0.61 for src/a.go:4-13 and src/b.go:3-10."
 test = "tests/cli.rs::dr17_a_named_go_function_literal_is_compared"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "nested-clojure-function-own-form"
@@ -127,6 +132,7 @@ upstream = "none: there is no upstream issue or pull request. The original compa
 original_behavior = "On this fixture, with --threshold 0.6, the original prints No duplicate candidates found."
 changed_behavior = "The port compares a letfn binding inside a defn as its own form (DR-17). On this fixture it prints DUPLICATE score=0.68 for src/a.clj:4-9 and src/b.clj:3-7. A function in a quoted form, a (quote ...) list, a (comment ...) list, or a discarded form is no form (CR-34)."
 test = "tests/cli.rs::dr17_a_letfn_binding_is_compared"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "contained-forms-do-not-pair"
@@ -136,3 +142,4 @@ upstream = "none: there is no upstream issue or pull request. The original score
 original_behavior = "On this fixture, with --threshold 0.6, the original prints DUPLICATE score=0.87 for src/a.py:1-11 and src/a.py:3-9. The method sits inside the function."
 changed_behavior = "The port never pairs two forms of one file when the line range of one holds the line range of the other (DR-18). On this fixture it prints No duplicate candidates found."
 test = "tests/cli.rs::dr18_a_method_does_not_pair_with_the_function_that_holds_it"
+approved_by = "Mads Madsen"

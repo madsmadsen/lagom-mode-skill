@@ -144,14 +144,16 @@ class ApprovedFixIds(unittest.TestCase):
 
     def test_mu_pb_6_the_real_fixes_toml_has_these_approved_ids(self):
         # AGENTS.md "Parity with the original" rule 3: only Mads Madsen approves an
-        # entry. He approved these eight on 2026-11-20. This test names them, so a
-        # worker who approves a ninth entry makes it fail. Do not widen the set unless
+        # entry. He approved the first eight on 2026-11-20 and the last four on
+        # 2026-11-29. This test names them, so a worker who approves another entry
+        # makes it fail. Do not widen the set unless
         # Mads Madsen approves the new entry.
         self.assertEqual(run.approved_fix_ids(), {
             "second-run-near-timeout", "idempotent-tested-at", "worker-cap-half-the-cores",
             "ts-dot-imports-are-relative", "python-more-operators",
             "python-clause-coverage-line", "max-memory-limit",
-            "rust-test-code-by-attribute"})
+            "rust-test-code-by-attribute", "nested-functions", "naming-parity",
+            "rust-nested-test-code-no-sites", "snapshot-storage-identity"})
 
 
 class CoverageFixIds(unittest.TestCase):

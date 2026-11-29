@@ -174,7 +174,7 @@ changed_behavior = "A named function inside a function has its own form. Its nam
 fixture = "fixtures/nested-functions"
 test = "tests/mu31_nested_functions.rs::mu_31_ac_26_scan_binds_nested_sites_to_the_nested_entry"
 changes_snapshot_keys_or_shape = true
-approved = false
+approved = true
 
 [[fix]]
 id = "naming-parity"
@@ -188,7 +188,7 @@ changed_behavior = "A nested Python function that a route call decorates is name
 fixture = "tests/naming_parity.rs"
 test = "tests/naming_parity.rs::mu_33_ac_31_python_names_the_same_functions_as_crapper"
 changes_snapshot_keys_or_shape = true
-approved = false
+approved = true
 
 [[fix]]
 id = "rust-nested-test-code-no-sites"
@@ -202,7 +202,7 @@ changed_behavior = "A comparison in a test function or a test module inside a pr
 fixture = "tests/rust_test_code.rs (project built inline: src/lib.rs with a production fn that holds a #[cfg(test)] fn, a #[test] fn, a #[cfg(test)] mod, and one comparison of its own)"
 test = "tests/rust_test_code.rs::mu_26_mu_31_scan_makes_no_site_in_a_test_fn_nested_in_a_production_fn"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "snapshot-storage-identity"
@@ -215,7 +215,7 @@ changed_behavior = "A route entry whose form id would equal the form id of a fun
 fixture = "tests/mu34_storage_identity.rs"
 test = "tests/mu34_storage_identity.rs::mu_34_ac_32_an_old_snapshot_keeps_unchanged_outcomes_and_renames_the_others"
 changes_snapshot_keys_or_shape = true
-approved = false
+approved = true
 
 # Not listed on purpose (MU-PB-5): `bugs/python-tests-run-with-mutators-virtualenv.md` comes from
 # Python only. The port has no interpreter of its own and uses the project's `.venv` or `venv`
