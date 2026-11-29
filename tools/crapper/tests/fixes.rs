@@ -286,7 +286,7 @@ fn fix_python_routes_makes_route_handlers_their_own_entries() {
     });
 }
 
-// fix: python-nested-functions (CR-27, AC-38). An ordinary nested function is
+// fix: python-nested-functions (CR-28, AC-39). An ordinary nested function is
 // its own row. The archived python-routes recording of the original is the
 // negative oracle for the exact same `decorate` function and module: the
 // original gives `decorate` CC 2 and no child row.
