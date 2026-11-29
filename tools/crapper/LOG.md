@@ -25,6 +25,15 @@ Orchestrated by `CrapperOrchestrator`. Every Rust file was written by an impleme
 - Added the fixture `go-nested-functions`, the run `fix-go-nested-functions`, the entry `go-nested-functions` in `parity/fixes.toml` (no `approved_by`), the test `fix_go_nested_functions_makes_bound_function_literals_their_own_entries`, PRD CR-33 and AC-44, and the README line. The fixture keeps its source as `calc/calc.go.txt` and the run renames it.
 - Recorded `parity/recorded/fix-go-nested-functions/` with the port before the change. Same caveat as CR-29: it is not the output of the original. [INFERENCE]
 
+## Nested functions in TypeScript and JavaScript (CR-30)
+
+- Wrote the failing tests first in `src/languages/typescript.rs`: six new `cr_30_*` tests and the changed expectations of three old tests. They failed on their assertions: for example `[("demo.box", "outer", 8)]` where the test expected `outer` CC 5 and three nested rows.
+- Changed `src/languages/typescript.rs`: `nested_name` finds a `function_declaration`, or an `arrow_function` or `function_expression` that a `variable_declarator` binds, with a function around it and at least one named item (function, method, class, name-bound function value) in its chain. `append_nested` gives it an entry with a `claim`ed dotted name. `complexity_of` skips these nodes, so their decisions leave the enclosing function and the route callbacks. Reason: the contract.
+- Chose: only a declarator-bound arrow or function expression is nested (not a class field, not an object method). A function declared in an anonymous callback takes the names of the named items around the callback. With no named item around it, it stays inside. Route labels cannot equal a dotted name, so route labels and lexical names use separate suffix sets. The entry line range of a bound function is the declarator, as for a top-level `const f = () => ...`.
+- Updated the expectations of `cr_8_cr_11_function_class_method_and_arrow_are_separate_entries`, `cr_11_a_callback_bound_to_a_name_is_not_a_route`, and `cr_21_shapes_inside_a_function_stay_inside_it`: a function declaration or a `var`/`const` function inside a function is now an entry.
+- Added the fixture `ts-nested-functions` (a `.ts` and a `.js` file kept as `.txt`), the run `fix-ts-nested-functions`, the entry `ts-nested-functions` in `parity/fixes.toml` (no `approved_by`), the test `fix_ts_nested_functions_makes_named_nested_functions_their_own_entries`, PRD CR-30 and AC-41, and the README line.
+- Recorded `parity/recorded/fix-ts-nested-functions/` with the port before the change. Same caveat as CR-29. [INFERENCE]
+
 ## Method (ub-mode)
 
 1. Make it work: data shape first (`Function`, `Entry`), tests ported from the Python tests before code, smallest change.

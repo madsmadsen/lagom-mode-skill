@@ -1,0 +1,12 @@
+export class Box {
+  open(flag: boolean): number {
+    function helper(x: number): number {
+      if (x > 0) {
+        return 1;
+      }
+      return 0;
+    }
+    const twice = [1, 2].map((n) => (n > 1 ? n : 0));
+    return flag ? helper(twice[0]) : 0;
+  }
+}

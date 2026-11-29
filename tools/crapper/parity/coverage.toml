@@ -622,3 +622,14 @@ setup = ["mv calc/calc.go.txt calc/calc.go"]
 requires = []
 covers = []
 fix = "go-nested-functions"
+
+# CR-30: nested functions in TypeScript and JavaScript
+[[run]]
+id = "fix-ts-nested-functions"
+fixture = "ts-nested-functions"
+args = ["--no-coverage"]
+# The fixture keeps its sources as .txt files, so the quality gates do not score them as source of the port.
+setup = ["mv src/box.ts.txt src/box.ts", "mv src/util.js.txt src/util.js"]
+requires = []
+covers = []
+fix = "ts-nested-functions"
