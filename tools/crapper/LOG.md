@@ -17,6 +17,14 @@ Orchestrated by `CrapperOrchestrator`. Every Rust file was written by an impleme
 - Added the fixture `rust-nested-functions`, the run `fix-rust-nested-functions`, the entry `rust-nested-functions` in `parity/fixes.toml` (no `approved_by`), the test `fix_rust_nested_functions_makes_nested_fn_items_their_own_entries`, PRD CR-29 and AC-40.
 - Recorded `parity/recorded/fix-rust-nested-functions/` with the port before the change (`/tmp/crapper-base-nested`, built from commit 4beb7cd). Caveat as for CR-27: the original could not run here, so the recording is not the output of the original. That the original leaves a nested function inside comes from its code and from the task. [INFERENCE]
 
+## Nested functions in Go (CR-33)
+
+- Wrote the failing tests first in `src/languages/golang.rs` (four tests). They failed on their assertions: for example `[("sample", "Outer", 7, 3, 27)]` where the test expected `Outer` CC 4 plus the rows `Outer.check` and `Outer.each`.
+- Changed `src/languages/golang.rs`: a `func_literal` that `bound_name` finds in a `:=` or `var` declaration is an entry when a function declaration or method encloses it. `lexical_name` joins the segments of the enclosing function, method (receiver type, then method name), and bound literals. `function_complexity` skips such literals. `claim` gives `#N`. Goroutine and callback literals have no bound name, so they stay inside. Reason: the contract.
+- Chose: the line range of the entry is the range of the `func_literal` node, not of the declaration statement.
+- Added the fixture `go-nested-functions`, the run `fix-go-nested-functions`, the entry `go-nested-functions` in `parity/fixes.toml` (no `approved_by`), the test `fix_go_nested_functions_makes_bound_function_literals_their_own_entries`, PRD CR-33 and AC-44, and the README line. The fixture keeps its source as `calc/calc.go.txt` and the run renames it.
+- Recorded `parity/recorded/fix-go-nested-functions/` with the port before the change. Same caveat as CR-29: it is not the output of the original. [INFERENCE]
+
 ## Method (ub-mode)
 
 1. Make it work: data shape first (`Function`, `Entry`), tests ported from the Python tests before code, smallest change.

@@ -335,6 +335,17 @@ fn fix_rust_nested_functions_makes_nested_fn_items_their_own_entries() {
     });
 }
 
+// fix: go-nested-functions (CR-33, AC-44). A function literal bound to a name is its own row, and
+// its decision points leave the enclosing function. The recording is the output of the port before CR-33.
+#[test]
+fn fix_go_nested_functions_makes_bound_function_literals_their_own_entries() {
+    check("go-nested-functions", |out| {
+        out.code == 0
+            && namespace_and_cc(out, "Total") == Some(("example.com/gonested/calc", "3"))
+            && namespace_and_cc(out, "Total.positive") == Some(("example.com/gonested/calc", "2"))
+    });
+}
+
 // fix: jacoco-doctype-subset (CR-24, AC-33). A DOCTYPE with an internal subset gives 75.0 for place.
 #[test]
 fn fix_jacoco_doctype_subset_reads_a_report_with_an_internal_subset() {

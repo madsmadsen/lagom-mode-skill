@@ -1,0 +1,7 @@
+CRAP Report
+===========
+Languages: go
+
+Function                       Namespace                             CC    Cov%     CRAP
+----------------------------------------------------------------------------------------
+Total                          example.com/gonested/calc              4   N/A       N/A
