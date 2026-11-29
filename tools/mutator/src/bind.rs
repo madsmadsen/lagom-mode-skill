@@ -106,6 +106,22 @@ fn has_word(text: &str, word: &str) -> bool {
     })
 }
 
+/// The declared name of an entry: the text after the last dot, without a `#N` suffix. A nested
+/// entry is named by its enclosing names and its own name (MU-31).
+fn own_name(name: &str) -> &str {
+    let base = match name.rfind('#') {
+        Some(at)
+            if at > 0
+                && at + 1 < name.len()
+                && name[at + 1..].bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            &name[..at]
+        }
+        _ => name,
+    };
+    base.rsplit('.').next().unwrap_or(base)
+}
+
 fn python_private(name: &str) -> bool {
     if name.starts_with("__") && name.ends_with("__") {
         return false;
@@ -123,8 +139,10 @@ fn is_pub_item(header: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(char::is_whitespace))
 }
 
-/// True when the Python mutator treats the function as private in its language.
+/// True when the Python mutator treats the function as private in its language. A rule that
+/// reads the name reads the own name of a nested entry (MU-31).
 pub fn is_private(language: Language, name: &str, source: &str, start: usize, end: usize) -> bool {
+    let name = own_name(name);
     let head = || header(source, start, end);
     match language {
         Language::Clojure => head().starts_with("(defn-"),
@@ -1015,5 +1033,115 @@ mod tests {
         assert_eq!(tightness(&bytes_function("f", 1, 4, (5, 5))), 0);
         assert_eq!(tightness(&bytes_function("f", 1, 4, (5, 9))), 4);
         assert_eq!(tightness(&bytes_function("f", 1, 4, (9, 5))), 3_000_000);
+    }
+
+    /// The line and form id of each site whose original text is `>`, for a file `relative`.
+    fn greater_forms(relative: &str, source: &str) -> Vec<(usize, String)> {
+        sites_of(relative, source)
+            .into_iter()
+            .filter(|site| site.original == ">" || site.original == "&gt;")
+            .map(|site| (site.line, site.form_id))
+            .collect()
+    }
+
+    fn forms(expected: &[(usize, &str)]) -> Vec<(usize, String)> {
+        expected
+            .iter()
+            .map(|(line, form)| (*line, form.to_string()))
+            .collect()
+    }
+
+    // MU-31: in Python, a site in a nested function binds to the nested entry. A site in its
+    // decorator and a site after it bind to the enclosing function.
+    #[test]
+    fn mu_31_python_site_binds_to_the_nested_function() {
+        let source = "def outer(a):\n    @wrap(a > 1)\n    def inner(b):\n        return b > 2\n    return a > 3\n";
+        assert_eq!(
+            greater_forms("src/demo.py", source),
+            forms(&[
+                (2, "defn/outer"),
+                (4, "defn/outer.inner"),
+                (5, "defn/outer")
+            ])
+        );
+    }
+
+    // MU-31: privacy follows the own name of a nested entry, not the enclosing names. The form
+    // id keeps dots and `#N` as they are.
+    #[test]
+    fn mu_31_privacy_follows_the_own_name_of_a_nested_entry() {
+        let source = "def outer():\n    def _hide(a):\n        return a > 1\n    return 0\n\ndef _top():\n    def shown(a):\n        return a > 1\n    def shown(a):\n        return a > 2\n    return 0\n";
+        assert_eq!(
+            greater_forms("src/demo.py", source),
+            forms(&[
+                (3, "defn-/outer._hide"),
+                (8, "defn/_top.shown"),
+                (10, "defn/_top.shown#2"),
+            ])
+        );
+        let go = "package demo\n\nfunc Outer() {\n\thelper := func(a int) bool {\n\t\treturn a > 1\n\t}\n\tShown := func(a int) bool {\n\t\treturn a > 1\n\t}\n\t_, _ = helper, Shown\n}\n";
+        assert_eq!(
+            greater_forms("demo.go", go),
+            forms(&[(5, "defn-/Outer.helper"), (8, "defn/Outer.Shown")])
+        );
+    }
+
+    // MU-31: in Rust, a fn item that shares its line with code of the enclosing fn owns only its own bytes
+    #[test]
+    fn mu_31_rust_nested_fn_on_a_shared_line_owns_only_its_bytes() {
+        let source = "fn a(x: i32) -> bool {\n    fn b(y: i32) -> bool { y > 1 } x > 2\n}\n";
+        assert_eq!(
+            greater_forms("src/lib.rs", source),
+            forms(&[(2, "defn-/a.b"), (2, "defn-/a")])
+        );
+    }
+
+    // MU-31: in Clojure, a letfn binding on one line owns its own bytes, and the sites around it
+    // belong to the enclosing defn
+    #[test]
+    fn mu_31_clojure_letfn_binding_owns_its_own_bytes() {
+        let source = "(defn f [x] (letfn [(g [y] (> y 1))] (> (g x) 2)))\n";
+        assert_eq!(
+            greater_forms("src/demo/core.clj", source),
+            forms(&[(1, "defn/f.g"), (1, "defn/f")])
+        );
+    }
+
+    // MU-31: in Java, the method of an anonymous class owns its sites, and `<anon>` and `#2` stay in the form id
+    #[test]
+    fn mu_31_java_anonymous_class_method_owns_its_sites() {
+        let source = "class C {\n  boolean run(int a) {\n    Object o = new Object() { boolean f(int b) { return b > 1; } };\n    Object p = new Object() { boolean f(int b) { return b > 2; } };\n    return a > 3;\n  }\n}\n";
+        assert_eq!(
+            greater_forms("C.java", source),
+            forms(&[
+                (3, "defn/run.<anon>.f"),
+                (4, "defn/run.<anon>.f#2"),
+                (5, "defn/run"),
+            ])
+        );
+    }
+
+    // MU-31: in TypeScript, a named arrow inside a function owns its sites
+    #[test]
+    fn mu_31_typescript_nested_arrow_owns_its_sites() {
+        let source = "function outer(a) {\n  const inner = (b) => b > 1;\n  return a > 2;\n}\n";
+        assert_eq!(
+            greater_forms("src/demo.ts", source),
+            forms(&[(2, "defn/outer.inner"), (3, "defn/outer")])
+        );
+    }
+
+    // MU-31: the own name is the part after the last dot, without a `#N` suffix
+    #[test]
+    fn mu_31_own_name_drops_enclosing_names_and_the_numeric_suffix() {
+        assert_eq!(own_name("place"), "place");
+        assert_eq!(own_name("Box.open.helper"), "helper");
+        assert_eq!(own_name("outer.inner#12"), "inner");
+        assert_eq!(own_name("#hidden"), "#hidden");
+        assert_eq!(own_name("Box.#hidden#2"), "#hidden");
+        assert_eq!(own_name("run.<anon>.f"), "f");
+        assert_eq!(own_name("a#"), "a#");
+        assert_eq!(own_name("a#2"), "a");
+        assert_eq!(own_name("#2"), "#2");
     }
 }

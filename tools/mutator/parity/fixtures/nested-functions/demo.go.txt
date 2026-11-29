@@ -1,0 +1,6 @@
+package demo
+
+func Outer(a int) bool {
+	helper := func(b int) bool { return b > 1 }
+	return helper(a) && a > 2
+}

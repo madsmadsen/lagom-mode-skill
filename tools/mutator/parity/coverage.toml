@@ -332,3 +332,21 @@ covers = [
   "python: +/-", "python: */", "python: and/or", "python: not",
   "python: delete unary -", "python: 0/1",
 ]
+
+# MU-31, MU-32: named nested functions are their own entries.
+[[run]]
+name = "fix-nested-functions"
+fixture = "fixtures/nested-functions"
+# The fixture keeps its source as *.txt files, so the quality gates do not read it as source of the port.
+setup = [
+  "mv src/demo/nested.py.txt src/demo/nested.py",
+  "mv src/lib.rs.txt src/lib.rs",
+  "mv src/nested.ts.txt src/nested.ts",
+  "mv demo.go.txt demo.go",
+  "mv src/demo/nested.clj.txt src/demo/nested.clj",
+  "mv src/Nested.java.txt src/Nested.java",
+]
+args = ["--scan", "--no-coverage"]
+expect_exit = 0
+covers = ["MU-31", "MU-32", "--scan", "exit 0"]
+fix = "nested-functions"

@@ -1,0 +1,5 @@
+(ns demo.nested)
+
+(defn outer [x]
+  (letfn [(inner [y] (> y 1))]
+    (and (inner x) (> x 2))))
