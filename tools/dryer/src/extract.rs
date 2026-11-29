@@ -430,6 +430,10 @@ mod tests {
             "'#{(fn inner [] 1)}",
             "'#(fn inner [] 1)",
             "''(fn inner [] 1)",
+            "['(fn inner [] 1)]",
+            "(f '(fn inner [] 1))",
+            "(f,'(fn inner [] 1))",
+            "~'(fn inner [] 1)",
             "'^:k (fn inner [] 1)",
             "'^{:a 1} (fn inner [] 1)",
             "(comment (fn inner [] 1))",
@@ -466,6 +470,15 @@ mod tests {
             let found = spans(Language::Clojure, "a.clj", &source);
             assert_eq!(found.len(), 2, "{text}: {found:?}");
         }
+    }
+
+    // DR-17 (CR-34, DR-8): the reader of dryer ends a symbol at a quote, as the original does. A quote
+    // inside a symbol, as in `inc'`, therefore counts as a quote and hides the form after it. This is the
+    // one place where dryer does not follow CR-34.
+    #[test]
+    fn dr17_clojure_a_quote_inside_a_symbol_still_hides_the_next_form() {
+        let source = "(defn outer [] (inc' (fn inner [] 1)))\n";
+        assert_eq!(spans(Language::Clojure, "a.clj", source).len(), 1);
     }
 
     // DR-11, DR-17: Java candidates are methods with a body, at any depth. Abstract methods,
