@@ -580,3 +580,8 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Built the venv of `parity/README.md` with the original at `a5a0cb8` and crapper at `6fd92c4`. Ran `parity/run.py` with an absolute `MUTATOR_BIN`, because the runs happen in copies of the fixtures. Result: 0 failures.
 - Added the fixture `naming-differences` and three runs: `fix-naming-parity` (MU-33), `fix-rust-nested-test-code-no-sites` (MU-26, MU-31), and `fix-snapshot-storage-identity` (MU-34). Each run shows the difference in the `--scan` output and ends in DIFF-ALLOWED. Before this, MU-33, MU-26 and MU-34 had no runnable parity case.
 - `parity/last-run.txt` is not rewritten by the runner and is unchanged.
+
+## 2026-11-30: delete the dead custom coverage command path (MU-12)
+
+- `cover_run::run_custom` and the `command` parameter of `cover_run::run_coverage` had no production caller. `cli.rs` always passed `None`, because `run_coverage_command` in `cli.rs` runs an explicit `--coverage-command`. Removed both and the test `mu_12_custom_command_runs_and_returns_its_status`, which only called the dead path. Reason: the coverage failure rules of the next change must live in one place.
+- Proof: `cargo test` and `cargo clippy --all-targets -- -D warnings` pass.

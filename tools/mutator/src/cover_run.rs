@@ -133,12 +133,9 @@ fn run(command: Command) -> Step {
     }
 }
 
-/// Runs the coverage tools for the languages in `files`, or the custom `command` alone.
-pub fn run_coverage(root: &Path, files: &[PathBuf], command: Option<&str>) -> i32 {
+/// Runs the coverage tools for the languages in `files`.
+pub fn run_coverage(root: &Path, files: &[PathBuf]) -> i32 {
     let root = resolve(root);
-    if let Some(text) = command.filter(|text| !text.is_empty()) {
-        return run_custom(text, &root);
-    }
     let languages: BTreeSet<Language> = files.iter().filter_map(|file| language_of(file)).collect();
     for language in COVER_ORDER
         .into_iter()
@@ -228,14 +225,6 @@ fn run_shell(command: &Command, cwd: &Path) -> i32 {
             127
         }
     }
-}
-
-fn run_custom(text: &str, root: &Path) -> i32 {
-    let failure = Failure::Exit {
-        before: "Coverage command exited ".to_owned(),
-        after: ". Reports already on disk will not be read.".to_owned(),
-    };
-    run_reported(&Command::Shell(text.to_owned()), root, Some(&failure))
 }
 
 /// Every entry below `dir`, without following symlinked directories.
@@ -2141,14 +2130,6 @@ mod tests {
         let dir = tempdir().unwrap();
         cover_typescript(dir.path(), &[]);
         assert!(!dir.path().join("target").exists());
-    }
-
-    // MU-12: a custom command that exits nonzero is run and its status returned; an empty one is skipped.
-    #[test]
-    fn mu_12_custom_command_runs_and_returns_its_status() {
-        let tmp = tempdir().expect("tempdir");
-        assert_eq!(run_coverage(tmp.path(), &[], Some("exit 7")), 7);
-        assert_eq!(run_coverage(tmp.path(), &[], Some("")), 0);
     }
 
     // MU-12: a command killed by a signal reports the negated signal number.

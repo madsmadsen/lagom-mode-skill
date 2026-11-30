@@ -618,7 +618,7 @@ fn prepare_coverage(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
     }
     match &options.coverage_command {
         Some(command) => run_coverage_command(options, root, command),
-        None => cover_run::run_coverage(root, files, None),
+        None => cover_run::run_coverage(root, files),
     }
 }
 
