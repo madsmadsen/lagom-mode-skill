@@ -17,7 +17,9 @@ use crate::engine::{Baselines, MutateOptions, mutate_file, restore_backups, scan
 use crate::fs_util::resolve;
 use crate::model::{FormResult, LineSet, RunResult};
 use crate::report::{format_results, format_site_log};
-use crate::runner::{Command as RunCommand, CommandRunner};
+use crate::runner::{Command as RunCommand, CommandResult, CommandRunner};
+
+const COVERAGE_COMMAND_FAILED_CODE: i32 = 4;
 
 const HELP_TEMPLATE: &str = r#"Usage: mutator [options] [path-or-filter ...]
 
@@ -92,6 +94,7 @@ Exit codes:
   1  usage error
   2  baseline tests failed
   3  at least one mutant survived
+  4  coverage command failed
 
 Coverage, when it is produced, uses the same commands as crapper:
   Clojure      clj -M:cov --lcov
@@ -590,24 +593,34 @@ fn run_coverage_command(options: &Options, root: &Path, command: &str) -> i32 {
         verbose: options.verbose,
     };
     let result = runner.run(&RunCommand::Shell(command.to_string()), root, None);
-    if let Some(report) = coverage_failure_report(result.code, &result.output) {
-        eprint!("{report}");
+    match coverage_failure_report(&result) {
+        Some(report) => {
+            eprint!("{report}");
+            COVERAGE_COMMAND_FAILED_CODE
+        }
+        None => 0,
     }
-    result.code
 }
 
-/// What a failed coverage command prints: its exit code and the last 20 lines of its output.
-fn coverage_failure_report(code: i32, output: &str) -> Option<String> {
-    if code == 0 {
+/// What a failed coverage command prints: why it failed and the last 20 lines of its output.
+/// The output is left out when the command could not start, because it repeats the error text.
+fn coverage_failure_report(result: &CommandResult) -> Option<String> {
+    if result.code == 0 {
         return None;
     }
-    let lines = splitlines(output);
-    let tail = lines[lines.len().saturating_sub(20)..].join("\n");
-    let mut report =
-        format!("Coverage command exited {code}. Reports already on disk will not be read.\n");
-    if !tail.is_empty() {
-        report.push_str(&tail);
-        report.push('\n');
+    let reason = match (&result.start_error, result.signal) {
+        (Some(error), _) => format!("could not start: {error}"),
+        (None, Some(signal)) => format!("killed by signal {signal}"),
+        (None, None) => format!("exited with code {}", result.code),
+    };
+    let mut report = format!("Coverage command failed: {reason}\n");
+    if result.start_error.is_none() {
+        let lines = splitlines(&result.output);
+        let tail = lines[lines.len().saturating_sub(20)..].join("\n");
+        if !tail.is_empty() {
+            report.push_str(&tail);
+            report.push('\n');
+        }
     }
     Some(report)
 }
@@ -801,6 +814,18 @@ mod tests {
             .status()
             .expect("git runs");
         assert!(status.success(), "git {git_args:?} failed");
+    }
+
+    fn command_result(code: i32, output: &str) -> CommandResult {
+        CommandResult {
+            code,
+            timed_out: false,
+            memory_killed: false,
+            seconds: 0.0,
+            output: output.to_string(),
+            signal: None,
+            start_error: None,
+        }
     }
 
     /// MU-2: no arguments give the defaults of the original.
@@ -1077,6 +1102,7 @@ mod tests {
             "  1  usage error",
             "  2  baseline tests failed",
             "  3  at least one mutant survived",
+            "  4  coverage command failed",
         ];
         for line in lines {
             assert!(message.contains(line), "{line}");
@@ -1195,9 +1221,9 @@ mod tests {
         assert!(!dir.path().join(".metrics").exists());
     }
 
-    /// MU-3: a failed coverage command returns its exit code, and the source is left unchanged.
+    /// MU-3: a failed coverage command returns 4, and the source is left unchanged.
     #[test]
-    fn mu_3_failed_coverage_command_returns_its_code() {
+    fn mu_3_failed_coverage_command_returns_four() {
         let dir = tempfile::tempdir().expect("temp dir");
         let app = dir.path().join("src/app.py");
         write(&app, "def place(x):\n    return x > 0\n");
@@ -1211,7 +1237,7 @@ mod tests {
             "false",
             "src/app.py",
         ]));
-        assert_eq!(code, 3);
+        assert_eq!(code, 4);
         let text = fs::read_to_string(&app).expect("read source");
         assert!(text.starts_with("def place"));
     }
@@ -1296,19 +1322,26 @@ mod tests {
             run_coverage_command(&Options::default(), dir.path(), "true"),
             0
         );
-        assert_eq!(coverage_failure_report(0, "noise"), None);
+        assert_eq!(coverage_failure_report(&command_result(0, "noise")), None);
+    }
+
+    /// MU-3: a coverage command that fails makes the run return 4.
+    #[test]
+    fn mu_3_run_coverage_command_returns_4_when_it_fails() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        assert_eq!(
+            run_coverage_command(&Options::default(), dir.path(), "exit 2"),
+            COVERAGE_COMMAND_FAILED_CODE
+        );
     }
 
     /// MU-3: a failed coverage report names the exit code and keeps only the last 20 lines.
     #[test]
     fn mu_3_coverage_failure_report_names_code_and_tail() {
         let output: String = (0..25).map(|n| format!("l{n}\n")).collect();
-        let report = coverage_failure_report(3, &output).expect("failure reported");
-        assert!(
-            report.starts_with(
-                "Coverage command exited 3. Reports already on disk will not be read.\n"
-            )
-        );
+        let report =
+            coverage_failure_report(&command_result(3, &output)).expect("failure reported");
+        assert!(report.starts_with("Coverage command failed: exited with code 3\n"));
         assert!(report.contains("l5\n"));
         assert!(!report.contains("l4\n"));
         assert!(report.ends_with("l24\n"));
@@ -1318,9 +1351,32 @@ mod tests {
     #[test]
     fn mu_3_coverage_failure_without_output_has_no_tail() {
         assert_eq!(
-            coverage_failure_report(2, ""),
+            coverage_failure_report(&command_result(2, "")),
+            Some("Coverage command failed: exited with code 2\n".to_string())
+        );
+    }
+
+    /// MU-3: a coverage command that a signal killed is reported by its signal number.
+    #[test]
+    fn mu_3_coverage_failure_report_names_the_signal() {
+        let mut result = command_result(137, "noise\n");
+        result.signal = Some(9);
+        assert_eq!(
+            coverage_failure_report(&result),
+            Some("Coverage command failed: killed by signal 9\nnoise\n".to_string())
+        );
+    }
+
+    /// MU-3: a coverage command that could not start is reported by its spawn error, without the
+    /// repeated error text as output.
+    #[test]
+    fn mu_3_coverage_failure_report_names_the_start_error_without_a_tail() {
+        let mut result = command_result(127, "No such file or directory (os error 2)\n");
+        result.start_error = Some("No such file or directory (os error 2)".to_string());
+        assert_eq!(
+            coverage_failure_report(&result),
             Some(
-                "Coverage command exited 2. Reports already on disk will not be read.\n"
+                "Coverage command failed: could not start: No such file or directory (os error 2)\n"
                     .to_string()
             )
         );

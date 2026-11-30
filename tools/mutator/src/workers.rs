@@ -877,6 +877,8 @@ mod tests {
             memory_killed: false,
             seconds: 0.0,
             output: String::new(),
+            signal: None,
+            start_error: None,
         }
     }
 
@@ -1508,6 +1510,8 @@ mod tests {
             memory_killed: true,
             seconds: 0.0,
             output: String::new(),
+            signal: None,
+            start_error: None,
         }));
         assert!(!failed(&result(0, false)));
     }
@@ -1528,6 +1532,8 @@ mod tests {
             memory_killed: true,
             seconds: 0.0,
             output: String::new(),
+            signal: None,
+            start_error: None,
         };
         let both = CommandResult {
             code: 0,
@@ -1535,6 +1541,8 @@ mod tests {
             memory_killed: true,
             seconds: 0.0,
             output: String::new(),
+            signal: None,
+            start_error: None,
         };
         assert_eq!(
             reason_of(&result(0, true), timeout, no_memory_cap),

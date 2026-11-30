@@ -220,3 +220,34 @@ approved = true
 # Not listed on purpose (MU-PB-5): `bugs/python-tests-run-with-mutators-virtualenv.md` comes from
 # Python only. The port has no interpreter of its own and uses the project's `.venv` or `venv`
 # Python, else `python3` on the PATH.
+
+[[fix]]
+id = "coverage-command-exit-code"
+requirement = "MU-35"
+description = """Difference from the original, not from an upstream issue (MU-35). When the explicit
+--coverage-command ends with an exit code that is not 0, the original exits with that code. The caller cannot tell it
+from the code of a failed baseline (2) or a surviving mutant (3)."""
+changed_behavior = "The port prints `Coverage command failed: exited with code N` on stderr as the first line after the command ends, then the last 20 lines of its output. It runs no baseline and no mutant, changes no snapshot, and exits with code 4. The help text lists the code 4."
+fixture = "tests/coverage_command_failure.rs"
+test = "tests/coverage_command_failure.rs::mu_3_coverage_command_exit_2_exits_4_and_writes_no_snapshot"
+changes_snapshot_keys_or_shape = false
+
+[[fix]]
+id = "coverage-command-killed-by-signal"
+requirement = "MU-35"
+description = """Difference from the original, not from an upstream issue (MU-35). When the sh process of the explicit
+--coverage-command ends by a signal, the original exits with 128 plus the signal number."""
+changed_behavior = "The port prints `Coverage command failed: killed by signal N` on stderr, runs no baseline and no mutant, changes no snapshot, and exits with code 4."
+fixture = "tests/coverage_command_failure.rs"
+test = "tests/coverage_command_failure.rs::mu_3_coverage_command_killed_by_signal_exits_4"
+changes_snapshot_keys_or_shape = false
+
+[[fix]]
+id = "coverage-command-start-failure"
+requirement = "MU-35"
+description = """Difference from the original, not from an upstream issue (MU-35). When the shell of the explicit
+--coverage-command cannot start, the original exits with 127 and prints the system error as command output."""
+changed_behavior = "The port prints `Coverage command failed: could not start: <system error>` on stderr, runs no baseline and no mutant, changes no snapshot, and exits with code 4."
+fixture = "tests/coverage_command_failure.rs"
+test = "tests/coverage_command_failure.rs::mu_3_coverage_command_that_cannot_start_exits_4"
+changes_snapshot_keys_or_shape = false
