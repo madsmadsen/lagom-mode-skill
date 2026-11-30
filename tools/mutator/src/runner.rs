@@ -40,6 +40,10 @@ pub struct CommandResult {
     pub memory_killed: bool,
     pub seconds: f64,
     pub output: String,
+    /// The signal that ended the run, when the tool did not send it itself.
+    pub signal: Option<i32>,
+    /// The spawn error text, when the command could not start.
+    pub start_error: Option<String>,
 }
 
 /// Runs commands, printing each one to stderr first when verbose.
@@ -74,6 +78,8 @@ impl CommandRunner {
             memory_killed: finish.memory_killed,
             seconds: started.elapsed().as_secs_f64(),
             output,
+            signal: finish.signal,
+            start_error: finish.start_error,
         }
     }
 }
@@ -145,6 +151,8 @@ struct Finish {
     code: i32,
     timed_out: bool,
     memory_killed: bool,
+    signal: Option<i32>,
+    start_error: Option<String>,
 }
 
 fn execute(
@@ -156,11 +164,13 @@ fn execute(
     let (mut child, reader) = match spawn(command, cwd) {
         Ok(parts) => parts,
         Err(error) => {
+            let text = error.to_string();
             let failed = Finish {
                 code: SPAWN_FAILED_CODE,
+                start_error: Some(text.clone()),
                 ..Finish::default()
             };
-            return (failed, error.to_string());
+            return (failed, text);
         }
     };
     let drain = thread::spawn(move || read_all(reader));
@@ -221,6 +231,7 @@ fn finish(child: &mut Child, timeout: Option<Duration>, max_memory: Option<u64>)
     if let Ok(Wait::Exited(status)) = outcome {
         return Finish {
             code: exit_code(status),
+            signal: status.signal(),
             ..Finish::default()
         };
     }

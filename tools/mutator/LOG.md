@@ -585,3 +585,12 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 
 - `cover_run::run_custom` and the `command` parameter of `cover_run::run_coverage` had no production caller. `cli.rs` always passed `None`, because `run_coverage_command` in `cli.rs` runs an explicit `--coverage-command`. Removed both and the test `mu_12_custom_command_runs_and_returns_its_status`, which only called the dead path. Reason: the coverage failure rules of the next change must live in one place.
 - Proof: `cargo test` and `cargo clippy --all-targets -- -D warnings` pass.
+
+## 2026-11-30: exit code 4 for a failed explicit coverage command (MU-35, MU-3, MU-20)
+
+- Wrote `tests/coverage_command_failure.rs` first. Five tests failed for the expected reason: exit 2, 3, 127 or 137 and not 4, and no `Coverage command failed:` line. Four pins passed: the success case, `--use-existing-coverage` and `--scan` that skip the command, and the empty or dash-leading value that stays a usage error.
+- `CommandResult` in `src/runner.rs` now carries `signal` and `start_error`, because the code field alone (128 plus the signal, 127 for a start failure) cannot tell the three reasons apart. The baseline and mutant runs still use the code field as before. `coverage_failure_report` in `src/cli.rs` takes the whole result, prints the failure line first, then the last 20 lines of output (none after a start failure, because the output repeats the system error). `run_coverage_command` returns 4.
+- Added the line `  4  coverage command failed` to the "Exit codes" block of `--help`. The two help runs of `parity/coverage.toml` name the fix `coverage-command-exit-code`.
+- Added MU-35 and AC-33 to `docs/prd/mutator.md`. Added three entries to `parity/fixes.toml` without `approved` (`coverage-command-exit-code`, `coverage-command-killed-by-signal`, `coverage-command-start-failure`). Each names `tests/coverage_command_failure.rs` as its fixture, because an approval never excuses an exit code mismatch in a parity run. `parity/test_status.py` is unchanged, because it names approved ids only. Mads Madsen must approve the three entries.
+- Gates on the changed lines of `src/runner.rs`, `src/cli.rs`, and `src/workers.rs`: `crapper --threshold 10` exit 0, `dryer --threshold 0.8` no candidates, `mutator --max-workers 2` exit 0 with 0 survivors and 0 uncovered sites (4 mutants killed in `cli.rs`).
+- Tests: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`, `cargo build --release`, and `python3.12 -m unittest parity.test_status parity.test_pin` pass.
