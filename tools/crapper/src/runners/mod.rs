@@ -32,6 +32,24 @@ const MAVEN: &[&str] = &[
 
 const COVERAGE_DIRS: &[&str] = &["typescript", "rust", "go", "python"];
 
+/// The exit status when the user's `--coverage-command` fails.
+pub(crate) const COMMAND_FAILED_CODE: i32 = 4;
+
+/// Why a coverage run failed: the user's command, or one language's runner.
+#[derive(Debug, PartialEq)]
+pub enum CoverageError {
+    /// The explicit command failed. It already printed its own warning line.
+    CommandFailed,
+    /// A runner failed with a message to report.
+    Other(String),
+}
+
+impl From<String> for CoverageError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
 /// A coverage command: the user's `--coverage-command` text, or an argument vector.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
@@ -382,12 +400,36 @@ fn prepare_profile(profile: &Path) {
     }
 }
 
-fn run_custom(root: &Path, text: &str) -> i32 {
-    let code = run_shell(&Cmd::Shell(text.to_string()), root);
-    if let Some(message) = custom_exit_warning(code) {
-        warn(&message);
+fn run_explicit_command(root: &Path, text: &str) -> Result<(), CoverageError> {
+    let cmd = Cmd::Shell(text.to_string());
+    warn(&format!("+ ({}) {}", root.display(), show(&cmd)));
+    let result = spawn(&cmd).current_dir(root).status();
+    match result {
+        Ok(status) if status.success() => Ok(()),
+        other => {
+            warn(&format!(
+                "Coverage command failed: {}",
+                failure_reason(&other)
+            ));
+            Err(CoverageError::CommandFailed)
+        }
     }
-    code
+}
+
+/// Where an explicit coverage command went wrong, as the failure line says it.
+fn failure_reason(result: &Result<ExitStatus, io::Error>) -> String {
+    match result {
+        Ok(status) => status
+            .code()
+            .map(|code| format!("exited with code {code}"))
+            .or_else(|| {
+                status
+                    .signal()
+                    .map(|signal| format!("killed by signal {signal}"))
+            })
+            .unwrap_or_else(|| "ended without an exit status".to_string()),
+        Err(err) => format!("could not start: {err}"),
+    }
 }
 
 /// The warning for a failed run of one language's coverage tool; `None` when it exited 0.
@@ -398,16 +440,6 @@ fn exit_warning(language: &str, code: i32, module: Option<&Path>) -> Option<Stri
     let place = module.map_or_else(String::new, |dir| format!(" in {}", dir.display()));
     Some(format!(
         "{language} coverage exited {code}{place}. {language} coverage will score 0%."
-    ))
-}
-
-/// The warning for a failed custom `--coverage-command`; `None` when it exited 0.
-fn custom_exit_warning(code: i32) -> Option<String> {
-    if code == 0 {
-        return None;
-    }
-    Some(format!(
-        "Coverage command exited {code}. Reports already on disk will not be read."
     ))
 }
 
@@ -436,10 +468,10 @@ pub fn run_coverage(
     root: &Path,
     files: &[PathBuf],
     command: Option<&str>,
-) -> Result<Option<i32>, String> {
+) -> Result<(), CoverageError> {
     let root = resolved(root);
     if let Some(text) = command.filter(|text| !text.is_empty()) {
-        return Ok(Some(run_custom(&root, text)));
+        return run_explicit_command(&root, text);
     }
     let languages: HashSet<&str> = files.iter().filter_map(|file| language_of(file)).collect();
     for (language, cover) in COVERAGE_RUNNERS {
@@ -447,7 +479,7 @@ pub fn run_coverage(
             cover(&root, files)?;
         }
     }
-    Ok(Some(0))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -608,19 +640,42 @@ mod tests {
         assert_eq!(show(&second), "clj -M:cov");
     }
 
-    // CR-13 a custom --coverage-command status is returned unchanged
+    // CR-13 a failing custom command fails the run; a successful one does not
     #[test]
-    fn cr_13_custom_command_status_is_returned() {
+    fn cr_13_custom_command_status_becomes_a_result() {
         let dir = tempdir().unwrap();
-        assert_eq!(run_coverage(dir.path(), &[], Some("exit 3")), Ok(Some(3)));
-        assert_eq!(run_coverage(dir.path(), &[], Some("true")), Ok(Some(0)));
+        assert_eq!(
+            run_coverage(dir.path(), &[], Some("exit 3")),
+            Err(CoverageError::CommandFailed)
+        );
+        assert_eq!(run_coverage(dir.path(), &[], Some("true")), Ok(()));
     }
 
-    // CR-13 an empty --coverage-command is no command, so the per-language path runs and returns 0
+    // CR-13 the failure reason names the exit code, the signal, or the start error
+    #[test]
+    fn cr_13_failure_reason_names_why_the_command_failed() {
+        assert_eq!(
+            failure_reason(&Ok(ExitStatus::from_raw(3 << 8))),
+            "exited with code 3"
+        );
+        assert_eq!(
+            failure_reason(&Ok(ExitStatus::from_raw(9))),
+            "killed by signal 9"
+        );
+        assert_eq!(
+            failure_reason(&Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no such file"
+            ))),
+            "could not start: no such file"
+        );
+    }
+
+    // CR-13 an empty --coverage-command is no command, so the per-language path runs and succeeds
     #[test]
     fn cr_13_empty_command_is_no_command() {
         let dir = tempdir().unwrap();
-        assert_eq!(run_coverage(dir.path(), &[], Some("")), Ok(Some(0)));
+        assert_eq!(run_coverage(dir.path(), &[], Some("")), Ok(()));
     }
 
     type Calls = Vec<(String, PathBuf)>;
@@ -732,7 +787,7 @@ mod tests {
         assert!(!profile.exists());
     }
 
-    // CR-13 run_coverage with source files but no project markers runs nothing and returns 0
+    // CR-13 run_coverage with source files but no project markers runs nothing and succeeds
     #[test]
     fn cr_13_run_coverage_without_markers_returns_zero() {
         let dir = tempdir().unwrap();
@@ -742,7 +797,7 @@ mod tests {
             root.join("main.go"),
             root.join("a.clj"),
         ];
-        assert_eq!(run_coverage(&root, &files, None), Ok(Some(0)));
+        assert_eq!(run_coverage(&root, &files, None), Ok(()));
     }
 
     // CR-3, AC-26 a module outside the project root is an error naming both paths
@@ -777,7 +832,9 @@ mod tests {
             "aaa-ext/pyproject.toml",
             "[project]\nname = \"ext\"\n",
         );
-        let message = run_coverage(&root, &[app], None).unwrap_err();
+        let CoverageError::Other(message) = run_coverage(&root, &[app], None).unwrap_err() else {
+            panic!("expected a runner error with a message");
+        };
         assert!(message.contains("is not in the subpath of"), "{message}");
     }
 
@@ -814,18 +871,6 @@ mod tests {
         assert_eq!(
             exit_warning("Clojure", 2, None),
             Some("Clojure coverage exited 2. Clojure coverage will score 0%.".to_string())
-        );
-    }
-
-    // CR-13 a custom command warns only when it exits nonzero
-    #[test]
-    fn cr_13_custom_exit_warning_is_only_for_a_nonzero_exit() {
-        assert_eq!(custom_exit_warning(0), None);
-        assert_eq!(
-            custom_exit_warning(1),
-            Some(
-                "Coverage command exited 1. Reports already on disk will not be read.".to_string()
-            )
         );
     }
 

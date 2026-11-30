@@ -166,9 +166,14 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The help text of the port lists `--lines` (CR-26). The original has no such option,
-/// so the replay leaves this block out before it compares with the recorded help.
-const LINES_HELP: &[u8] = b"  --lines <n,n,...>             Score only the functions that contain one of\n                                these source lines. The report, the snapshot,\n                                and --threshold see only those functions.\n";
+/// Help blocks that only the port has. The replay leaves them out before it compares
+/// with the recorded help of the original:
+/// - the `--lines` option (CR-26); the original has no such option.
+/// - the exit codes block (CR-3, CR-13); the original does not document its codes.
+const PORT_ONLY_HELP: [&[u8]; 2] = [
+    b"  --lines <n,n,...>             Score only the functions that contain one of\n                                these source lines. The report, the snapshot,\n                                and --threshold see only those functions.\n",
+    b"Exit codes:\n  0  success\n  1  usage error or another failure\n  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n\n",
+];
 
 fn normalize(stdout: &[u8], project: &Path) -> Vec<u8> {
     let mut variants = vec![project.to_string_lossy().into_owned()];
@@ -179,7 +184,9 @@ fn normalize(stdout: &[u8], project: &Path) -> Vec<u8> {
     let rooted = variants.iter().fold(stdout.to_vec(), |acc, variant| {
         replace_bytes(&acc, variant.as_bytes(), b"<ROOT>")
     });
-    replace_bytes(&rooted, LINES_HELP, b"")
+    PORT_ONLY_HELP
+        .iter()
+        .fold(rooted, |acc, block| replace_bytes(&acc, block, b""))
 }
 
 fn metrics_path(copy: &Path, args: &[String]) -> PathBuf {

@@ -46,12 +46,19 @@ class NormalizeGoTestTime(unittest.TestCase):
         self.assertEqual(run.normalize(stdout, MISSING), expected)
 
 
-class NormalizeLinesHelp(unittest.TestCase):
+class NormalizePortOnlyHelp(unittest.TestCase):
     def test_lines_help_block_is_left_out(self):
         # CR-26: the port lists --lines in its help text. The original has no such option.
         before = b"  --threshold <number>          Exit 2.\n"
         after = b"\nArguments:\n"
-        block = run.LINES_HELP
+        block = run.PORT_ONLY_HELP[0]
+        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
+
+    def test_exit_codes_block_is_left_out(self):
+        # CR-3, CR-13: the port documents its exit codes. The original has no such block.
+        before = b"  --threshold <number>          Exit 2.\n\n"
+        after = b"Arguments:\n"
+        block = run.PORT_ONLY_HELP[1]
         self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
 
 

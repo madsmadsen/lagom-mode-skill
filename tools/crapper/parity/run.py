@@ -314,19 +314,23 @@ def run_setup(commands: list[str], project: Path) -> None:
 
 
 GO_TEST_TIME = re.compile(rb"(\t)\d+\.\d+s(\t)")
-# The help text of the port lists --lines (CR-26). The original has no such option,
-# so the comparison leaves this block out.
-LINES_HELP = (
+# Help blocks that only the port has. The comparison leaves them out: the original
+# has no --lines option (CR-26) and does not document its exit codes (CR-3, CR-13).
+PORT_ONLY_HELP = (
     b"  --lines <n,n,...>             Score only the functions that contain one of\n"
     b"                                these source lines. The report, the snapshot,\n"
-    b"                                and --threshold see only those functions.\n"
+    b"                                and --threshold see only those functions.\n",
+    b"Exit codes:\n  0  success\n  1  usage error or another failure\n"
+    b"  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n\n",
 )
 
 
 def normalize(stdout: bytes, project: Path) -> bytes:
     for variant in sorted({str(project), str(project.resolve())}, key=len, reverse=True):
         stdout = stdout.replace(variant.encode(), b"<ROOT>")
-    return GO_TEST_TIME.sub(rb"\1<TIME>s\2", stdout.replace(LINES_HELP, b""))
+    for block in PORT_ONLY_HELP:
+        stdout = stdout.replace(block, b"")
+    return GO_TEST_TIME.sub(rb"\1<TIME>s\2", stdout)
 
 
 def metrics_root(project: Path, args: list[str]) -> Path:

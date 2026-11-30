@@ -36,6 +36,17 @@ fn crapper_in(root: &Path, args: &[&str]) -> Output {
     crapper(&full)
 }
 
+fn crapper_with_path(root: &Path, path: &Path, args: &[&str]) -> Output {
+    let root = root.to_str().expect("utf-8 temp path");
+    let mut full = vec!["--root", root];
+    full.extend_from_slice(args);
+    Command::new(env!("CARGO_BIN_EXE_crapper"))
+        .env("PATH", path)
+        .args(&full)
+        .output()
+        .expect("crapper binary runs")
+}
+
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
@@ -109,6 +120,22 @@ fn cr_2_ac_9_flag_missing_its_value_exits_1() {
     let output = crapper(&["--root"]);
     assert_eq!(exit_code(&output), 1);
     assert!(stderr(&output).contains("--root requires a value"));
+}
+
+// CR-36, CR-2, AC-9
+#[test]
+fn cr_2_ac_9_empty_coverage_command_exits_1() {
+    let output = crapper(&["--coverage-command", ""]);
+    assert_eq!(exit_code(&output), 1);
+    assert!(stderr(&output).contains("--coverage-command requires a value"));
+}
+
+// CR-36, CR-2, AC-9
+#[test]
+fn cr_2_ac_9_coverage_command_value_starting_with_dash_exits_1() {
+    let output = crapper(&["--coverage-command", "-x"]);
+    assert_eq!(exit_code(&output), 1);
+    assert!(stderr(&output).contains("--coverage-command requires a value"));
 }
 
 // CR-2, AC-9
@@ -512,34 +539,52 @@ fn cr_22_ac_31_nested_body_can_fail_the_threshold() {
     );
 }
 
-// CR-13, CR-3
+// CR-36, CR-13, CR-3
 #[test]
-fn cr_13_cr_3_failed_coverage_command_status_3_reads_no_reports() {
+fn cr_13_cr_3_failed_coverage_command_status_3_exits_4_no_table_no_snapshot() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
     write_file(root, "src/app.py", CHOOSE_SOURCE);
     write_lcov(root, &lcov_record("src/app.py", 6, 1));
 
     let output = crapper_in(root, &["--coverage-command", "exit 3"]);
-    assert_eq!(exit_code(&output), 0);
-    let row = choose_row(&stdout(&output));
-    assert!(row.contains("  0.0%"), "row was: {row}");
-    assert!(!row.contains("100.0%"), "row was: {row}");
+    let err = stderr(&output);
+    assert_eq!(exit_code(&output), 4, "stderr was: {err}");
+    assert_eq!(stdout(&output), "");
+    let echo = err
+        .lines()
+        .position(|line| line.contains("+ (") && line.contains("exit 3"))
+        .unwrap_or_else(|| panic!("no command echo on stderr: {err}"));
+    let failure = err
+        .lines()
+        .position(|line| line.contains("Coverage command failed: exited with code 3"))
+        .unwrap_or_else(|| panic!("no failure line on stderr: {err}"));
+    assert!(echo < failure, "failure line before echo: {err}");
+    assert!(!root.join(".metrics/crap.edn").exists());
 }
 
-// CR-13, CR-3
+// CR-36, CR-13, CR-3
 #[test]
-fn cr_13_cr_3_failed_coverage_command_status_1_reads_no_reports() {
+fn cr_13_cr_3_failed_coverage_command_status_1_exits_4_no_table_no_snapshot() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
     write_file(root, "src/app.py", CHOOSE_SOURCE);
     write_lcov(root, &lcov_record("src/app.py", 6, 1));
 
     let output = crapper_in(root, &["--coverage-command", "exit 1"]);
-    assert_eq!(exit_code(&output), 0);
-    let row = choose_row(&stdout(&output));
-    assert!(row.contains("  0.0%"), "row was: {row}");
-    assert!(!row.contains("100.0%"), "row was: {row}");
+    let err = stderr(&output);
+    assert_eq!(exit_code(&output), 4, "stderr was: {err}");
+    assert_eq!(stdout(&output), "");
+    let echo = err
+        .lines()
+        .position(|line| line.contains("+ (") && line.contains("exit 1"))
+        .unwrap_or_else(|| panic!("no command echo on stderr: {err}"));
+    let failure = err
+        .lines()
+        .position(|line| line.contains("Coverage command failed: exited with code 1"))
+        .unwrap_or_else(|| panic!("no failure line on stderr: {err}"));
+    assert!(echo < failure, "failure line before echo: {err}");
+    assert!(!root.join(".metrics/crap.edn").exists());
 }
 
 // CR-13, CR-3
@@ -554,6 +599,83 @@ fn cr_13_cr_3_successful_coverage_command_reads_reports() {
     assert_eq!(exit_code(&output), 0);
     let row = choose_row(&stdout(&output));
     assert!(row.contains("100.0%"), "row was: {row}");
+}
+
+// CR-13, CR-3
+#[test]
+fn cr_13_cr_3_successful_coverage_command_without_reports_exits_0() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(root, "src/app.py", CHOOSE_SOURCE);
+
+    let output = crapper_in(root, &["--coverage-command", "true"]);
+    assert_eq!(exit_code(&output), 0, "stderr was: {}", stderr(&output));
+}
+
+// CR-36, CR-13, CR-3
+#[test]
+fn cr_13_cr_3_failed_coverage_command_exits_4_before_a_threshold_failure() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(root, "src/app.py", CHOOSE_SOURCE);
+
+    let output = crapper_in(root, &["--threshold", "1", "--coverage-command", "exit 1"]);
+    assert_eq!(exit_code(&output), 4, "stderr was: {}", stderr(&output));
+}
+
+// CR-36, CR-13, CR-3
+#[test]
+fn cr_13_cr_3_coverage_command_killed_by_signal_exits_4() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(root, "src/app.py", CHOOSE_SOURCE);
+
+    let output = crapper_in(root, &["--coverage-command", "kill -9 $$"]);
+    let err = stderr(&output);
+    assert_eq!(exit_code(&output), 4, "stderr was: {err}");
+    assert!(
+        err.contains("Coverage command failed: killed by signal 9"),
+        "stderr was: {err}"
+    );
+}
+
+// CR-13, CR-3
+#[test]
+fn cr_13_cr_3_use_existing_coverage_does_not_run_a_failing_command() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(root, "src/app.py", CHOOSE_SOURCE);
+    write_lcov(root, &lcov_record("src/app.py", 6, 1));
+
+    let output = crapper_in(
+        root,
+        &[
+            "--use-existing-coverage",
+            "--coverage-command",
+            "touch RAN; exit 3",
+        ],
+    );
+    assert_eq!(exit_code(&output), 0, "stderr was: {}", stderr(&output));
+    assert!(!root.join("RAN").exists(), "coverage command ran");
+}
+
+// CR-36, CR-13, CR-3
+#[test]
+fn cr_13_cr_3_coverage_command_that_cannot_start_exits_4() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("project");
+    fs::create_dir_all(&root).expect("mkdir project");
+    write_file(&root, "src/app.py", CHOOSE_SOURCE);
+    let empty_path = temp.path().join("empty-path");
+    fs::create_dir_all(&empty_path).expect("mkdir empty path");
+
+    let output = crapper_with_path(&root, &empty_path, &["--coverage-command", "true"]);
+    let err = stderr(&output);
+    assert_eq!(exit_code(&output), 4, "stderr was: {err}");
+    assert!(
+        err.contains("Coverage command failed: could not start:"),
+        "stderr was: {err}"
+    );
 }
 
 // CR-15
