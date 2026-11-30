@@ -22,7 +22,7 @@ use crate::metrics::write_metrics;
 use crate::model::Entry;
 use crate::pynum::{python_float, python_int};
 use crate::report::format_report;
-use crate::runners::run_coverage;
+use crate::runners::{run_coverage, CoverageError, COMMAND_FAILED_CODE};
 
 /// Full `--help` text. Its skipped-directory and test-pattern lists come from `discover`.
 fn help_text() -> String {
@@ -55,6 +55,12 @@ Options:
   --lines <n,n,...>             Score only the functions that contain one of
                                 these source lines. The report, the snapshot,
                                 and --threshold see only those functions.
+
+Exit codes:
+  0  success
+  1  usage error or another failure
+  2  the worst CRAP score is above --threshold
+  4  coverage command failed
 
 Arguments:
   path              File or directory to analyze. Test paths are included when
@@ -410,18 +416,15 @@ fn coverage_bundle(
     options: &Options,
     root: &Path,
     files: &[PathBuf],
-) -> Result<Option<CoverageBundle>, String> {
+) -> Result<Option<CoverageBundle>, CoverageError> {
     if options.no_coverage {
         return Ok(None);
     }
     if options.use_existing_coverage {
-        return load_bundle(root).map(Some);
+        return load_bundle(root).map(Some).map_err(CoverageError::from);
     }
-    let status = run_coverage(root, files, options.coverage_command.as_deref())?;
-    if options.coverage_command.is_some() && matches!(status, Some(code) if code != 0) {
-        return Ok(Some(CoverageBundle::default()));
-    }
-    load_bundle(root).map(Some)
+    run_coverage(root, files, options.coverage_command.as_deref())?;
+    load_bundle(root).map(Some).map_err(CoverageError::from)
 }
 
 fn threshold_status(threshold: Option<f64>, entries: &[Entry]) -> i32 {
@@ -467,7 +470,8 @@ fn scored_entries(options: &Options, root: &Path) -> Result<Option<Vec<Entry>>, 
     }
     let mut bundle = match coverage_bundle(options, root, &files) {
         Ok(bundle) => bundle,
-        Err(message) => return Err(fail(&message)),
+        Err(CoverageError::CommandFailed) => return Err(COMMAND_FAILED_CODE),
+        Err(CoverageError::Other(message)) => return Err(fail(&message)),
     };
     match analyze_files(&files, root, bundle.as_mut(), options.lines.as_ref()) {
         Ok(entries) => Ok(Some(entries)),
@@ -521,6 +525,7 @@ mod tests {
         assert!(help.contains(".clj-kondo"));
         assert!(help.contains("*.test.cts"));
         assert!(help.contains("conftest.py"));
+        assert!(help.contains("  4  coverage command failed"));
     }
 
     // CR-2
