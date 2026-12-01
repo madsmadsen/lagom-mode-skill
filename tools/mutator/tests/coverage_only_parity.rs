@@ -3,8 +3,8 @@
 //! MU-35, MU-36, MU-37: `--coverage-only` (T2) and `--coverage-report` (T3) must agree
 //! with a normal `--coverage-command` run. A parity case runs the normal flow, the T2 flow,
 //! and the T3 flow on a second copy of the project, then compares the exit code and the
-//! `.metrics` snapshots. The cases follow step 10 of
-//! `docs/plans/completed/coverage-only-and-named-reports.md`.
+//! `.metrics` snapshots. The cases are the
+//! 13 cases of requirements MU-36 and MU-37.
 
 mod common;
 
