@@ -51,18 +51,102 @@ static XML_ATTR: LazyLock<Regex> = LazyLock::new(|| {
         .expect("literal pattern is valid")
 });
 
-/// Lines with a hit, or None when this file is absent from coverage.
-pub fn covered_lines(root: &Path, source_path: &Path, language: Language) -> Option<LineSet> {
+/// The kind of coverage report that a named report path holds, from its exact file name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportType {
+    Lcov,
+    Go,
+    Jacoco,
+}
+
+impl ReportType {
+    /// The type of the report at `path`, from its exact file name. A path with no file name,
+    /// and a path with any other name, is not a supported report.
+    pub fn of(path: &Path) -> Option<Self> {
+        match path.file_name()?.to_str()? {
+            "lcov.info" => Some(Self::Lcov),
+            "coverage.out" => Some(Self::Go),
+            "jacoco.xml" => Some(Self::Jacoco),
+            _ => None,
+        }
+    }
+}
+
+/// Where a run reads its coverage from.
+enum Reports<'a> {
+    /// The reports that MU-10 finds under the project root.
+    Discovered(&'a Path),
+    /// The reports that `--coverage-report` names, in the order the caller gave them.
+    Named(&'a [PathBuf]),
+}
+
+impl Reports<'_> {
+    fn jacoco(&self) -> Keyed<LineSet> {
+        match self {
+            Self::Discovered(root) => jacoco_index(root),
+            Self::Named(paths) => jacoco_index_from(&named_reports(paths, ReportType::Jacoco)),
+        }
+    }
+
+    fn lcov(&self) -> Keyed<LineSet> {
+        match self {
+            Self::Discovered(root) => lcov_index(root),
+            Self::Named(paths) => lcov_index_from(&named_reports(paths, ReportType::Lcov)),
+        }
+    }
+
+    fn go(&self) -> GoProfile {
+        match self {
+            Self::Discovered(root) => go_profile(root),
+            Self::Named(paths) => go_profile_from(&named_reports(paths, ReportType::Go)),
+        }
+    }
+
+    /// Cloverage form HTML. A named report is never HTML, so a named run has none.
+    fn forms(&self) -> Keyed<LineSet> {
+        match self {
+            Self::Discovered(root) => form_html(root),
+            Self::Named(_) => Keyed::new(),
+        }
+    }
+}
+
+/// The named paths of one report type, in the order the caller gave them.
+fn named_reports(paths: &[PathBuf], kind: ReportType) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .filter(|path| ReportType::of(path) == Some(kind))
+        .cloned()
+        .collect()
+}
+
+/// Lines with a hit, or None when the file is absent from the reports of this run.
+fn lines_with(reports: &Reports<'_>, source_path: &Path, language: Language) -> Option<LineSet> {
     let path = resolve(source_path).to_string_lossy().into_owned();
     match language {
-        Language::Java => lookup(&jacoco_index(root), &path).cloned(),
-        Language::Go => go_lines(&go_profile(root), &path),
-        Language::Clojure => {
-            let html = lookup(&form_html(root), &path).cloned();
-            html.or_else(|| lookup(&lcov_index(root), &path).cloned())
-        }
-        _ => lookup(&lcov_index(root), &path).cloned(),
+        Language::Java => lookup(&reports.jacoco(), &path).cloned(),
+        Language::Go => go_lines(&reports.go(), &path),
+        Language::Clojure => lookup(&reports.forms(), &path)
+            .cloned()
+            .or_else(|| lookup(&reports.lcov(), &path).cloned()),
+        _ => lookup(&reports.lcov(), &path).cloned(),
     }
+}
+
+/// Lines with a hit, or None when this file is absent from coverage.
+pub fn covered_lines(root: &Path, source_path: &Path, language: Language) -> Option<LineSet> {
+    lines_with(&Reports::Discovered(root), source_path, language)
+}
+
+/// Lines with a hit, or None when this file is absent from the named reports. The reports are
+/// read in the given order, and each language reads only the report type that a normal run
+/// reads for it. A named file that is missing or empty gives no coverage.
+pub fn covered_lines_named(
+    reports: &[PathBuf],
+    source_path: &Path,
+    language: Language,
+) -> Option<LineSet> {
+    lines_with(&Reports::Named(reports), source_path, language)
 }
 
 fn read_lossy(path: &Path) -> Option<String> {
@@ -589,24 +673,36 @@ pub fn report_paths(root: &Path, languages: &BTreeSet<Language>) -> Vec<PathBuf>
 }
 
 fn jacoco_index(root: &Path) -> Keyed<LineSet> {
+    jacoco_index_from(&jacoco_paths(root))
+}
+
+fn jacoco_index_from(paths: &[PathBuf]) -> Keyed<LineSet> {
     let mut found = BTreeMap::new();
-    for text in unique_texts(&jacoco_paths(root)) {
+    for text in unique_texts(paths) {
         found.extend(scan_jacoco(&text));
     }
     found
 }
 
 fn lcov_index(root: &Path) -> Keyed<LineSet> {
+    lcov_index_from(&lcov_paths(root))
+}
+
+fn lcov_index_from(paths: &[PathBuf]) -> Keyed<LineSet> {
     let mut merged = BTreeMap::new();
-    for text in unique_texts(&lcov_paths(root)) {
+    for text in unique_texts(paths) {
         merged.extend(parse_lcov(&text));
     }
     merged
 }
 
 fn go_profile(root: &Path) -> GoProfile {
+    go_profile_from(&go_paths(root))
+}
+
+fn go_profile_from(paths: &[PathBuf]) -> GoProfile {
     let mut merged: GoProfile = BTreeMap::new();
-    for text in unique_texts(&go_paths(root)) {
+    for text in unique_texts(paths) {
         // A profile with a malformed segment is skipped whole, not merged partly.
         let Ok(profile) = parse_go_profile(&text) else {
             continue;
@@ -1070,5 +1166,149 @@ mod tests {
             covered_lines(dir.path(), &source, Language::Java),
             lines(&[4])
         );
+    }
+
+    #[test]
+    fn mu_37_named_reports_are_read_in_the_given_order() {
+        // MU-37: the named LCOV files are read in order, so a later record replaces an earlier one.
+        let dir = TempDir::new().expect("temp dir");
+        let source = write_source(dir.path(), "src/demo/app.py");
+        write(
+            dir.path(),
+            "a/lcov.info",
+            "SF:src/demo/app.py\nDA:1,1\nend_of_record\n",
+        );
+        write(
+            dir.path(),
+            "b/lcov.info",
+            "SF:src/demo/app.py\nDA:1,0\nDA:2,1\nend_of_record\n",
+        );
+        let reports = vec![
+            dir.path().join("a/lcov.info"),
+            dir.path().join("b/lcov.info"),
+        ];
+        assert_eq!(
+            covered_lines_named(&reports, &source, Language::Python),
+            lines(&[2])
+        );
+        let reversed: Vec<PathBuf> = reports.into_iter().rev().collect();
+        assert_eq!(
+            covered_lines_named(&reversed, &source, Language::Python),
+            lines(&[1])
+        );
+    }
+
+    #[test]
+    fn mu_37_named_reports_follow_the_language_rule() {
+        // MU-37: each language reads only its own report type; the others are ignored.
+        let dir = TempDir::new().expect("temp dir");
+        let python = write_source(dir.path(), "src/demo/app.py");
+        let java = write_source(dir.path(), "src/demo/Board.java");
+        let go = write_source(dir.path(), "demo/widget.go");
+        write(
+            dir.path(),
+            "report/lcov.info",
+            "SF:src/demo/app.py\nDA:1,1\nend_of_record\nSF:src/demo/Board.java\nDA:9,1\nend_of_record\n",
+        );
+        write(
+            dir.path(),
+            "report/jacoco.xml",
+            r#"<report name="demo"><package name="demo"><sourcefile name="Board.java">
+<line nr="6" mi="0" ci="1" mb="0" cb="0"/></sourcefile></package></report>"#,
+        );
+        write(
+            dir.path(),
+            "report/coverage.out",
+            "mode: set\ndemo/widget.go:2.1,3.2 1 1\n",
+        );
+        let reports = vec![
+            dir.path().join("report/lcov.info"),
+            dir.path().join("report/jacoco.xml"),
+            dir.path().join("report/coverage.out"),
+        ];
+        assert_eq!(
+            covered_lines_named(&reports, &python, Language::Python),
+            lines(&[1])
+        );
+        assert_eq!(
+            covered_lines_named(&reports, &java, Language::Java),
+            lines(&[6])
+        );
+        assert_eq!(
+            covered_lines_named(&reports, &go, Language::Go),
+            lines(&[2, 3])
+        );
+        // A language with only another type of report has no coverage data.
+        let lcov_only = reports[..1].to_vec();
+        assert_eq!(covered_lines_named(&lcov_only, &java, Language::Java), None);
+        assert_eq!(covered_lines_named(&lcov_only, &go, Language::Go), None);
+    }
+
+    #[test]
+    fn mu_37_missing_or_empty_named_report_gives_no_coverage() {
+        // MU-37: a named file that does not exist or is empty gives no coverage and no error.
+        let dir = TempDir::new().expect("temp dir");
+        let python = write_source(dir.path(), "src/demo/app.py");
+        let java = write_source(dir.path(), "src/demo/Board.java");
+        write(dir.path(), "report/lcov.info", "");
+        write(dir.path(), "report/jacoco.xml", "");
+        let missing = dir.path().join("report/missing/lcov.info");
+        assert_eq!(
+            covered_lines_named(&[missing], &python, Language::Python),
+            None
+        );
+        let empty: Vec<PathBuf> = ["report/lcov.info", "report/jacoco.xml"]
+            .iter()
+            .map(|path| dir.path().join(path))
+            .collect();
+        assert_eq!(covered_lines_named(&empty, &python, Language::Python), None);
+        assert_eq!(covered_lines_named(&empty, &java, Language::Java), None);
+        assert_eq!(covered_lines_named(&[], &python, Language::Python), None);
+    }
+
+    #[test]
+    fn mu_37_malformed_named_go_profile_is_skipped() {
+        // MU-37: a named profile with a malformed segment is skipped whole; another one counts.
+        let dir = TempDir::new().expect("temp dir");
+        let source = write_source(dir.path(), "demo/widget.go");
+        write(
+            dir.path(),
+            "report/broken/coverage.out",
+            "mode: set\ndemo/widget.go:5.1,5.2 1 1\nbroken\n",
+        );
+        write(
+            dir.path(),
+            "report/good/coverage.out",
+            "mode: set\ndemo/widget.go:2.1,2.2 1 1\n",
+        );
+        let reports = vec![
+            dir.path().join("report/broken/coverage.out"),
+            dir.path().join("report/good/coverage.out"),
+        ];
+        assert_eq!(
+            covered_lines_named(&reports, &source, Language::Go),
+            lines(&[2])
+        );
+    }
+
+    #[test]
+    fn mu_37_report_type_comes_from_the_exact_file_name() {
+        // MU-37: only the three exact names name a type; any other name, included `.html`, does not.
+        for (name, want) in [
+            ("lcov.info", Some(ReportType::Lcov)),
+            ("coverage.out", Some(ReportType::Go)),
+            ("jacoco.xml", Some(ReportType::Jacoco)),
+            ("report.txt", None),
+            ("lcov.out", None),
+            ("coverage.xml", None),
+            ("index.html", None),
+        ] {
+            assert_eq!(
+                ReportType::of(Path::new("/tmp/reports").join(name).as_path()),
+                want,
+                "{name}"
+            );
+        }
+        assert_eq!(ReportType::of(Path::new("/")), None);
     }
 }

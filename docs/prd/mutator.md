@@ -41,7 +41,7 @@ mutator makes small changes to the code and runs the tests after each change. A 
 ### 5.1 Command line and files
 
 - MU-1: The port is a Rust binary named `mutator`.
-- MU-2: The port accepts every flag and positional argument of the original, with the same meaning and the same default. It rejects each flag that the original rejects, with the same exit code. Each number value, for example an item of `--lines`, follows the rules of Python `int()` or `float()` as the original does. So `1_0` means 10, `+5` means 5, and a value with spaces around it is accepted. There are three exceptions. `--max-memory-mb` is a flag that the original rejects and the port accepts (MU-25). `--coverage-only` is another such flag (MU-36). `--max-workers` is a flag that both accept, but the port caps it at half the cores and uses that cap as the default (MU-17).
+- MU-2: The port accepts every flag and positional argument of the original, with the same meaning and the same default. It rejects each flag that the original rejects, with the same exit code. Each number value, for example an item of `--lines`, follows the rules of Python `int()` or `float()` as the original does. So `1_0` means 10, `+5` means 5, and a value with spaces around it is accepted. There are four exceptions. `--max-memory-mb` is a flag that the original rejects and the port accepts (MU-25). `--coverage-only` is another such flag (MU-36), and so is `--coverage-report` (MU-37). `--max-workers` is a flag that both accept, but the port caps it at half the cores and uses that cap as the default (MU-17).
 - MU-3: The port returns the same exit code as the original for the same input. The exit code 4 of MU-35 is a deliberate difference.
 - MU-4: The port writes one snapshot for each namespace to `.metrics/mutate/<namespace>.edn`, in the same EDN shape and with the same keys as the original.
 - MU-5: The port detects the language of each file by its extension, the same as the original.
@@ -138,6 +138,17 @@ The original imports code from a crapper checkout for the work in this section. 
   4. After a successful command, mutator prints one absolute path on each line of stdout and nothing else. It lists the report files that a normal run reads for the languages of the selected files, as MU-10 says: JaCoCo reports for Java files, Go profiles for Go files, Cloverage form HTML files and LCOV reports for Clojure files, and LCOV reports for the other languages. The order is fixed: Go profiles, JaCoCo reports, LCOV reports, and then Cloverage form HTML files. It lists only a file that exists and is not empty. It lists each real file once, with the path that comes first in that order. A command that writes no report gives an empty stdout and exit code 0.
   5. `--max-workers`, `--test-command`, and `--lines` have no effect. The option writes no snapshot.
   6. The help text lists the option.
+- MU-37: The port has the option `--coverage-report <path>`. The original does not have it and rejects it as an unknown option. The option names a coverage report that mutator reads instead of a report that it finds or that a command writes. The option can repeat. These rules hold:
+  1. A relative path is relative to the project root, as a path argument is. An absolute path stays as it is. The file can lie in any directory. The discovery rules of MU-10 do not apply to it.
+  2. The file name sets the type. `lcov.info` is an LCOV report, `coverage.out` is a Go profile, and `jacoco.xml` is a JaCoCo report. There is no other way to set the type. A name with a prefix, such as `lcov:<path>`, is not supported. Any other file name, and any path that ends in `.html`, gives exit code 1, the message `Report type is not supported: <path>` with the path as the caller wrote it, and the help text on stderr. Mutator checks the names before it does any other work. It writes no snapshot.
+  3. Mutator reads only the named files, in the order that the caller gave them. It does not sort them. A later LCOV file replaces the record of an earlier file for the same source file. It reads each real file once, and the first path wins. It runs no coverage tool and no coverage command, and it reads no file that it finds by MU-10. A worker gets no copy and no link of a named report.
+  4. A normal run reads JaCoCo reports for Java files, Go profiles for Go files, and LCOV reports for the other languages. The named files follow the same rule, by the language of each selected source file. A named file of a type that the language does not read is ignored.
+  5. A normal run reads the Cloverage form HTML for a Clojure file, and an HTML report is not a supported type. So the same result is not possible. If a selected file is a Clojure file, mutator exits with 1 and writes the message `--coverage-report is not supported for Clojure files` on stderr, before it does any other work. It writes no snapshot. A caller uses another way to get coverage for a Clojure file.
+  6. A named file that does not exist, and a named file that is empty, give no coverage and no error. Mutator skips a Go profile that has a malformed line, as it does for a profile that it finds by MU-10.
+  7. The option cannot be combined with `--coverage-command`, `--use-existing-coverage`, `--no-coverage`, `--coverage-only`, or `--scan`. Each of these gives exit code 1, the message `--coverage-report cannot be combined with <option>`, and the help text on stderr. This message comes before the message of any other conflict.
+  8. The rest of the run is a normal run. Mutator restores the source files, runs the baseline and the mutants, writes the snapshots, and uses the exit codes 0, 2, and 3 of MU-20.
+  9. A run with no `--coverage-report` option is a normal run, because the option has no form for an empty set. A caller that has no report path does not use the option.
+  10. The help text lists the option.
 
 ### 5.4 Upstream fixes
 
@@ -185,7 +196,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 7. AC-7 (MU-19): After a first run, the text of one function changes and the port runs again. The second run reruns only the survivors and the sites in the changed function. A run with `--mutate-all` reruns all sites.
 8. AC-8 (MU-7): On a fixture with a modified, a staged, and an untracked source file, the original and the port, both run with `--changed`, select the same files and write the same snapshots.
 9. AC-9 (MU-10, MU-11): On a Rust fixture on a host without `cargo-llvm-cov`, the port installs it, prints the install on stderr, and writes snapshots with coverage values.
-10. AC-10 (MU-2): A flag that the original rejects is rejected by the port, with the same exit code. The exceptions are `--max-memory-mb` and `--coverage-only`, which the original rejects and the port accepts (MU-25, MU-36).
+10. AC-10 (MU-2): A flag that the original rejects is rejected by the port, with the same exit code. The exceptions are `--max-memory-mb`, `--coverage-only`, and `--coverage-report`, which the original rejects and the port accepts (MU-25, MU-36, MU-37).
 11. AC-11 (Goal 3): The fixtures for Clojure, Java, Go, TypeScript, and Rust pass with the port on a host that has no Python installed and no crapper checkout. The expected results come from an earlier parity run.
 12. AC-12 (MU-PB-4): Each entry in `fixes.toml` has a test that names the entry and passes on the port.
 13. AC-13 (MU-21, MU-NFR-1): On a fixture with a mutant whose test time is within 10% of its timeout, the port runs the mutant a second time with 2 times the timeout. Five runs on this fixture give the same outcome for each mutant and byte-identical snapshots, so the `:tested-at` value stays the same.
@@ -226,6 +237,19 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     7. No file exists below `.metrics/mutate` after a run of this mode. No baseline runs, so a `--test-command` that creates a file does not create it. `--max-workers` and `--test-command` do not change stdout.
     8. `--coverage-only` without `--coverage-command`, and with `--no-coverage`, with `--use-existing-coverage`, and with `--scan`, each give exit code 1, the matching message, and the help text on stderr. The command does not run.
     9. `mutator --help` lists `--coverage-only`.
+35. AC-35 (MU-37): The test file is `tools/mutator/tests/coverage_report.rs`. Each case checks the exit code, stdout, stderr, and the snapshots.
+    1. For an LCOV report, a JaCoCo report, and a Go profile, a run with `--coverage-report <copy>` gives the same exit code, the same stdout, and the same snapshots as a run with `--use-existing-coverage` that finds the report at its normal place. The copy lies in a directory outside the project and keeps the file name.
+    2. With a Python file, only the named LCOV file counts, and a named JaCoCo report and Go profile are ignored. With a Java file, a named LCOV file is ignored and the sites are uncovered.
+    3. Two LCOV files with a record for the source file give two different results when the order of the two options changes. Each result is the result of the last file alone.
+    4. A report at `coverage/lcov.info` in the project is not read when another file is named.
+    5. The names `report.txt`, `lcov.out`, `coverage.xml`, and `index.html` each give exit code 1, the line `Report type is not supported: <path>` on stderr, the help text, an empty stdout, and no snapshot.
+    6. `--coverage-report` with `--coverage-command`, `--use-existing-coverage`, `--no-coverage`, `--coverage-only`, and `--scan` each give exit code 1, the message `--coverage-report cannot be combined with <option>`, and the help text. The coverage command does not run.
+    7. A selected Clojure file gives exit code 1, the message `--coverage-report is not supported for Clojure files`, and no snapshot.
+    8. A missing file and an empty file give no coverage and no error. A malformed Go profile is skipped.
+    9. A file and a symbolic link to it give the same result as the file alone.
+    10. A failed baseline still gives exit code 2, and a surviving mutant still gives exit code 3.
+    11. No coverage tool and no coverage command runs.
+    12. `mutator --help` lists `--coverage-report`.
 
 ## 9. Risks
 
