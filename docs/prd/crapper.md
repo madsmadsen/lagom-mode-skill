@@ -148,7 +148,8 @@ This section holds a difference that does not come from an upstream issue or pul
   5. The option cannot be combined with `--coverage-command`, `--use-existing-coverage`, `--no-coverage`, or `--coverage-only`. Each of these gives exit code 1, the message `--coverage-report cannot be combined with <option>`, and the help text on stderr. This message comes before the message of any other conflict.
   6. A run with no `--coverage-report` option is a normal run, because the option has no form for an empty set. A caller that has no report path does not use the option.
   7. For the same reports, a run with `--coverage-report` gives the same stdout and the same snapshot as a run with `--use-existing-coverage` that finds the reports at their normal places.
-  8. The help text lists the option.
+  8. Crapper matches the `SF:` text of an LCOV record to the path of each source file with the rules of CR-12. It tries the exact spellings of the source path first. They are the relative path, the absolute path, and each of these without a leading `src/`. Then it takes the best suffix match. It does not use the place of the report file. A relative `SF:` path is not resolved against the directory of the report. So a copy of a report in another directory, with the same name, gives the same result. If two keys match equally well, the source file gets no coverage. A caller needs to do nothing to get the result of a normal run.
+  9. The help text lists the option.
 
 ## 6. Non-functional requirements
 
@@ -267,6 +268,20 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     8. A relative path is relative to `--root`.
     9. No coverage tool runs, no line that starts with `+ (` is written, and the project has no `target` directory afterward.
     10. `crapper --help` lists `--coverage-report`.
+50. AC-50 (CR-36, CR-37, CR-38): The test file is `tools/crapper/tests/coverage_only_parity.rs`. It has at least 13 tests, one for each case below. Each case compares a run of `--coverage-only` and of `--coverage-report` with a normal run that uses `--coverage-command`, or it checks the stated output of one run. A comparison checks the exit code and the bytes of `.metrics/crap.edn`. The reports are real LCOV, Go, and JaCoCo files.
+    1. A command that writes an LCOV report, a Go profile, and a JaCoCo report, and a second command that writes three LCOV files in different directories. `--coverage-only` prints the paths in the order Go, JaCoCo, LCOV, and `--coverage-report` with these paths gives the snapshot and the exit code of the normal run.
+    2. A command that exits with 1, with 2, and with 3 gives exit code 4 and the same line `Coverage command failed: exited with code N` in the normal run and in `--coverage-only`.
+    3. A command that kills its own `sh` with `SIGKILL` gives the line `Coverage command failed: killed by signal 9` in both modes.
+    4. A command that cannot start gives `exited with code 127` for a missing program and `could not start:` for a `PATH` with no `sh`, in both modes.
+    5. `--coverage-command ''` gives exit code 1 and `--coverage-command requires a value` in both modes.
+    6. A command that exits with 0 and writes no report gives an empty stdout and exit code 0 in `--coverage-only`.
+    7. A stale `lcov.info` below `target/coverage/` is listed by `--coverage-only`, read by `--coverage-report`, and read by the normal run, with the same snapshot.
+    8. A copy of the listed files in directories outside the project, with the same names and a different directory for each, gives the snapshot and the exit code of the originals.
+    9. A named `.html` report gives exit code 1 and no snapshot.
+    10. Two files with overlapping `SF:` records at different paths give the same result on every run, and the result of a normal run.
+    11. Two paths to one real file give one line in `--coverage-only` with the first path, and the same snapshot in `--coverage-report` as one path.
+    12. The edge cases of `--coverage-only`: no source file, `--lines`, `--threshold`, `--use-existing-coverage`, and `--no-coverage`.
+    13. A malformed Go profile and a malformed JaCoCo report each give exit code 1 and a message that names the file, in the normal run and in `--coverage-report` alike.
 
 ## 9. Risks
 
