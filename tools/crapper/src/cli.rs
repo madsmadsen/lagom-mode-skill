@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
 
 use crate::analyze::analyze_files;
-use crate::coverage::{load_bundle, CoverageBundle};
+use crate::coverage::{load_bundle, report_paths, CoverageBundle};
 use crate::discover::{
     is_test_file, iter_source_files, language_of, CLOJURE_TEST_SUFFIXES, GO_TEST_SUFFIX,
     JS_TEST_SUFFIXES, SKIP_DIRS, TEST_DIRS,
@@ -22,7 +22,7 @@ use crate::metrics::write_metrics;
 use crate::model::Entry;
 use crate::pynum::{python_float, python_int};
 use crate::report::format_report;
-use crate::runners::{run_coverage, CoverageError, COMMAND_FAILED_CODE};
+use crate::runners::{run_coverage, run_coverage_only_command, CoverageError, COMMAND_FAILED_CODE};
 
 /// Full `--help` text. Its skipped-directory and test-pattern lists come from `discover`.
 fn help_text() -> String {
@@ -51,6 +51,8 @@ Options:
   --use-existing-coverage       Read coverage already on disk. Do not rerun tests.
   --coverage-command <cmd>      Run this command instead of the per-language
                                 coverage tools, then read the reports it wrote.
+  --coverage-only               Run --coverage-command, print the paths of the
+                                reports it wrote, one per line, and stop.
   --threshold <number>          Exit 2 when the worst CRAP score is above this.
   --lines <n,n,...>             Score only the functions that contain one of
                                 these source lines. The report, the snapshot,
@@ -119,6 +121,7 @@ pub struct Options {
     pub no_coverage: bool,
     pub use_existing_coverage: bool,
     pub coverage_command: Option<String>,
+    pub coverage_only: bool,
     pub threshold: Option<f64>,
     pub changed: bool,
     pub lines: Option<BTreeSet<u32>>,
@@ -133,6 +136,7 @@ impl Default for Options {
             no_coverage: false,
             use_existing_coverage: false,
             coverage_command: None,
+            coverage_only: false,
             threshold: None,
             changed: false,
             lines: None,
@@ -179,6 +183,7 @@ fn apply_option(options: &mut Options, args: &[String], index: usize) -> Result<
     match arg {
         "--no-coverage" => options.no_coverage = true,
         "--use-existing-coverage" => options.use_existing_coverage = true,
+        "--coverage-only" => options.coverage_only = true,
         "--changed" => options.changed = true,
         "-s" | "--source-root" | "--root" | "--coverage-command" | "--threshold" | "--lines" => {
             let value = take(args, index, arg)?;
@@ -235,6 +240,19 @@ fn parse_lines(raw: &str) -> Result<BTreeSet<u32>, String> {
 }
 
 fn check_conflicts(options: Options) -> Result<Options, String> {
+    if options.coverage_only {
+        if options.coverage_command.is_none() {
+            return Err("--coverage-only requires --coverage-command".to_string());
+        }
+        if options.no_coverage {
+            return Err("--coverage-only cannot be combined with --no-coverage".to_string());
+        }
+        if options.use_existing_coverage {
+            return Err(
+                "--coverage-only cannot be combined with --use-existing-coverage".to_string(),
+            );
+        }
+    }
     if options.no_coverage && options.coverage_command.is_some() {
         return Err("--no-coverage cannot be combined with --coverage-command".to_string());
     }
@@ -490,7 +508,47 @@ fn report(options: &Options, root: &Path, entries: &[Entry]) -> i32 {
     threshold_status(options.threshold, entries)
 }
 
+/// `--coverage-only`: the report paths the command wrote, or the exit code of a failure.
+/// `Ok(None)` means there were no source files, so the command did not run.
+fn coverage_only_paths(options: &Options) -> Result<Option<Vec<PathBuf>>, i32> {
+    let root = resolve(&options.project_root);
+    let files = match select_files(options) {
+        Ok(files) => files,
+        Err(error) => return Err(fail(&error.message)),
+    };
+    if files.is_empty() {
+        eprintln!("No source files. The coverage command did not run.");
+        return Ok(None);
+    }
+    let command = options.coverage_command.as_deref().unwrap_or_default();
+    match run_coverage_only_command(&root, command) {
+        Ok(()) => {}
+        Err(CoverageError::CommandFailed) => return Err(COMMAND_FAILED_CODE),
+        Err(CoverageError::Other(message)) => return Err(fail(&message)),
+    }
+    report_paths(&root)
+        .map(Some)
+        .map_err(|message| fail(&message))
+}
+
+/// `--coverage-only`: run the command, then print the report paths it wrote. Nothing is scored.
+fn coverage_only(options: &Options) -> i32 {
+    match coverage_only_paths(options) {
+        Ok(Some(paths)) => {
+            for path in paths {
+                println!("{}", path.display());
+            }
+            0
+        }
+        Ok(None) => 0,
+        Err(code) => code,
+    }
+}
+
 fn analyze(options: &Options) -> i32 {
+    if options.coverage_only {
+        return coverage_only(options);
+    }
     let root = resolve(&options.project_root);
     match scored_entries(options, &root) {
         Ok(Some(entries)) => report(options, &root, &entries),
@@ -610,6 +668,45 @@ mod tests {
                 exit_code: 1,
             }
         );
+    }
+
+    // CR-37
+    #[test]
+    fn cr_37_coverage_only_requires_a_command_and_rejects_conflicts() {
+        let cases = [
+            (
+                vec!["--coverage-only"],
+                "--coverage-only requires --coverage-command",
+            ),
+            (
+                vec![
+                    "--coverage-only",
+                    "--no-coverage",
+                    "--coverage-command",
+                    "true",
+                ],
+                "--coverage-only cannot be combined with --no-coverage",
+            ),
+            (
+                vec![
+                    "--coverage-only",
+                    "--use-existing-coverage",
+                    "--coverage-command",
+                    "true",
+                ],
+                "--coverage-only cannot be combined with --use-existing-coverage",
+            ),
+        ];
+        for (flags, message) in cases {
+            assert_eq!(
+                parse_args(&args(&flags)),
+                Parsed::Help {
+                    message: format!("{message}\n\n{}", help_text()),
+                    exit_code: 1,
+                },
+                "flags {flags:?}"
+            );
+        }
     }
 
     // CR-2
