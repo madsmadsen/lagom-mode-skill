@@ -231,6 +231,7 @@ changed_behavior = "The port prints `Coverage command failed: exited with code N
 fixture = "tests/coverage_command_failure.rs"
 test = "tests/coverage_command_failure.rs::mu_3_coverage_command_exit_2_exits_4_and_writes_no_snapshot"
 changes_snapshot_keys_or_shape = false
+approved = true
 
 [[fix]]
 id = "coverage-command-killed-by-signal"
@@ -241,6 +242,7 @@ changed_behavior = "The port prints `Coverage command failed: killed by signal N
 fixture = "tests/coverage_command_failure.rs"
 test = "tests/coverage_command_failure.rs::mu_3_coverage_command_killed_by_signal_exits_4"
 changes_snapshot_keys_or_shape = false
+approved = true
 
 [[fix]]
 id = "coverage-command-start-failure"
@@ -251,6 +253,7 @@ changed_behavior = "The port prints `Coverage command failed: could not start: <
 fixture = "tests/coverage_command_failure.rs"
 test = "tests/coverage_command_failure.rs::mu_3_coverage_command_that_cannot_start_exits_4"
 changes_snapshot_keys_or_shape = false
+approved = true
 
 [[fix]]
 id = "coverage-only"
@@ -263,6 +266,7 @@ changed_behavior = "With --coverage-only the tool runs --coverage-command once i
 fixture = "tests/coverage_only.rs"
 test = "tests/coverage_only.rs::mu_36_lcov_report_path_is_stdout_alone"
 changes_snapshot_keys_or_shape = false
+approved = true
 
 [[fix]]
 id = "coverage-report"
@@ -277,3 +281,4 @@ changed_behavior = "With --coverage-report the tool reads only the named reports
 fixture = "tests/coverage_report.rs (project built inline)"
 test = "tests/coverage_report.rs::mu_37_lcov_parity_with_use_existing_coverage"
 changes_snapshot_keys_or_shape = false
+approved = true

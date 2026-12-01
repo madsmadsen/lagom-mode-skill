@@ -625,3 +625,10 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Ran `crapper --threshold 10`, `dryer --threshold 0.8`, and `mutator --max-workers 2` on the lines that the release changed in `src/cli.rs`, `src/cover_run.rs`, `src/coverage.rs`, `src/runner.rs`, and `src/workers.rs`. 23 mutants killed, no survivor, nothing uncovered.
 - Ran the parity runner against the pinned original: 42 runs, 36 pass, 4 accepted differences, 2 fail. The two failures are `flag-help-short` and `flag-help-long`. They name the ids `coverage-command-exit-code`, `coverage-only`, and `coverage-report`, which are not approved, so the runner refuses to accept them. They pass when Mads Madsen approves these entries.
 - Reason: the plan asks for the last gate and parity run before the release note.
+
+## 2026-12-01: approval of the five coverage entries (MU-35, MU-36, MU-37)
+
+- Mads Madsen approved the entries `coverage-command-exit-code`, `coverage-command-killed-by-signal`, `coverage-command-start-failure`, `coverage-only`, and `coverage-report`. Each got `approved = true` in `parity/fixes.toml`.
+- `parity/test_status.py` names the approved ids, so I added the five ids to the set that `test_mu_pb_6_the_real_fixes_toml_has_these_approved_ids` expects.
+- The parity run on a scratch copy against the pinned original: 42 runs, 36 pass, 6 accepted differences, 0 failed. The two help runs are now accepted. Exit code 0.
+- Checks: `cargo test` (all suites), and `python3.12 -m unittest parity.test_status parity.test_pin` in `tools/mutator`.
