@@ -666,3 +666,47 @@ setup = ["mv src/demo/core.clj.txt src/demo/core.clj"]
 requires = []
 covers = []
 fix = "clojure-hidden-forms"
+
+# CR-36: a failed explicit coverage command ends the run with exit code 4
+[[run]]
+id = "fix-coverage-command-exit-code"
+fixture = "coverage-options"
+args = ["--coverage-command", "exit 3"]
+requires = []
+covers = []
+fix = "coverage-command-exit-code"
+
+[[run]]
+id = "fix-coverage-command-killed-by-signal"
+fixture = "coverage-options"
+args = ["--coverage-command", "kill -9 $$"]
+requires = []
+covers = []
+fix = "coverage-command-killed-by-signal"
+
+[[run]]
+id = "fix-coverage-command-start-failure"
+fixture = "coverage-options"
+args = ["--coverage-command", "true"]
+env = ["PATH={project}/no-such-dir"]
+requires = []
+covers = []
+fix = "coverage-command-start-failure"
+
+# CR-37: --coverage-only
+[[run]]
+id = "fix-coverage-only"
+fixture = "coverage-options"
+args = ["--coverage-only", "--coverage-command", "true"]
+requires = []
+covers = []
+fix = "coverage-only"
+
+# CR-38: --coverage-report
+[[run]]
+id = "fix-coverage-report"
+fixture = "coverage-options"
+args = ["--coverage-report", "target/coverage/python/lcov.info"]
+requires = []
+covers = []
+fix = "coverage-report"

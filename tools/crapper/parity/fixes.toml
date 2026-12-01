@@ -128,3 +128,38 @@ description = "Difference from the original, not from an upstream issue (CR-34).
 behavior = "The port gives no row to a letfn binding, a named fn form, or an inner defn form that sits in a hidden form of a top-level defn. A quote hides the next form, a list, a vector, a map, or a set, with or without white space between them. The hidden form stays part of the text of the function around it, so its decision points still count for that function. Other forms next to a hidden form are entries as before (CR-31)."
 fixture = "clojure-hidden-forms"
 approved_by = "Mads Madsen"
+
+[[fix]]
+id = "coverage-command-exit-code"
+description = "Difference from the original, not from an upstream issue (CR-36). When the explicit --coverage-command ends with an exit code that is not 0, the original prints a warning and goes on with an empty coverage bundle."
+behavior = "The port prints the line `Coverage command failed: exited with code N` on stderr as the first line after the command ends. It reads no report, prints no table, writes no snapshot, and exits with code 4. The check of --threshold does not run. The original prints `Coverage command exited N. Reports already on disk will not be read.`, scores every function with 0% coverage, writes the snapshot, and exits with 0, or with 2 when --threshold is exceeded."
+fixture = "coverage-options"
+approved_by = "Mads Madsen"
+
+[[fix]]
+id = "coverage-command-killed-by-signal"
+description = "Difference from the original, not from an upstream issue (CR-36). When the sh process of the explicit --coverage-command ends by a signal, the original gives a negative exit code and goes on."
+behavior = "The port prints the line `Coverage command failed: killed by signal N` on stderr, writes no table and no snapshot, and exits with code 4. The original prints `Coverage command exited -N.` and goes on with an empty coverage bundle. A child of the command that dies from a signal is a different case: sh then ends with the exit code 128 plus N, and the line reads `exited with code 137` for SIGKILL."
+fixture = "coverage-options"
+approved_by = "Mads Madsen"
+
+[[fix]]
+id = "coverage-command-start-failure"
+description = "Difference from the original, not from an upstream issue (CR-36). When the shell of the explicit --coverage-command cannot start, the original gives exit code 127 and goes on."
+behavior = "The port prints the line `Coverage command failed: could not start: <system error>` on stderr, writes no table and no snapshot, and exits with code 4. The original prints a start warning and `Coverage command exited 127.`, and goes on with an empty coverage bundle."
+fixture = "coverage-options"
+approved_by = "Mads Madsen"
+
+[[fix]]
+id = "coverage-only"
+description = "Difference from the original, not from an upstream issue (CR-37). The original has no option that runs the coverage command and stops."
+behavior = "The port accepts --coverage-only with --coverage-command. It runs the command once, sends its stdout to stderr, prints the absolute path of each non-empty report that a normal run reads (Go, JaCoCo, LCOV, Cloverage HTML, each real file once), writes no snapshot, and exits with 0. With no source file it does not run the command and writes a note on stderr. A failed command gives exit code 4. The original rejects the option as unknown and exits with 1."
+fixture = "coverage-options"
+approved_by = "Mads Madsen"
+
+[[fix]]
+id = "coverage-report"
+description = "Difference from the original, not from an upstream issue (CR-38). The original has no option that names the coverage reports to read."
+behavior = "The port accepts --coverage-report <path>, repeated. The file name sets the type (lcov.info, coverage.out, jacoco.xml). Any other name, and any .html path, gives exit code 1 and the message `Report type is not supported: <path>`. The port reads only the named files, in the given order, and runs no coverage tool and no coverage command. It cannot be combined with --coverage-command, --use-existing-coverage, --no-coverage, or --coverage-only. The original rejects the option as unknown and exits with 1."
+fixture = "coverage-options"
+approved_by = "Mads Madsen"
