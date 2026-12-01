@@ -251,3 +251,15 @@ changed_behavior = "The port prints `Coverage command failed: could not start: <
 fixture = "tests/coverage_command_failure.rs"
 test = "tests/coverage_command_failure.rs::mu_3_coverage_command_that_cannot_start_exits_4"
 changes_snapshot_keys_or_shape = false
+
+[[fix]]
+id = "coverage-only"
+requirement = "MU-36"
+description = """Difference from the original, not from an upstream issue (MU-36). The original has no
+--coverage-only flag: a caller that supplies an explicit --coverage-command cannot ask the tool to
+run that command and name the reports it wrote without also running the tests and mutants. The port
+adds --coverage-only, which runs the command once, prints the report paths, and stops."""
+changed_behavior = "With --coverage-only the tool runs --coverage-command once in the project root, sends the command's stdout to its stderr, prints the paths of the reports it wrote one per line on stdout, writes no snapshot, runs no baseline, and exits 0. A failed command prints why and exits 4. The flag requires --coverage-command and rejects --no-coverage, --use-existing-coverage, and --scan. The help text lists it."
+fixture = "tests/coverage_only.rs"
+test = "tests/coverage_only.rs::mu_36_lcov_report_path_is_stdout_alone"
+changes_snapshot_keys_or_shape = false
