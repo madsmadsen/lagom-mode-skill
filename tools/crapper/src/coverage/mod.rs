@@ -105,15 +105,20 @@ pub fn load_bundle(root: &Path) -> Result<CoverageBundle, String> {
     })
 }
 
-fn merge_lcov(root: &Path) -> Result<Keyed<FileCoverage>, String> {
-    let mut merged: Keyed<FileCoverage> = Keyed::default();
+/// The LCOV reports to merge: `target/coverage` first, then `coverage`.
+fn lcov_paths(root: &Path) -> Vec<PathBuf> {
     let mut lcov_files = find_named(&root.join("target").join("coverage"), &|name| {
         name == "lcov.info"
     });
     lcov_files.extend(find_named(&root.join("coverage"), &|name| {
         name == "lcov.info"
     }));
-    for (_, text) in merge_texts(&lcov_files)? {
+    lcov_files
+}
+
+fn merge_lcov(root: &Path) -> Result<Keyed<FileCoverage>, String> {
+    let mut merged: Keyed<FileCoverage> = Keyed::default();
+    for (_, text) in merge_texts(&lcov_paths(root))? {
         for (key, record) in parse_lcov(&text) {
             merged.insert(key, record);
         }
@@ -121,14 +126,30 @@ fn merge_lcov(root: &Path) -> Result<Keyed<FileCoverage>, String> {
     Ok(merged)
 }
 
+/// The Cloverage report HTML below `target/coverage` that holds form counts, with its text.
+fn form_html_sources(root: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    let coverage_dir = root.join("target").join("coverage");
+    let mut sources = Vec::new();
+    for html_path in find_named(&coverage_dir, &|name| name.ends_with(".html")) {
+        if let Some(text) = read_text(&html_path)?.filter(|text| text.contains("forms covered")) {
+            sources.push((html_path, text));
+        }
+    }
+    Ok(sources)
+}
+
+/// The files that `form_html_sources` selects.
+fn form_html_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
+    Ok(form_html_sources(root)?
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect())
+}
+
 fn merge_forms(root: &Path) -> Result<Keyed<LineHits>, String> {
     let coverage_dir = root.join("target").join("coverage");
     let mut found: Keyed<LineHits> = Keyed::default();
-    for html_path in find_named(&coverage_dir, &|name| name.ends_with(".html")) {
-        let text = match read_text(&html_path)? {
-            Some(text) if text.contains("forms covered") => text,
-            _ => continue,
-        };
+    for (html_path, text) in form_html_sources(root)? {
         let Ok(relative) = html_path.strip_prefix(&coverage_dir) else {
             continue;
         };
@@ -141,15 +162,28 @@ fn merge_forms(root: &Path) -> Result<Keyed<LineHits>, String> {
     Ok(found)
 }
 
+/// The `known` report locations, then one report per project module below `root`.
+fn known_and_module_reports(root: &Path, mut known: Vec<PathBuf>, tail: &str) -> Vec<PathBuf> {
+    known.extend(project_reports(root, tail));
+    known
+}
+
+/// The Go profiles to merge: the known locations, then one per project module.
+fn go_paths(root: &Path) -> Vec<PathBuf> {
+    known_and_module_reports(
+        root,
+        vec![
+            root.join("target/coverage/coverage.out"),
+            root.join("target/coverage/go/coverage.out"),
+            root.join("coverage.out"),
+        ],
+        "target/coverage/go/coverage.out",
+    )
+}
+
 fn merge_go(root: &Path) -> Result<Keyed<Vec<GoSegment>>, String> {
     let mut merged: Keyed<Vec<GoSegment>> = Keyed::default();
-    let mut go_files = vec![
-        root.join("target/coverage/coverage.out"),
-        root.join("target/coverage/go/coverage.out"),
-        root.join("coverage.out"),
-    ];
-    go_files.extend(project_reports(root, "target/coverage/go/coverage.out"));
-    for (path, text) in merge_texts(&go_files)? {
+    for (path, text) in merge_texts(&go_paths(root))? {
         let profile =
             parse_go_profile(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         for (key, segments) in profile {
@@ -159,11 +193,18 @@ fn merge_go(root: &Path) -> Result<Keyed<Vec<GoSegment>>, String> {
     Ok(merged)
 }
 
+/// The JaCoCo reports to merge: the known location, then one per project module.
+fn jacoco_paths(root: &Path) -> Vec<PathBuf> {
+    known_and_module_reports(
+        root,
+        vec![root.join("target/site/jacoco/jacoco.xml")],
+        "target/site/jacoco/jacoco.xml",
+    )
+}
+
 fn merge_jacoco(root: &Path) -> Result<Keyed<Vec<JacocoMethod>>, String> {
     let mut merged: Keyed<Vec<JacocoMethod>> = Keyed::default();
-    let mut jacoco_files = vec![root.join("target/site/jacoco/jacoco.xml")];
-    jacoco_files.extend(project_reports(root, "target/site/jacoco/jacoco.xml"));
-    for (path, text) in merge_texts(&jacoco_files)? {
+    for (path, text) in merge_texts(&jacoco_paths(root))? {
         let index =
             parse_jacoco_index(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         for (key, methods) in index {
@@ -173,19 +214,42 @@ fn merge_jacoco(root: &Path) -> Result<Keyed<Vec<JacocoMethod>>, String> {
     Ok(merged)
 }
 
+/// Each distinct file, by resolved path, with the first occurrence of a path kept.
+fn distinct_files(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    paths
+        .iter()
+        .filter(|path| seen.insert(resolve(path)))
+        .cloned()
+        .collect()
+}
+
 /// Python `_merge_texts`: read each distinct file (by resolved path, first wins) that is non-empty.
 fn merge_texts(paths: &[PathBuf]) -> Result<Vec<(PathBuf, String)>, String> {
-    let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut texts = Vec::new();
-    for path in paths {
-        if !seen.insert(resolve(path)) {
-            continue;
-        }
-        if let Some(text) = read_text(path)?.filter(|text| !text.is_empty()) {
-            texts.push((path.clone(), text));
+    for path in distinct_files(paths) {
+        if let Some(text) = read_text(&path)?.filter(|text| !text.is_empty()) {
+            texts.push((path, text));
         }
     }
     Ok(texts)
+}
+
+/// The report files that a coverage run wrote, in merge order: Go, JaCoCo, LCOV, then form HTML.
+/// Each real file appears once (first path wins), and an empty file is no report.
+pub fn report_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut paths = go_paths(root);
+    paths.extend(jacoco_paths(root));
+    paths.extend(lcov_paths(root));
+    paths.extend(form_html_paths(root)?);
+    Ok(distinct_files(&paths)
+        .into_iter()
+        .filter(|path| is_non_empty_file(path))
+        .collect())
+}
+
+fn is_non_empty_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
 }
 
 fn read_text(path: &Path) -> Result<Option<String>, String> {

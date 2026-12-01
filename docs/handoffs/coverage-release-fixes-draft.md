@@ -44,3 +44,15 @@ fixture = "python"
 ```
 
 Run `fix-coverage-command-start-failure`: `PATH` set to a directory with no `sh`, and `--coverage-command true`. The parity fixture format must set `PATH` for the run (`run_env` in `tests/recorded.rs`). Test property: the exit code is 4. The recorded output of the original has exit code 0.
+
+## Entry 4: the option `--coverage-only`
+
+```toml
+[[fix]]
+id = "coverage-only"
+description = "Difference from the original, not from an upstream issue (CR-37). The original has no option that runs the coverage command and stops."
+behavior = "The port accepts --coverage-only with --coverage-command. It runs the command once, sends its stdout to stderr, prints the absolute path of each non-empty report that a normal run reads (Go, JaCoCo, LCOV, Cloverage HTML, each real file once), writes no snapshot, and exits with 0. With no source file it does not run the command and writes a note on stderr. A failed command gives exit code 4. The original rejects the option as unknown and exits with 1."
+fixture = "python"
+```
+
+Run `fix-coverage-only`: `--coverage-only --coverage-command true` on the fixture `python`. Test property: the exit code is 0 and stdout is empty. The recorded output of the original has exit code 1 and the help text on stderr.

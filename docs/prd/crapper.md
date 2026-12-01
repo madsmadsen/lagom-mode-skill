@@ -28,7 +28,7 @@ crapper gives a CRAP score to each function, so that a human or an agent can fin
 
 ## 4. Non-goals
 
-1. The port does not add languages or metrics. It adds one flag that the original does not have: `--lines` (CR-26).
+1. The port does not add languages or metrics. It adds two options that the original does not have: `--lines` (CR-26) and `--coverage-only` (CR-37).
 2. The port does not change the formula or the threshold logic of the original. A bug fix is not a change of formula. A fixes.toml entry is not a change of formula.
 3. Mads Madsen says that the port is published in a public repository on GitHub. This document does not check that. The port is not published to crates.io.
 4. The port does not support Windows.
@@ -133,6 +133,13 @@ This section holds a difference that does not come from an upstream issue or pul
   3. `could not start: <system error>`, when the port cannot start `sh`. An example is a `PATH` that has no `sh`.
 
   After the line, the port reads no report, prints no table, writes no snapshot, and exits with 4. The check of `--threshold` does not run. No other path of crapper exits with 4, and the exit codes of the Git calls do not change. The runs of `--use-existing-coverage` and `--no-coverage` do not run the command, so a failing command gives no failure there. `--coverage-command` with an empty value or with a value that starts with `-` stays a usage error (CR-2) with exit code 1 and the message `--coverage-command requires a value`. The help text lists the code 4 in a block "Exit codes". The default coverage tools of each language do not use this rule. Their failures stay a warning (CR-13).
+- CR-37: The port has the option `--coverage-only`. The original does not have it and rejects it as an unknown option. The option runs the explicit coverage command and prints the paths of the reports. It does not score a function, and it writes no snapshot. These rules hold:
+  1. The option needs `--coverage-command`. Without it, crapper exits with 1 and the message `--coverage-only requires --coverage-command`. The option cannot be combined with `--no-coverage` or with `--use-existing-coverage`. Each of these gives exit code 1, the message `--coverage-only cannot be combined with <option>`, and the help text on stderr.
+  2. Crapper selects the source files as in a normal run. `--changed`, the paths, and the filters all have their effect. If no source file is selected, crapper does not run the command. It writes nothing on stdout, writes the note `No source files. The coverage command did not run.` on stderr, and exits with 0. A caller can tell this case from an empty set of reports by the note on stderr.
+  3. Otherwise crapper runs the command once with `sh -c` in the project root, as CR-36 says. The command has no time limit, and a hung command hangs crapper. The stdout of the command goes to stderr, so that stdout holds only report paths. A failure ends the run with the exit code 4 and the line of CR-36.
+  4. After a successful command, crapper prints one absolute path on each line of stdout and nothing else. It lists each report file that CR-12 reads, in this order: Go profiles, JaCoCo reports, LCOV reports, and Cloverage form HTML files. It lists only a file that exists and is not empty. It lists each real file once, with the path that comes first in that order. A command that writes no report gives an empty stdout and exit code 0.
+  5. `--lines` and `--threshold` have no effect. The option writes no snapshot.
+  6. The help text lists the option.
 
 ## 6. Non-functional requirements
 
@@ -144,7 +151,7 @@ This section holds a difference that does not come from an upstream issue or pul
 
 ## 7. Parity and bug fixes
 
-The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has eleven deliberate differences that are not bug fixes:
+The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has twelve deliberate differences that are not bug fixes:
 
 - CR-25 leaves out Rust test code.
 - CR-26 adds the option `--lines`.
@@ -157,6 +164,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 - CR-33 makes each named Go function literal inside a function its own entry.
 - CR-34 hides the functions in quoted, commented, and discarded Clojure forms.
 - CR-36 stops the run with exit code 4 when the coverage command fails.
+- CR-37 adds the option `--coverage-only`.
 
 - CR-PB-1: `tools/crapper/parity/upstream.toml` records the pinned commit of the original and the exact versions of `tree-sitter`, `tree-sitter-language-pack`, and each other Python dependency of the original. The parity runner installs these versions.
 - CR-PB-2: A change of the pinned commit needs a passing parity run, as AC-1 defines a pass. The parity runner writes `tools/crapper/parity/last-run.toml` with the commit and the result.
@@ -229,6 +237,15 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     6. With `--use-existing-coverage` and the command `touch RAN; exit 3`, the command does not run, the file `RAN` does not exist, and the exit code is 0.
     7. The value `''` and the value `-x` for `--coverage-command` each give exit code 1 and the message `--coverage-command requires a value` (CR-2).
     8. `crapper --help` lists the exit code 4 in the block "Exit codes".
+48. AC-48 (CR-37): The test file is `tools/crapper/tests/coverage_only.rs`. A project has one Python source file `src/app.py`. Each case checks the exit code, stdout, stderr, and the snapshot.
+    1. A command that writes a Go profile at `target/coverage/go/coverage.out`, a JaCoCo report at `target/site/jacoco/jacoco.xml`, and an LCOV report at `coverage/lcov.info` gives three absolute paths on stdout, one on each line, in the order Go, JaCoCo, LCOV, and exit code 0.
+    2. The command `echo from-command; true` writes `from-command` on stderr and not on stdout.
+    3. The command `exit 3` gives exit code 4, an empty stdout, and the line `Coverage command failed: exited with code 3`. The command `kill -9 $$` gives the line `Coverage command failed: killed by signal 9`.
+    4. A project with no source file and the command `touch RAN; exit 3` gives exit code 0, an empty stdout, the line `No source files. The coverage command did not run.` on stderr, and no file `RAN`. `--changed` in a Git project with no change gives the same result.
+    5. An empty report and a missing report are not listed. A report that an earlier run left, with a command that does not touch it, is listed. Two paths to one real file give one line, with the path that comes first in the order of CR-12.
+    6. No `.metrics/crap.edn` exists after any run of this mode. `--lines` and `--threshold` do not change stdout.
+    7. `--coverage-only` without `--coverage-command`, and with `--no-coverage`, and with `--use-existing-coverage`, each give exit code 1, the matching message, and the help text on stderr. The command does not run.
+    8. `crapper --help` lists `--coverage-only`.
 
 ## 9. Risks
 

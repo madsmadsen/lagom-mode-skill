@@ -16,9 +16,10 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::os::fd::AsFd;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 
 use crate::discover::language_of;
 
@@ -401,9 +402,24 @@ fn prepare_profile(profile: &Path) {
 }
 
 fn run_explicit_command(root: &Path, text: &str) -> Result<(), CoverageError> {
+    run_explicit(root, text, false)
+}
+
+/// Run the user's command for `--coverage-only`. The checks and failure line are the same,
+/// but the child's stdout goes to this tool's stderr, so stdout carries only report paths.
+pub fn run_coverage_only_command(root: &Path, text: &str) -> Result<(), CoverageError> {
+    run_explicit(&resolved(root), text, true)
+}
+
+fn run_explicit(root: &Path, text: &str, stdout_to_stderr: bool) -> Result<(), CoverageError> {
     let cmd = Cmd::Shell(text.to_string());
     warn(&format!("+ ({}) {}", root.display(), show(&cmd)));
-    let result = spawn(&cmd).current_dir(root).status();
+    let mut child = spawn(&cmd);
+    child.current_dir(root);
+    if stdout_to_stderr {
+        child.stdout(stderr_copy());
+    }
+    let result = child.status();
     match result {
         Ok(status) if status.success() => Ok(()),
         other => {
@@ -414,6 +430,14 @@ fn run_explicit_command(root: &Path, text: &str) -> Result<(), CoverageError> {
             Err(CoverageError::CommandFailed)
         }
     }
+}
+
+/// A `Stdio` that writes where this tool's stderr writes.
+fn stderr_copy() -> Stdio {
+    io::stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .map_or_else(|_| Stdio::inherit(), Stdio::from)
 }
 
 /// Where an explicit coverage command went wrong, as the failure line says it.

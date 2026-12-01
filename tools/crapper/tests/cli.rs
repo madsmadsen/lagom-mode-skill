@@ -601,6 +601,30 @@ fn cr_13_cr_3_successful_coverage_command_reads_reports() {
     assert!(row.contains("100.0%"), "row was: {row}");
 }
 
+// CR-36, CR-13
+#[test]
+fn cr_36_normal_run_passes_the_command_stdout_through() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(root, "src/app.py", CHOOSE_SOURCE);
+    write_lcov(root, &lcov_record("src/app.py", 6, 1));
+
+    let output = crapper_in(root, &["--coverage-command", "echo from-command"]);
+    assert_eq!(exit_code(&output), 0, "stderr was: {}", stderr(&output));
+    assert!(
+        stdout(&output).contains("from-command"),
+        "stdout did not carry the command output: {:?}",
+        stdout(&output)
+    );
+    let err = stderr(&output);
+    // The command echo names the command, so skip it: only the child output is a leak.
+    let leaked = err
+        .lines()
+        .filter(|line| !line.starts_with("+ ("))
+        .any(|line| line.contains("from-command"));
+    assert!(!leaked, "stderr carried the command output: {err:?}");
+}
+
 // CR-13, CR-3
 #[test]
 fn cr_13_cr_3_successful_coverage_command_without_reports_exits_0() {

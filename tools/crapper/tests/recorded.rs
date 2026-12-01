@@ -169,9 +169,11 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
 /// Help blocks that only the port has. The replay leaves them out before it compares
 /// with the recorded help of the original:
 /// - the `--lines` option (CR-26); the original has no such option.
+/// - the `--coverage-only` option (CR-37); the original has no such option.
 /// - the exit codes block (CR-3, CR-13); the original does not document its codes.
-const PORT_ONLY_HELP: [&[u8]; 2] = [
+const PORT_ONLY_HELP: [&[u8]; 3] = [
     b"  --lines <n,n,...>             Score only the functions that contain one of\n                                these source lines. The report, the snapshot,\n                                and --threshold see only those functions.\n",
+    b"  --coverage-only               Run --coverage-command, print the paths of the\n                                reports it wrote, one per line, and stop.\n",
     b"Exit codes:\n  0  success\n  1  usage error or another failure\n  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n\n",
 ];
 
