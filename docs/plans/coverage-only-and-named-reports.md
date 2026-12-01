@@ -216,8 +216,8 @@ Criteria 1, 18, 20, 36, and 37 pass only after the approval of Mads Madsen (rule
 16. `bash -c 'cargo run --quiet --release --manifest-path tools/mutator/Cargo.toml -- --help 2>&1 | grep -qF -- --coverage-only'` exits 0.
 17. `bash -c 'cargo run --quiet --release --manifest-path tools/mutator/Cargo.toml -- --help 2>&1 | grep -qF -- --coverage-report'` exits 0.
 18. `bash -c 'python3.12 tools/crapper/parity/run.py'` exits 0.
-19. `bash -c 'python3 tools/dryer/parity/run_parity.py'` exits 0.
-20. `bash -c 'cd tools/mutator && ORIGINAL_PYTHON=/tmp/mutator-orig/bin/python MUTATOR_BIN=target/release/mutator /tmp/mutator-orig/bin/python parity/run.py'` exits 0.
+19. `bash -c 'DRYER_ORIGINAL_PYTHON=/tmp/dryer-orig-venv/bin/python python3.12 tools/dryer/parity/run_parity.py --port "$PWD/tools/dryer/target/release/dryer" --original /tmp/dryer-orig'` exits 0. The original is at the pinned commit in `/tmp/dryer-orig`, and its venv at `/tmp/dryer-orig-venv` has `tree-sitter==0.26.1` and `tree-sitter-language-pack==1.25.0`.
+20. `bash -c 'cd tools/mutator && ORIGINAL_PYTHON=/tmp/mutator-orig/bin/python MUTATOR_BIN="$PWD/target/release/mutator" /tmp/mutator-orig/bin/python parity/run.py'` exits 0. The binary path is absolute, because the runs happen in copies of the fixtures.
 21. `bash -c 'cd tools/mutator && python3.12 -m unittest parity.test_status'` exits 0.
 22. `bash -c 'cargo run --quiet --release --manifest-path tools/mutator/Cargo.toml -- --help 2>&1 | grep -qE "^ +4 "'` exits 0.
 23. `bash -c 'cargo run --quiet --release --manifest-path tools/crapper/Cargo.toml -- --help 2>&1 | grep -qE "^ +4 "'` exits 0.

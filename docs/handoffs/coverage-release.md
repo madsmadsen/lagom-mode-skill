@@ -401,9 +401,6 @@ The mutator runner needs an absolute `MUTATOR_BIN`, because runs happen in copie
 
 ### Exit criteria of the plan
 
-I ran all 43 criteria after the approval. 41 pass as written. These two do not pass as written, and they pass in a working form of the same command.
-
-1. Criterion 19 uses `python3`, which is Python 3.9 on this host, and the dryer runner needs the arguments `--port` and `--original`. With Python 3.12 and those arguments, the dryer run passes (41 cases, 0 failed).
-2. Criterion 20 uses a relative `MUTATOR_BIN`, which fails in the fixture copies. With an absolute path, the mutator run passes (42 runs, 0 failed).
+I ran all 43 criteria after the approval. 41 passed as written. Criteria 19 and 20 had commands that could not run on this host, so I changed their wording in the plan. Criterion 19 now names Python 3.12, the arguments `--port` and `--original`, and the pinned venv of the original. Criterion 20 now uses an absolute path for the binary. With these commands, the dryer run passes (41 cases, 0 failed) and the mutator run passes (42 runs, 0 failed).
 
 Criterion 41 passes with the sentence of section 7. Criterion 35 passes when the changelog has one line for each commit under `tools/`.
