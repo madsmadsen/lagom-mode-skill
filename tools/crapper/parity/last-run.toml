@@ -1,5 +1,5 @@
 commit = "6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d"
 result = "pass"
-runs = 66
+runs = 71
 skipped = ["cr13-python"]
-diffs = ["fix-vitest-package-manager", "fix-vitest-npm-lockfile", "fix-vitest-untrusted-install", "fix-git-env", "fix-ts-shapes", "fix-python-routes", "fix-jacoco-doctype-subset", "fix-rust-test-code", "fix-lines-option", "fix-javascript-language-label", "fix-python-nested-functions", "fix-rust-nested-functions", "fix-go-nested-functions", "fix-ts-nested-functions", "fix-java-nested-functions", "fix-clojure-nested-functions", "fix-clojure-hidden-forms"]
+diffs = ["fix-vitest-package-manager", "fix-vitest-npm-lockfile", "fix-vitest-untrusted-install", "fix-git-env", "fix-ts-shapes", "fix-python-routes", "fix-jacoco-doctype-subset", "fix-rust-test-code", "fix-lines-option", "fix-javascript-language-label", "fix-python-nested-functions", "fix-rust-nested-functions", "fix-go-nested-functions", "fix-ts-nested-functions", "fix-java-nested-functions", "fix-clojure-nested-functions", "fix-clojure-hidden-forms", "fix-coverage-command-exit-code", "fix-coverage-command-killed-by-signal", "fix-coverage-command-start-failure", "fix-coverage-only", "fix-coverage-report"]

@@ -1,0 +1,9 @@
+CRAP Report
+===========
+Languages: python
+
+Function                       Namespace                             CC    Cov%     CRAP
+----------------------------------------------------------------------------------------
+discount                       pricing                                4   0.0%     20.0
+clamp                          util                                   3   0.0%     12.0
+label                          pricing                                2   0.0%      6.0

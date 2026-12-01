@@ -608,3 +608,13 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Ran `crapper --threshold 10`, `dryer --threshold 0.8`, and `mutator --max-workers 2` on the lines that the release changed in `src/cli.rs`, `src/runners/mod.rs`, and `src/coverage/mod.rs`. No finding. The first mutator run on `src/coverage/` reported every site as uncovered, because mutator does not link a directory named `coverage` into a worker. I ran it again on a scratch copy where the directory is called `src/cov`. It killed 4 mutants with no survivor.
 - Ran the parity runner against the pinned original: 66 runs, 48 pass, 17 accepted differences, 1 skipped (`cr13-python`, no `coverage` tool on this host), 0 failed. It changed no file.
 - Reason: the plan asks for the last gate and parity run before the release note. The five new `fixes.toml` entries stay drafts until Mads Madsen approves them.
+
+## 2026-12-01: five approved fixes for the coverage release (CR-36, CR-37, CR-38)
+
+- Mads Madsen approved the five drafts of `docs/handoffs/coverage-release-fixes-draft.md`. I added them to `parity/fixes.toml` with `approved_by = "Mads Madsen"`: `coverage-command-exit-code`, `coverage-command-killed-by-signal`, `coverage-command-start-failure`, `coverage-only`, and `coverage-report`.
+- The five entries share one new fixture, `parity/fixtures/coverage-options`, a copy of `python`. The runner exempts a difference by fixture name, so a copy keeps the exemption away from the normal runs on `python`. The `target/` folder of the fixture needs `git add -f`, like the other fixtures.
+- Added the five runs `fix-coverage-*` to `parity/coverage.toml`. The run of the start failure sets `PATH={project}/no-such-dir`, so no `sh` is found.
+- Recorded the five outputs of the original with `parity/run.py --record --only <five ids>` in a scratch copy under `/tmp`, then copied only the five new folders into `parity/recorded/`. The original exits with 0 for the three command cases and with 1 for the two options.
+- Added five tests to `tests/fixes.rs`, one for each entry. Each test fails on the recording of the original and passes on the port. `Outcome` has a new field `stderr`, because the failure line is on stderr. The test of `--coverage-only` expects exactly one line, the path of the report of the fixture. The draft expected an empty stdout, which is wrong for a fixture that holds a report.
+- The full parity run on a scratch copy: 71 runs, 48 pass, 1 skipped (`cr13-python`), 22 accepted differences, 0 failed. `--check-meta` prints `meta ok`. The runner rewrote `parity/last-run.toml` with 71 runs.
+- Checks: `cargo test` (562 tests), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.

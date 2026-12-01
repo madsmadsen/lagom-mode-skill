@@ -25,6 +25,7 @@ use std::process::Command;
 struct Outcome {
     code: i32,
     stdout: String,
+    stderr: String,
 }
 
 fn parity_dir() -> PathBuf {
@@ -115,6 +116,7 @@ fn produced(fix: &str) -> Outcome {
     Outcome {
         code: done.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&done.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&done.stderr).into_owned(),
     }
 }
 
@@ -124,6 +126,7 @@ fn recorded(fix: &str) -> Outcome {
     Outcome {
         code: code.trim().parse().expect("exit.txt holds a number"),
         stdout: fs::read_to_string(dir.join("stdout.txt")).expect("recorded stdout.txt"),
+        stderr: String::new(),
     }
 }
 
@@ -202,6 +205,7 @@ fn assert_fixture_install(fixture: &str, command: &str) {
     let outcome = Outcome {
         code: done.status.code().unwrap_or(-1),
         stdout: String::from_utf8_lossy(&done.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&done.stderr).into_owned(),
     };
     assert!(
         has_coverage(&outcome, "big", "100.0%"),
@@ -439,5 +443,61 @@ fn fix_javascript_language_label_names_javascript_for_js_files() {
                 .stdout
                 .lines()
                 .any(|line| line == "Languages: javascript")
+    });
+}
+
+// fix: coverage-command-exit-code (CR-36, AC-47). A coverage command that exits with 3 ends the run with exit 4 and no report.
+#[test]
+fn fix_coverage_command_exit_code_ends_the_run_with_exit_4() {
+    check("coverage-command-exit-code", |out| {
+        out.code == 4
+            && out.stdout.is_empty()
+            && out
+                .stderr
+                .lines()
+                .any(|line| line == "Coverage command failed: exited with code 3")
+    });
+}
+
+// fix: coverage-command-killed-by-signal (CR-36, AC-47). A coverage command killed by signal 9 ends the run with exit 4.
+#[test]
+fn fix_coverage_command_killed_by_signal_ends_the_run_with_exit_4() {
+    check("coverage-command-killed-by-signal", |out| {
+        out.code == 4
+            && out
+                .stderr
+                .contains("Coverage command failed: killed by signal 9")
+    });
+}
+
+// fix: coverage-command-start-failure (CR-36, AC-47). A coverage command that cannot start ends the run with exit 4.
+#[test]
+fn fix_coverage_command_start_failure_ends_the_run_with_exit_4() {
+    check("coverage-command-start-failure", |out| {
+        out.code == 4
+            && out
+                .stderr
+                .contains("Coverage command failed: could not start: ")
+    });
+}
+
+// fix: coverage-only (CR-37, AC-48). --coverage-only runs the coverage command and prints only the path of the report, with no table.
+#[test]
+fn fix_coverage_only_runs_the_command_and_prints_no_table() {
+    check("coverage-only", |out| {
+        out.code == 0
+            && out.stdout.lines().count() == 1
+            && out
+                .stdout
+                .trim_end()
+                .ends_with("target/coverage/python/lcov.info")
+    });
+}
+
+// fix: coverage-report (CR-38, AC-49). --coverage-report reads the named report, so discount gets a row.
+#[test]
+fn fix_coverage_report_reads_the_named_report() {
+    check("coverage-report", |out| {
+        out.code == 0 && row_of(out, "discount").is_some()
     });
 }
