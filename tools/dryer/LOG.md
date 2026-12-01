@@ -465,3 +465,9 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 
 - Ran `parity/run_parity.py` with the original at `66ff6d2` in a venv with `tree-sitter==0.26.1` and `tree-sitter-language-pack==1.25.0`. Result: 41 cases, 0 failed, 11 accepted, 0 awaiting approval.
 - A first run with the newest grammar bundle (`tree-sitter-language-pack 1.28.0`) failed `default-java`, `source-root-*` and `rust-test-code-fix`. The base commit fails the same way, so the cause is the grammar version and not the nested-function work. The pinned versions fix it.
+
+## 2026-12-01: parity run for the coverage release
+
+- Plan step 12. Ran `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo fmt --check` on a clean worktree of the release commit. All passed. Dryer has no source change in this release.
+- Ran the parity runner against the pinned original with `tree-sitter==0.26.1` and `tree-sitter-language-pack==1.25.0`: 41 cases, 0 failed, 11 accepted differences. Both options of the runner `--port` and `--original` need absolute paths.
+- Reason: the plan asks for a parity run of all three crates before the release note.
