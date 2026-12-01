@@ -34,7 +34,7 @@ Get the changed lines from the hunk headers of the diff. A hunk header looks lik
 
 Do not run `crapper` on a test file. A function of the file that the coverage report does not mention gets 0% coverage, so each function with a complexity of 3 or more fails the gate. The `lagom-mode` skill lists the test paths.
 
-crapper runs the coverage command of the project. It prints a table on stdout with the worst score first. It also writes `.metrics/crap.edn`. Each run overwrites that file. crapper can install a missing coverage tool from the network (CR-14).
+A normal run starts the coverage command of the project. A failed explicit `--coverage-command` exits 4 and writes no table and no snapshot. A successful run prints a table on stdout with the worst score first. It also writes `.metrics/crap.edn`. Each run overwrites that file. crapper can install a missing coverage tool from the network (CR-14).
 
 ## Read the output
 
@@ -42,19 +42,34 @@ Each row of the table has one function with its complexity, its coverage, and it
 
 Exit 0 only proves that the scored functions pass. Confirm that each changed function has a row, nested functions included. A run that reports no source file comes from file selection, so check the paths. An empty table alone does not prove that the line list is wrong, because a change outside any function also gives an empty table. Check that the line list holds the changed lines. A missing function means that the line list is wrong.
 
-crapper reads the coverage report `lcov.info` only below `coverage/` and below `target/coverage/` of the project root. It reads each such report in those two trees at any depth. It reads no report at another path. A report at another path gives every function 0% coverage, and crapper prints no warning. A gate that reads the crapper output cannot tell this case from code without tests. Fix the output path of the coverage command.
+crapper reads the coverage report `lcov.info` only below `coverage/` and below `target/coverage/` of the project root. It reads each such report in those two trees at any depth. It reads no report at another path. A report at another path gives every function 0% coverage, and crapper prints no warning. A gate that reads the crapper output cannot tell this case from code without tests. Fix the output path of the coverage command. With `--coverage-report`, crapper reads the named file instead.
 
-A custom coverage command does not always create the output directory, so create it before the run. With no coverage command, crapper runs the default command of each language and creates the directory itself. The default Rust run writes its report to `target/coverage/rust/lcov.info`, and crapper reads it. A Rust package below the root writes to `target/coverage/rust/<slug>/lcov.info`, and crapper reads that too.
+A custom coverage command does not always create the output directory, so create it before the run. In a normal run with no `--coverage-command`, crapper runs the default command of each language and creates the directory itself. The default Rust run writes its report to `target/coverage/rust/lcov.info`, and crapper reads it. A Rust package below the root writes to `target/coverage/rust/<slug>/lcov.info`, and crapper reads that too.
+
+## Run the coverage once, or name the reports
+
+Use `--coverage-only` or `--coverage-report` only when the user or the project instructions name them. Do not use them to make a gate pass. A gate command is not edited (see the `lagom-mode` skill).
+
+With `--coverage-command <command>`, `--coverage-only` runs the command once in the project root. The command stdout goes to stderr. It then prints on stdout one absolute path per line for each coverage report file that exists and is not empty. It prints each real file once, and the first path wins. The order is Go profile, JaCoCo, LCOV, Cloverage HTML. It prints nothing else, writes no snapshot, and runs no score. The file selection is the same as a normal run, so `--changed` and a path have an effect. If no source file is selected, the command does not run, stdout is empty, and stderr has the note `No source files. The coverage command did not run.` The exit is 0. A stale report in a discovery place is printed too, because a normal run reads it. The command has no time limit, so a hung command hangs the tool. Set a time limit outside crapper. `--lines` and `--threshold` have no effect. This option conflicts with `--no-coverage`, `--use-existing-coverage`, and `--coverage-report`.
+
+Pass a printed path to a later run with `--coverage-report <path>`. Repeat the option for each file. A relative path is relative to `--root`. The file name sets the type: `lcov.info`, `coverage.out` for Go, and `jacoco.xml`. Any other name and any `.html` path exits 1 with `Report type is not supported: <path>`. crapper reads only the named files, in the given order, each real file once, and runs no coverage tool and no coverage command. It then scores, writes the table and the snapshot, and applies `--threshold` as a normal run does. A missing or empty named file gives no coverage and no error. This option conflicts with `--coverage-command`, `--use-existing-coverage`, `--no-coverage`, and `--coverage-only`. A conflict exits 1 and prints the help. With no report path, do not use it. A run with no report path starts the default coverage tools.
+
+An `SF:` path in an LCOV report needs no work from you. crapper matches the `SF:` text to the source path by exact spelling first, then by best suffix. The place of the report file does not matter, so a copy in another directory with the same name gives the same result. Two equally good keys give no coverage for the file.
+
+A failed explicit `--coverage-command` exits 4, as the table below says. The reason is `exited with code N`, `killed by signal N`, or `could not start: <system error>`. The line reads `killed by signal N` only when the `sh` process itself dies, for example `kill -9 $$`. If only a child of the command dies from a signal, `sh` exits with 128 plus the signal. The line then reads `exited with code 137`. `--use-existing-coverage` does not run the command, so a failing command gives no failure there. The coverage tools that crapper runs by itself still only warn, and every function gets 0% coverage.
+
+Make sure that `crapper --help` lists `--coverage-only` and `--coverage-report`. An older build lacks them, so install the release (see `docs/handoffs/coverage-release.md`).
 
 ## Exit codes
 
 | Code | Meaning | What you do |
 | --- | --- | --- |
 | 0 | The worst score is 10 or lower. | Confirm that each changed function has a row. Then the crapper gate passes. |
-| 1 or any other code | Bad arguments, or a failure to read. | Read stderr. Fix the command or the file. Do not change the threshold. |
-| 2 | The worst score is higher than 10. | Read stderr for a coverage warning first. If the coverage tool failed, fix the coverage run, not the code. Otherwise act on each row above 10, as below. Run the gate again. |
+| Any code other than 0, 2, and 4 | Bad arguments, or a failure to read. | Read stderr. Fix the command or the file. Do not change the threshold. |
+| 2 | The worst score is higher than 10. | Read stderr for a coverage warning first. A warning comes from a default coverage tool. A failed explicit `--coverage-command` exits 4 instead. If a default coverage tool failed, fix the coverage run, not the code. Otherwise act on each row above 10, as below. Run the gate again. |
+| 4 | The explicit `--coverage-command` failed. | Read the line `Coverage command failed: <reason>` on stderr. Fix the coverage command. crapper wrote no table and no snapshot, so a table from an earlier run is stale. Do not read it. |
 
-Code 1 covers a bad argument, an unreadable file, a bad coverage report, and a metrics write error. A Git error returns its own code.
+Code 1 covers a bad argument, an unreadable file, a bad coverage report, and a metrics write error. A Git error returns its own code. A failed explicit coverage command is code 4.
 
 ## Act on a high score
 
