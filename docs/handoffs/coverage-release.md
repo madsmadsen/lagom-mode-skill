@@ -5,7 +5,7 @@ Status: draft for review. The source tree of the three tools is final for the th
 ## 1. Release id and commit
 
 - Release id: `coverage-1`.
-- Tool source commit: `03610899d90d6fe7b574a79689d265e5ae728dd7`. The binaries in section 3 were built from this tree.
+- Tool source commit: `03610899d90d6fe7b574a79689d265e5ae728dd7`. The binaries in section 3 were built from this tree. The one later commit under `tools/`, `87b31a061373a9b4098802afa03a26a30749de99`, changes only the three `LOG.md` files, so the binaries do not change.
 - The skills and this note are in the commit that follows it. Find that commit with `git log -1 -- docs/handoffs/coverage-release.md`.
 
 ## 2. Install
@@ -48,7 +48,7 @@ The hashes are of the release builds on the build host (macOS, arm64) at the com
 | `mutator` | `f737eceeef02f335d5ddd783df1e3cc16d276be5e3cc3d3f61c9a8d47b81d487` |
 | `dryer` | `13836b58cec5e778f75aa2d4be0bc6a39d5cea2831d960df6361821fcb82013b` |
 
-`dryer` has no new feature in this release. Its binary ships because the changelog below holds dryer commits that change its output.
+`dryer` has no new feature in this release. Its binary ships because the changelog below holds dryer commits that change its output. The hash of dryer differs when the same tree builds in another directory, so compare its `--help` text with the tool skills when it does not match.
 
 ## 4. The reserved exit code, the failure line, and the flag names
 
@@ -270,8 +270,9 @@ The list has one line for each commit under `tools/` since that commit. It was m
 
 Warning: an existing waiver can stop matching. A waiver matches a mutant on its form id and on a hash. The tools give no warning when a waiver stops matching. After you install this release, run each gate once and read each new survivor. Treat a survivor in a function that has a nested function, a Go declaration list, a generator, a Rust trait impl, or a Clojure `comment`, `quote`, or `#_` form as a possible waiver that no longer matches.
 
-The first nine lines are the commits of this release. Two merge commits (`26aeed1` and `d8b17e0`) carry no change of their own.
+The first ten lines are the commits of this release. Two merge commits (`26aeed1` and `d8b17e0`) carry no change of their own.
 
+- 87b31a0 crapper, dryer, mutator: log the final gates and parity runs of the coverage release (CR-36, CR-37, CR-38, MU-35, MU-36, MU-37) [none]
 - 0361089 mutator: parity test for --coverage-only and --coverage-report (MU-35, MU-36, MU-37) [none]
 - 55bdfce crapper: parity test for --coverage-only and --coverage-report (CR-36, CR-37, CR-38) [none]
 - a96482e mutator: add --coverage-report (MU-37) [none]
@@ -371,23 +372,38 @@ When the approval is complete, this section must say so in one sentence that nam
 
 ## Gates
 
-These runs were done on the changed lines of each change, in a worktree, before the change was merged. The last run on the final file list is still to do (plan step 12.2). Each gate command needs the exact file list of the release.
+The final run was done on a clean worktree of the commit in section 1, with release builds of the three tools. The gate commands ran on the lines that the release changed in each source file (`git diff -U0 0d37c29 HEAD`). The files are `src/cli.rs`, `src/runners/mod.rs`, and `src/coverage/mod.rs` of crapper, and `src/cli.rs`, `src/cover_run.rs`, `src/coverage.rs`, `src/runner.rs`, and `src/workers.rs` of mutator.
 
-| Change | Commands | Result |
-| --- | --- | --- |
-| crapper exit code 4 (CR-36) | `crapper --threshold 10 --lines <lines>` and `mutator --max-workers 2 --lines <lines>` on `src/cli.rs` and `src/runners/mod.rs`, `dryer --threshold 0.8` on both | exit 0, no candidates |
-| mutator exit code 4 (MU-35) | the same three tools on `src/runner.rs`, `src/cli.rs`, `src/workers.rs` | exit 0, 4 mutants killed in `cli.rs`, 0 survivors, 0 uncovered |
-| crapper `--coverage-only` (CR-37) | the same three tools on `src/cli.rs`, `src/runners/mod.rs`, `src/coverage/mod.rs` | exit 0, 0 survivors, 0 uncovered, after two survivors got tests |
-| mutator `--coverage-only` (MU-36) | the same three tools on `src/cli.rs`, `src/coverage.rs` | exit 0, 0 survivors, 0 uncovered, after four findings were fixed |
-| crapper `--coverage-report` (CR-38) | the same three tools on `src/cli.rs`, `src/coverage/mod.rs` | exit 0, 0 survivors, 0 uncovered |
-| mutator `--coverage-report` (MU-37) | the same three tools on `src/cli.rs`, `src/coverage.rs` | exit 0, 9 mutants killed, 0 survivors, 0 uncovered |
-| parity tests (CR-36 to CR-38, MU-35 to MU-37) | `dryer --threshold 0.8` on both new test files, `cargo test` in both crates | no candidates, all tests pass |
-
-Each crate also passed `cargo test`, `cargo clippy --all-targets -- -D warnings`, and `cargo fmt --check` after the last change of its part. The mutator crate also passed `python3.12 -m unittest parity.test_status parity.test_pin`.
+| Gate | Result |
+| --- | --- |
+| `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` in `tools/crapper`, `tools/mutator`, and `tools/dryer` | all three crates pass |
+| `dryer --threshold 0.8` on the changed files of crapper and of mutator | exit 0, no pair |
+| `crapper --threshold 10 --lines <changed lines>` on each of the eight files | exit 0 for each file |
+| `mutator --max-workers 2 --lines <changed lines>` on the three crapper files | exit 0. 8 mutants killed in `cli.rs`, 2 in `runners/mod.rs`, 4 in `coverage/mod.rs`. No survivor, nothing uncovered |
+| `mutator --max-workers 2 --lines <changed lines>` on the five mutator files | exit 0. 18 mutants killed in `cli.rs`, 5 in `coverage.rs`. `cover_run.rs`, `runner.rs`, and `workers.rs` have no mutation site on the changed lines. No survivor, nothing uncovered |
 
 Two limits showed up. Neither is part of this release.
 
-1. mutator does not link a directory named `coverage` into a worker (`SKIP_LINK` in `tools/mutator/src/workers.rs`). So the mutator gate fails its baseline on `src/coverage/` of crapper. The gate for crapper's `src/coverage/mod.rs` ran on a scratch copy where that directory is called `src/cov`, with `#[path = "cov/mod.rs"]` on the `mod` line.
-2. The mutator unit test `mu_10_vitest_package_uses_its_own_coverage_not_c8` fails when the random name of its temp directory contains `c8`. Run the suite again when it fails for this reason.
+1. mutator does not link a directory named `coverage` into a worker (`SKIP_LINK` in `tools/mutator/src/workers.rs`). So the mutator gate fails its baseline on `src/coverage/` of crapper, and it still exits 0 with every site reported as uncovered. The gate for crapper's `src/coverage/mod.rs` ran on a scratch copy where that directory is called `src/cov`, with `#[path = "cov/mod.rs"]` on the `mod` line.
+2. The mutator unit test `mu_10_vitest_package_uses_its_own_coverage_not_c8` fails when the random name of its temp directory contains `c8`. It passed in this run. Run the suite again when it fails for this reason.
 
-The parity runners of the three tools were not run. They need the original tools installed. Plan step 12.5 runs them.
+### Parity runners
+
+The runners ran against the pinned originals, in a scratch worktree. None of them changed a file in the repository.
+
+| Tool | Result |
+| --- | --- |
+| dryer | 41 cases, 0 failed, 11 accepted differences. The original needs `tree-sitter==0.26.1` and `tree-sitter-language-pack==1.25.0`. With the newest grammar bundle, five cases fail, as `tools/dryer/LOG.md` says. |
+| crapper | 66 runs, 48 pass, 17 accepted differences, 1 skipped (`cr13-python`, because this host has no `coverage` tool), 0 failed. |
+| mutator | 42 runs, 36 pass, 4 accepted differences, 2 fail. The two failures are `flag-help-short` and `flag-help-long`. The help text of the port has the new options and the line `4  coverage command failed`. These differences name `coverage-command-exit-code`, `coverage-only`, and `coverage-report`, which are not approved. So the runner does not accept them. The other 40 runs are pass or accepted. |
+
+The mutator runner needs an absolute `MUTATOR_BIN`, because runs happen in copies of the fixture. The dryer runner needs an absolute `--port`, for the same reason, and Python 3.10 or later.
+
+### Exit criteria of the plan
+
+I ran all 43 criteria. Criteria 10, 11, and 37 failed in my first batch run only because of a quoting error of my script. They pass when run alone. 39 criteria pass. These four do not pass yet.
+
+1. Criterion 20 fails until the approval. The mutator parity runner fails the two help runs until the three ids `coverage-command-exit-code`, `coverage-only`, and `coverage-report` get `approved = true`. The command also uses a relative `MUTATOR_BIN`, which fails in the fixture copies, so the run above used an absolute path.
+2. Criterion 36 fails until the approval. The crapper `fixes.toml` has 17 entries and needs 22. The five drafts are in `docs/handoffs/coverage-release-fixes-draft.md`.
+3. Criterion 41 needs the approval sentence of section 7.
+4. Criterion 19 fails as written, because `python3` is Python 3.9 on this host and the dryer runner needs the arguments `--port` and `--original`. In its working form, with Python 3.12 and those arguments, the dryer run passes.
