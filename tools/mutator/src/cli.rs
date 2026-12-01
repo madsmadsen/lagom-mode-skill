@@ -2,20 +2,20 @@
 // SPDX-License-Identifier: MIT
 //! Port of src/mutator/cli.py.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
 
 use crate::bind::splitlines;
 use crate::cover_run;
-use crate::coverage::covered_lines;
+use crate::coverage::{covered_lines, report_paths};
 use crate::discover::{
     SKIP_DIRS, TEST_DIRS, is_test_file, iter_source_files, language_of, skipped_directory_text,
 };
 use crate::engine::{Baselines, MutateOptions, mutate_file, restore_backups, scan_file};
 use crate::fs_util::resolve;
-use crate::model::{FormResult, LineSet, RunResult};
+use crate::model::{FormResult, Language, LineSet, RunResult};
 use crate::report::{format_results, format_site_log};
 use crate::runner::{Command as RunCommand, CommandResult, CommandRunner};
 
@@ -54,6 +54,8 @@ Options:
   --reuse-coverage              Read coverage already on disk.
   --coverage-command <cmd>      Run this command instead of the per-language
                                 coverage tools, then read the reports it wrote.
+  --coverage-only               Run --coverage-command, print the paths of the
+                                reports it wrote, one per line, and stop.
   --test-command <cmd>          Run this command for the baseline and every
                                 mutant. The working directory is the project
                                 root.
@@ -130,6 +132,7 @@ pub struct Options {
     pub no_coverage: bool,
     pub use_existing_coverage: bool,
     pub coverage_command: Option<String>,
+    pub coverage_only: bool,
     pub test_command: Option<String>,
     pub timeout_factor: f64,
     pub mutation_warning: usize,
@@ -155,6 +158,7 @@ impl Default for Options {
             no_coverage: false,
             use_existing_coverage: false,
             coverage_command: None,
+            coverage_only: false,
             test_command: None,
             timeout_factor: 10.0,
             mutation_warning: 50,
@@ -194,6 +198,7 @@ const FLAG_OPTIONS: &[(&[&str], FlagSetter)] = &[
         |options| options.use_existing_coverage = true,
     ),
     (&["--changed"], |options| options.changed = true),
+    (&["--coverage-only"], |options| options.coverage_only = true),
     (&["--scan"], |options| options.scan = true),
     (&["--mutate-all"], |options| options.mutate_all = true),
     (&["--since-last-run"], |options| {
@@ -347,6 +352,22 @@ fn apply_arg(options: &mut Options, arg: &str, next: Option<&String>) -> Result<
 }
 
 const CONFLICTS: &[Conflict] = &[
+    (
+        |options| options.coverage_only && options.coverage_command.is_none(),
+        "--coverage-only requires --coverage-command",
+    ),
+    (
+        |options| options.coverage_only && options.no_coverage,
+        "--coverage-only cannot be combined with --no-coverage",
+    ),
+    (
+        |options| options.coverage_only && options.use_existing_coverage,
+        "--coverage-only cannot be combined with --use-existing-coverage",
+    ),
+    (
+        |options| options.coverage_only && options.scan,
+        "--coverage-only cannot be combined with --scan",
+    ),
     (
         |options| options.mutate_all && options.since_last_run,
         "--mutate-all cannot be combined with --since-last-run",
@@ -602,17 +623,83 @@ fn run_coverage_command(options: &Options, root: &Path, command: &str) -> i32 {
     }
 }
 
+/// Why a coverage command failed, from its exit code, signal, or spawn error.
+fn coverage_failure_reason(code: i32, signal: Option<i32>, start_error: Option<&str>) -> String {
+    match (start_error, signal) {
+        (Some(error), _) => format!("could not start: {error}"),
+        (None, Some(signal)) => format!("killed by signal {signal}"),
+        (None, None) => format!("exited with code {code}"),
+    }
+}
+
+/// Runs `--coverage-only`: the command once in the project root, with its stdout on stderr,
+/// then the paths of the reports it wrote.
+fn coverage_only(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
+    if files.is_empty() {
+        eprintln!("No source files. The coverage command did not run.");
+        return 0;
+    }
+    let command = options.coverage_command.as_deref().unwrap_or_default();
+    if run_coverage_only_command(root, command) != 0 {
+        return COVERAGE_COMMAND_FAILED_CODE;
+    }
+    let languages: BTreeSet<Language> = files.iter().filter_map(|path| language_of(path)).collect();
+    for path in report_paths(root, &languages) {
+        println!("{}", path.display());
+    }
+    0
+}
+
+/// Why the coverage command failed, or None when it exited 0.
+fn status_failure_reason(status: &std::io::Result<std::process::ExitStatus>) -> Option<String> {
+    use std::os::unix::process::ExitStatusExt;
+    match status {
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(coverage_failure_reason(
+            status.code().unwrap_or_default(),
+            status.signal(),
+            None,
+        )),
+        Err(error) => Some(coverage_failure_reason(
+            i32::default(),
+            None,
+            Some(&error.to_string()),
+        )),
+    }
+}
+
+/// Runs the coverage command with inherited stderr and stdout sent to the tool's stderr.
+fn run_coverage_only_command(root: &Path, command: &str) -> i32 {
+    use std::os::fd::AsFd;
+    let status = std::io::stderr()
+        .as_fd()
+        .try_clone_to_owned()
+        .map(std::fs::File::from)
+        .and_then(|stderr| {
+            Command::new("sh")
+                .arg("-c")
+                .arg(command)
+                .current_dir(root)
+                .stdout(std::process::Stdio::from(stderr))
+                .stderr(std::process::Stdio::inherit())
+                .status()
+        });
+    match status_failure_reason(&status) {
+        Some(reason) => {
+            eprintln!("Coverage command failed: {reason}");
+            COVERAGE_COMMAND_FAILED_CODE
+        }
+        None => 0,
+    }
+}
+
 /// What a failed coverage command prints: why it failed and the last 20 lines of its output.
 /// The output is left out when the command could not start, because it repeats the error text.
 fn coverage_failure_report(result: &CommandResult) -> Option<String> {
     if result.code == 0 {
         return None;
     }
-    let reason = match (&result.start_error, result.signal) {
-        (Some(error), _) => format!("could not start: {error}"),
-        (None, Some(signal)) => format!("killed by signal {signal}"),
-        (None, None) => format!("exited with code {}", result.code),
-    };
+    let reason = coverage_failure_reason(result.code, result.signal, result.start_error.as_deref());
     let mut report = format!("Coverage command failed: {reason}\n");
     if result.start_error.is_none() {
         let lines = splitlines(&result.output);
@@ -757,6 +844,9 @@ fn mutate_files(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
 }
 
 fn execute(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
+    if options.coverage_only {
+        return coverage_only(options, root, files);
+    }
     if files.is_empty() {
         println!("No source files to mutate.");
         return 0;
@@ -992,6 +1082,60 @@ mod tests {
             assert!(options.message.starts_with(reason), "{items:?}");
             assert!(options.message.ends_with(help.as_str()), "{items:?}");
         }
+    }
+
+    /// MU-36: `--coverage-only` needs a command and rejects `--no-coverage`,
+    /// `--use-existing-coverage`, and `--scan`, each with the reason and the help text.
+    #[test]
+    fn mu_36_coverage_only_rejections_exit_one_with_help() {
+        let cases: Vec<(Vec<&str>, &str)> = vec![
+            (
+                vec!["--coverage-only"],
+                "--coverage-only requires --coverage-command",
+            ),
+            (
+                vec![
+                    "--coverage-only",
+                    "--coverage-command",
+                    "make cov",
+                    "--no-coverage",
+                ],
+                "--coverage-only cannot be combined with --no-coverage",
+            ),
+            (
+                vec![
+                    "--coverage-only",
+                    "--coverage-command",
+                    "make cov",
+                    "--use-existing-coverage",
+                ],
+                "--coverage-only cannot be combined with --use-existing-coverage",
+            ),
+            (
+                vec![
+                    "--coverage-only",
+                    "--coverage-command",
+                    "make cov",
+                    "--scan",
+                ],
+                "--coverage-only cannot be combined with --scan",
+            ),
+        ];
+        let help = help_text();
+        for (items, reason) in cases {
+            let options = parse_args(&args(&items));
+            assert_eq!(options.action, Action::Help, "{items:?}");
+            assert_eq!(options.exit_code, 1, "{items:?}");
+            assert!(options.message.starts_with(reason), "{items:?}");
+            assert!(options.message.ends_with(help.as_str()), "{items:?}");
+        }
+        let options = parse_args(&args(&[
+            "--coverage-only",
+            "--coverage-command",
+            "make cov",
+        ]));
+        assert!(options.coverage_only, "the flag sets its field");
+        assert_eq!(options.exit_code, 0);
     }
 
     /// MU-2: a value option without a usable value exits 1 and names the option.

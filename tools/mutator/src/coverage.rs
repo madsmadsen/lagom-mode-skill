@@ -8,7 +8,7 @@
 //! Go profile with a malformed segment line (Python raised ValueError and aborted the run).
 //! The JaCoCo scanner is tolerant and does not validate XML.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -71,12 +71,19 @@ fn read_lossy(path: &Path) -> Option<String> {
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Report texts in order, each real file once (by resolved path). Unreadable files are dropped.
-fn unique_texts(paths: &[PathBuf]) -> Vec<String> {
+/// The paths in order, each real file once (by resolved path), first path wins.
+fn unique_paths(paths: &[PathBuf]) -> Vec<&PathBuf> {
     let mut seen = HashSet::new();
     paths
         .iter()
         .filter(|path| seen.insert(resolve(path)))
+        .collect()
+}
+
+/// Report texts in order, each real file once (by resolved path). Unreadable files are dropped.
+fn unique_texts(paths: &[PathBuf]) -> Vec<String> {
+    unique_paths(paths)
+        .into_iter()
         .filter_map(|path| read_lossy(path))
         .collect()
 }
@@ -548,6 +555,37 @@ fn lcov_paths(root: &Path) -> Vec<PathBuf> {
     let mut paths = named_files_under(&root.join("target/coverage"), "lcov.info");
     paths.extend(named_files_under(&root.join("coverage"), "lcov.info"));
     paths
+}
+
+/// The reports of the languages, in the fixed order Go, JaCoCo, LCOV, Cloverage HTML.
+/// A path is kept only when it is a non-empty file, and each real file is listed once.
+pub fn report_paths(root: &Path, languages: &BTreeSet<Language>) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if languages.contains(&Language::Go) {
+        candidates.extend(go_paths(root));
+    }
+    if languages.contains(&Language::Java) {
+        candidates.extend(jacoco_paths(root));
+    }
+    if languages
+        .iter()
+        .any(|language| !matches!(language, Language::Go | Language::Java))
+    {
+        candidates.extend(lcov_paths(root));
+    }
+    if languages.contains(&Language::Clojure) {
+        let coverage = root.join("target").join("coverage");
+        candidates.extend(
+            files_under(&coverage)
+                .into_iter()
+                .filter(|path| form_entry(&coverage, path).is_some()),
+        );
+    }
+    let real: Vec<PathBuf> = candidates
+        .into_iter()
+        .filter(|path| path.is_file() && path.metadata().is_ok_and(|meta| meta.len() > 0))
+        .collect();
+    unique_paths(&real).into_iter().cloned().collect()
 }
 
 fn jacoco_index(root: &Path) -> Keyed<LineSet> {

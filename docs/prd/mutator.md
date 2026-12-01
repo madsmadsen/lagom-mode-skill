@@ -41,7 +41,7 @@ mutator makes small changes to the code and runs the tests after each change. A 
 ### 5.1 Command line and files
 
 - MU-1: The port is a Rust binary named `mutator`.
-- MU-2: The port accepts every flag and positional argument of the original, with the same meaning and the same default. It rejects each flag that the original rejects, with the same exit code. Each number value, for example an item of `--lines`, follows the rules of Python `int()` or `float()` as the original does. So `1_0` means 10, `+5` means 5, and a value with spaces around it is accepted. There are two exceptions. `--max-memory-mb` is a flag that the original rejects and the port accepts (MU-25). `--max-workers` is a flag that both accept, but the port caps it at half the cores and uses that cap as the default (MU-17).
+- MU-2: The port accepts every flag and positional argument of the original, with the same meaning and the same default. It rejects each flag that the original rejects, with the same exit code. Each number value, for example an item of `--lines`, follows the rules of Python `int()` or `float()` as the original does. So `1_0` means 10, `+5` means 5, and a value with spaces around it is accepted. There are three exceptions. `--max-memory-mb` is a flag that the original rejects and the port accepts (MU-25). `--coverage-only` is another such flag (MU-36). `--max-workers` is a flag that both accept, but the port caps it at half the cores and uses that cap as the default (MU-17).
 - MU-3: The port returns the same exit code as the original for the same input. The exit code 4 of MU-35 is a deliberate difference.
 - MU-4: The port writes one snapshot for each namespace to `.metrics/mutate/<namespace>.edn`, in the same EDN shape and with the same keys as the original.
 - MU-5: The port detects the language of each file by its extension, the same as the original.
@@ -131,6 +131,13 @@ The original imports code from a crapper checkout for the work in this section. 
   3. `could not start: <system error>`, when the port cannot start `sh`. An example is a `PATH` that has no `sh`.
 
   After the line, the port prints the last 20 lines of the output of the command, when it has output and when it started. Then it runs no baseline and no mutant, it does not change any snapshot, and it exits with 4. The code 4 is not used for any other result of mutator. The exit codes of Git do not change, and the exit codes 2 and 3 of MU-20 keep their meaning for the baseline and the mutants. The baseline and the mutant runs keep the exit code 128 plus the signal number for a test command that a signal ends. A run with `--use-existing-coverage`, with `--no-coverage`, or with `--scan` does not run the command, so a failing command gives no failure there. `--coverage-command` with an empty value or with a value that starts with `-` stays a usage error (MU-2) with exit code 1 and the message `--coverage-command requires a value`. The help text lists the code 4 in the block "Exit codes". The default coverage tools of each language do not use this rule.
+- MU-36: The port has the option `--coverage-only`. The original does not have it and rejects it as an unknown option. The option runs the explicit coverage command and prints the paths of the reports. It runs no baseline, no mutant, and no restore, and it writes no snapshot. These rules hold:
+  1. The option needs `--coverage-command`. Without it, mutator exits with 1 and the message `--coverage-only requires --coverage-command`. The option cannot be combined with `--no-coverage`, `--use-existing-coverage`, or `--scan`. Each of these gives exit code 1, the message `--coverage-only cannot be combined with <option>`, and the help text on stderr.
+  2. Mutator selects the source files as in a normal run. `--changed`, the paths, and the filters all have their effect. If no source file is selected, mutator does not run the command. It writes nothing on stdout, writes the note `No source files. The coverage command did not run.` on stderr, and exits with 0. A caller can tell this case from an empty set of reports by the note on stderr.
+  3. Otherwise mutator runs the command once with `sh -c` in the project root. The command has no time limit, and a hung command hangs mutator. The stdout and the stderr of the command go to stderr, and mutator does not capture them. A failure ends the run with the exit code 4 and the line of MU-35. No tail of output follows it, because the output already went to stderr.
+  4. After a successful command, mutator prints one absolute path on each line of stdout and nothing else. It lists the report files that a normal run reads for the languages of the selected files, as MU-10 says: JaCoCo reports for Java files, Go profiles for Go files, Cloverage form HTML files and LCOV reports for Clojure files, and LCOV reports for the other languages. The order is fixed: Go profiles, JaCoCo reports, LCOV reports, and then Cloverage form HTML files. It lists only a file that exists and is not empty. It lists each real file once, with the path that comes first in that order. A command that writes no report gives an empty stdout and exit code 0.
+  5. `--max-workers`, `--test-command`, and `--lines` have no effect. The option writes no snapshot.
+  6. The help text lists the option.
 
 ### 5.4 Upstream fixes
 
@@ -178,7 +185,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 7. AC-7 (MU-19): After a first run, the text of one function changes and the port runs again. The second run reruns only the survivors and the sites in the changed function. A run with `--mutate-all` reruns all sites.
 8. AC-8 (MU-7): On a fixture with a modified, a staged, and an untracked source file, the original and the port, both run with `--changed`, select the same files and write the same snapshots.
 9. AC-9 (MU-10, MU-11): On a Rust fixture on a host without `cargo-llvm-cov`, the port installs it, prints the install on stderr, and writes snapshots with coverage values.
-10. AC-10 (MU-2): A flag that the original rejects is rejected by the port, with the same exit code. The one exception is `--max-memory-mb`, which the original rejects and the port accepts (MU-25).
+10. AC-10 (MU-2): A flag that the original rejects is rejected by the port, with the same exit code. The exceptions are `--max-memory-mb` and `--coverage-only`, which the original rejects and the port accepts (MU-25, MU-36).
 11. AC-11 (Goal 3): The fixtures for Clojure, Java, Go, TypeScript, and Rust pass with the port on a host that has no Python installed and no crapper checkout. The expected results come from an earlier parity run.
 12. AC-12 (MU-PB-4): Each entry in `fixes.toml` has a test that names the entry and passes on the port.
 13. AC-13 (MU-21, MU-NFR-1): On a fixture with a mutant whose test time is within 10% of its timeout, the port runs the mutant a second time with 2 times the timeout. Five runs on this fixture give the same outcome for each mutant and byte-identical snapshots, so the `:tested-at` value stays the same.
@@ -209,6 +216,16 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     5. With `--use-existing-coverage`, and with `--scan`, a failing command does not run and the exit code is not 4.
     6. The value `''` and the value `-x` for `--coverage-command` each give exit code 1, the message `--coverage-command requires a value`, and the help text.
     7. `mutator --help` lists the exit code 4 in the block "Exit codes".
+34. AC-34 (MU-36): The test file is `tools/mutator/tests/coverage_only.rs`. Each case checks the exit code, stdout, stderr, and the snapshots.
+    1. A project has one Python file `src/m.py`. A command that writes an LCOV report at `coverage/lcov.info` gives its absolute path on stdout and exit code 0.
+    2. With a Python file, a command that writes an LCOV report, a Go profile at `target/coverage/go/coverage.out`, and a JaCoCo report at `target/site/jacoco/jacoco.xml` lists only the LCOV report. With a Java file it lists only the JaCoCo report. With a Go file it lists only the Go profile. With a Python file and a Java file it lists the JaCoCo report and then the LCOV report.
+    3. The command `echo from-command; true` writes `from-command` on stderr and not on stdout.
+    4. The command `exit 2` gives exit code 4, an empty stdout, and the line `Coverage command failed: exited with code 2`. The command `kill -9 $$` gives the line `Coverage command failed: killed by signal 9`.
+    5. A project with no source file and the command `touch RAN; exit 3` gives exit code 0, an empty stdout, the line `No source files. The coverage command did not run.` on stderr, and no file `RAN`. `--changed` in a Git project with no change gives the same result.
+    6. An empty report and a missing report are not listed. A report that an earlier run left, with a command that does not touch it, is listed. Two paths to one real file give one line, with the path that comes first in the order of MU-10.
+    7. No file exists below `.metrics/mutate` after a run of this mode. No baseline runs, so a `--test-command` that creates a file does not create it. `--max-workers` and `--test-command` do not change stdout.
+    8. `--coverage-only` without `--coverage-command`, and with `--no-coverage`, with `--use-existing-coverage`, and with `--scan`, each give exit code 1, the matching message, and the help text on stderr. The command does not run.
+    9. `mutator --help` lists `--coverage-only`.
 
 ## 9. Risks
 
