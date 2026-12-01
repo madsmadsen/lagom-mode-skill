@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use crate::bind::splitlines;
 use crate::cover_run;
-use crate::coverage::{covered_lines, report_paths};
+use crate::coverage::{ReportType, covered_lines, covered_lines_named, report_paths};
 use crate::discover::{
     SKIP_DIRS, TEST_DIRS, is_test_file, iter_source_files, language_of, skipped_directory_text,
 };
@@ -56,6 +56,9 @@ Options:
                                 coverage tools, then read the reports it wrote.
   --coverage-only               Run --coverage-command, print the paths of the
                                 reports it wrote, one per line, and stop.
+  --coverage-report <path>      Read this coverage report instead of running
+                                coverage. May be repeated. The file name sets
+                                the type: lcov.info, coverage.out, jacoco.xml.
   --test-command <cmd>          Run this command for the baseline and every
                                 mutant. The working directory is the project
                                 root.
@@ -133,6 +136,7 @@ pub struct Options {
     pub use_existing_coverage: bool,
     pub coverage_command: Option<String>,
     pub coverage_only: bool,
+    pub coverage_reports: Vec<String>,
     pub test_command: Option<String>,
     pub timeout_factor: f64,
     pub mutation_warning: usize,
@@ -159,6 +163,7 @@ impl Default for Options {
             use_existing_coverage: false,
             coverage_command: None,
             coverage_only: false,
+            coverage_reports: Vec::new(),
             test_command: None,
             timeout_factor: 10.0,
             mutation_warning: 50,
@@ -176,10 +181,15 @@ type Predicate = fn(&Options) -> bool;
 type Conflict = (Predicate, &'static str);
 
 const VALUE_OPTIONS: &[(&[&str], ValueSetter)] = &[
-    (&["-s", "--source-root"], add_source_root),
+    (&["-s", "--source-root"], |options, value| {
+        push_value(options, value, |o| &mut o.source_roots)
+    }),
     (&["--root"], set_root),
     (&["--coverage-command"], |options, value| {
         set_text(options, value, |o| &mut o.coverage_command)
+    }),
+    (&["--coverage-report"], |options, value| {
+        push_value(options, value, |o| &mut o.coverage_reports)
     }),
     (&["--test-command"], |options, value| {
         set_text(options, value, |o| &mut o.test_command)
@@ -207,8 +217,13 @@ const FLAG_OPTIONS: &[(&[&str], FlagSetter)] = &[
     (&["--verbose"], |options| options.verbose = true),
 ];
 
-fn add_source_root(options: &mut Options, value: &str) -> Result<(), String> {
-    options.source_roots.push(value.to_string());
+/// Appends `value` to the repeated-value list that `field` selects.
+fn push_value(
+    options: &mut Options,
+    value: &str,
+    field: fn(&mut Options) -> &mut Vec<String>,
+) -> Result<(), String> {
+    field(options).push(value.to_string());
     Ok(())
 }
 
@@ -351,6 +366,42 @@ fn apply_arg(options: &mut Options, arg: &str, next: Option<&String>) -> Result<
     Ok(1)
 }
 
+/// The flags that a named report cannot be combined with. `--coverage-only` comes first,
+/// because it requires `--coverage-command`: the message of the mode wins over the message of
+/// the command that the mode needs.
+const COVERAGE_REPORT_CONFLICTS: &[(&str, Predicate)] = &[
+    ("--coverage-only", |options| options.coverage_only),
+    ("--coverage-command", |options| {
+        options.coverage_command.is_some()
+    }),
+    ("--use-existing-coverage", |options| {
+        options.use_existing_coverage
+    }),
+    ("--no-coverage", |options| options.no_coverage),
+    ("--scan", |options| options.scan),
+];
+
+/// MU-37: a named report conflicts with each coverage flag and with `--scan`, and the exact
+/// file name of each path must name a report type. These messages come before every other
+/// combination message.
+fn check_coverage_reports(options: &Options) -> Result<(), String> {
+    if options.coverage_reports.is_empty() {
+        return Ok(());
+    }
+    if let Some((flag, _)) = COVERAGE_REPORT_CONFLICTS
+        .iter()
+        .find(|(_, hit)| hit(options))
+    {
+        return Err(format!("--coverage-report cannot be combined with {flag}"));
+    }
+    for path in &options.coverage_reports {
+        if ReportType::of(Path::new(path)).is_none() {
+            return Err(format!("Report type is not supported: {path}"));
+        }
+    }
+    Ok(())
+}
+
 const CONFLICTS: &[Conflict] = &[
     (
         |options| options.coverage_only && options.coverage_command.is_none(),
@@ -399,6 +450,7 @@ fn parse_all(args: &[String]) -> Result<Options, String> {
     while let Some(arg) = args.get(index) {
         index += apply_arg(&mut options, arg, args.get(index + 1))?;
     }
+    check_coverage_reports(&options)?;
     check_conflicts(&options)?;
     Ok(options)
 }
@@ -713,7 +765,11 @@ fn coverage_failure_report(result: &CommandResult) -> Option<String> {
 }
 
 fn prepare_coverage(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
-    if options.no_coverage || options.use_existing_coverage || options.scan {
+    if options.no_coverage
+        || options.use_existing_coverage
+        || options.scan
+        || !options.coverage_reports.is_empty()
+    {
         return 0;
     }
     match &options.coverage_command {
@@ -722,11 +778,31 @@ fn prepare_coverage(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
     }
 }
 
-fn coverage_for(options: &Options, root: &Path, path: &Path) -> Option<LineSet> {
+/// The resolved paths of the reports that `--coverage-report` names, in the given order. A
+/// relative path is relative to the project root, as a path argument is.
+fn named_reports(options: &Options, root: &Path) -> Vec<PathBuf> {
+    options
+        .coverage_reports
+        .iter()
+        .map(|path| resolve(&root.join(path)))
+        .collect()
+}
+
+fn coverage_for(
+    options: &Options,
+    root: &Path,
+    reports: &[PathBuf],
+    path: &Path,
+) -> Option<LineSet> {
     if options.no_coverage {
         return None;
     }
-    covered_lines(root, path, language_of(path)?)
+    let language = language_of(path)?;
+    if options.coverage_reports.is_empty() {
+        covered_lines(root, path, language)
+    } else {
+        covered_lines_named(reports, path, language)
+    }
 }
 
 fn print_help(options: &Options) -> i32 {
@@ -749,9 +825,9 @@ fn restore(root: &Path) {
     }
 }
 
-fn scan(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
+fn scan(options: &Options, root: &Path, reports: &[PathBuf], files: &[PathBuf]) -> i32 {
     for path in files {
-        let covered = coverage_for(options, root, path);
+        let covered = coverage_for(options, root, reports, path);
         print!(
             "{}",
             scan_file(
@@ -812,14 +888,14 @@ fn finish(baseline_failed: bool, survived: bool) -> i32 {
     }
 }
 
-fn mutate_files(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
+fn mutate_files(options: &Options, root: &Path, reports: &[PathBuf], files: &[PathBuf]) -> i32 {
     let runner = CommandRunner {
         verbose: options.verbose,
     };
     let mut baselines = Baselines::default();
     let mut tally = Tally::default();
     for path in files {
-        let covered = coverage_for(options, root, path);
+        let covered = coverage_for(options, root, reports, path);
         let mutate_options = MutateOptions {
             covered_lines: covered.as_ref(),
             ignore_coverage: options.no_coverage,
@@ -847,10 +923,19 @@ fn execute(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
     if options.coverage_only {
         return coverage_only(options, root, files);
     }
+    if !options.coverage_reports.is_empty()
+        && files
+            .iter()
+            .any(|path| language_of(path) == Some(Language::Clojure))
+    {
+        eprintln!("--coverage-report is not supported for Clojure files");
+        return 1;
+    }
     if files.is_empty() {
         println!("No source files to mutate.");
         return 0;
     }
+    let reports = named_reports(options, root);
     if !options.scan {
         restore(root);
     }
@@ -859,9 +944,9 @@ fn execute(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
         return coverage;
     }
     if options.scan {
-        scan(options, root, files)
+        scan(options, root, &reports, files)
     } else {
-        mutate_files(options, root, files)
+        mutate_files(options, root, &reports, files)
     }
 }
 
@@ -1543,5 +1628,107 @@ mod tests {
             set(&mut options);
             assert_eq!(prepare_coverage(&options, dir.path(), &[]), 0);
         }
+    }
+
+    /// MU-37: `--coverage-report` repeats and keeps the order the caller gave.
+    #[test]
+    fn mu_37_coverage_report_repeats_in_order() {
+        let options = parse_args(&args(&[
+            "--coverage-report",
+            "a/lcov.info",
+            "--coverage-report",
+            "b/coverage.out",
+            "src/demo.py",
+        ]));
+        assert_eq!(options.exit_code, 0, "{}", options.message);
+        assert_eq!(
+            options.coverage_reports,
+            vec!["a/lcov.info", "b/coverage.out"]
+        );
+    }
+
+    /// MU-37: a missing value, an empty value, and a value that starts with `-` are rejected.
+    #[test]
+    fn mu_37_coverage_report_requires_a_value() {
+        for items in [
+            vec!["--coverage-report"],
+            vec!["--coverage-report", ""],
+            vec!["--coverage-report", "-x"],
+        ] {
+            let options = parse_args(&args(&items));
+            assert_eq!(options.exit_code, 1, "{items:?}");
+            assert!(
+                options
+                    .message
+                    .starts_with("--coverage-report requires a value"),
+                "{items:?}: {}",
+                options.message
+            );
+        }
+    }
+
+    /// MU-37: the file name sets the type; any other name is a usage error that names the path
+    /// as the caller gave it, with the help text.
+    #[test]
+    fn mu_37_unsupported_report_names_exit_one_with_help() {
+        let help = help_text();
+        for name in ["report.txt", "lcov.out", "coverage.xml", "index.html"] {
+            let options = parse_args(&args(&["--coverage-report", name]));
+            assert_eq!(options.action, Action::Help, "{name}");
+            assert_eq!(options.exit_code, 1, "{name}");
+            let reason = format!("Report type is not supported: {name}");
+            assert!(
+                options.message.starts_with(&reason),
+                "{name}: {}",
+                options.message
+            );
+            assert!(options.message.ends_with(help.as_str()), "{name}");
+        }
+        for name in ["lcov.info", "coverage.out", "jacoco.xml"] {
+            let options = parse_args(&args(&["--coverage-report", name]));
+            assert_eq!(options.exit_code, 0, "{name}: {}", options.message);
+        }
+    }
+
+    /// MU-37: a named report cannot be combined with any coverage flag or with `--scan`, and
+    /// that message wins over every other combination message.
+    #[test]
+    fn mu_37_coverage_report_conflicts_name_the_other_flag() {
+        let cases: &[(&[&str], &str)] = &[
+            (&["--coverage-command", "make cov"], "--coverage-command"),
+            (&["--use-existing-coverage"], "--use-existing-coverage"),
+            (&["--no-coverage"], "--no-coverage"),
+            (&["--coverage-only"], "--coverage-only"),
+            (
+                &["--coverage-only", "--coverage-command", "make cov"],
+                "--coverage-only",
+            ),
+            (&["--scan"], "--scan"),
+        ];
+        for (extra, flag) in cases {
+            let mut items = vec!["--coverage-report", "lcov.info"];
+            items.extend(extra.iter().copied());
+            let options = parse_args(&args(&items));
+            assert_eq!(options.exit_code, 1, "{flag}");
+            let reason = format!("--coverage-report cannot be combined with {flag}");
+            assert!(
+                options.message.starts_with(&reason),
+                "{flag}: {}",
+                options.message
+            );
+            assert!(options.message.ends_with(help_text().as_str()), "{flag}");
+        }
+    }
+
+    /// MU-37: a run with named reports runs no coverage command and no coverage tool.
+    #[test]
+    fn mu_37_prepare_coverage_skips_for_named_reports() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let options = Options {
+            coverage_command: Some("exit 3".to_string()),
+            coverage_reports: vec!["lcov.info".to_string()],
+            ..Options::default()
+        };
+        assert_eq!(prepare_coverage(&options, dir.path(), &[]), 0);
     }
 }

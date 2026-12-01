@@ -263,3 +263,17 @@ changed_behavior = "With --coverage-only the tool runs --coverage-command once i
 fixture = "tests/coverage_only.rs"
 test = "tests/coverage_only.rs::mu_36_lcov_report_path_is_stdout_alone"
 changes_snapshot_keys_or_shape = false
+
+[[fix]]
+id = "coverage-report"
+requirement = "MU-37"
+description = """Difference from the original, not from an upstream issue (MU-37). The original has no
+--coverage-report flag, so a caller cannot name the coverage input of a run and must let the tool
+find a report or run the coverage tools. The port adds --coverage-report, which is repeatable: it
+reads only the named files, in the given order, and runs no coverage tool and no coverage command.
+The exact file name sets the type: lcov.info, coverage.out, or jacoco.xml. A selected Clojure file
+is refused, because its normal coverage input is Cloverage form HTML."""
+changed_behavior = "With --coverage-report the tool reads only the named reports for the languages of the selected files, in the given order, runs no coverage tool and no coverage command, and rejects an unsupported file name, a coverage flag, --scan, and a selected Clojure file. The help text lists it."
+fixture = "tests/coverage_report.rs (project built inline)"
+test = "tests/coverage_report.rs::mu_37_lcov_parity_with_use_existing_coverage"
+changes_snapshot_keys_or_shape = false
