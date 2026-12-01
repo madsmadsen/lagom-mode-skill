@@ -5,7 +5,7 @@ Status: ready for release. The source tree of the three tools is final, Mads Mad
 ## 1. Release id and commit
 
 - Release id: `coverage-1`.
-- Tool source commit: `03610899d90d6fe7b574a79689d265e5ae728dd7`. The binaries in section 3 were built from this tree. The five later commits under `tools/` (`87b31a0`, `1f168fe`, `7be66b7`, `c90914d`, `25b636e`) change only logs, fixtures, recordings, parity data, and tests, so the binaries do not change.
+- Tool source commit: `03610899d90d6fe7b574a79689d265e5ae728dd7`. The binaries in section 3 were built from this tree. The six later commits under `tools/` (`87b31a0`, `1f168fe`, `7be66b7`, `c90914d`, `25b636e`, `5bdd97c`) change only logs, fixtures, recordings, parity data, and tests, so the binaries do not change.
 - The skills and this note are in the commit that follows it. Find that commit with `git log -1 -- docs/handoffs/coverage-release.md`.
 
 ## 2. Install
@@ -270,8 +270,9 @@ The list has one line for each commit under `tools/` since that commit. It was m
 
 Warning: an existing waiver can stop matching. A waiver matches a mutant on its form id and on a hash. The tools give no warning when a waiver stops matching. After you install this release, run each gate once and read each new survivor. Treat a survivor in a function that has a nested function, a Go declaration list, a generator, a Rust trait impl, or a Clojure `comment`, `quote`, or `#_` form as a possible waiver that no longer matches.
 
-The first fourteen lines are the commits of this release. Two merge commits (`26aeed1` and `d8b17e0`) carry no change of their own.
+The first fifteen lines are the commits of this release. Two merge commits (`26aeed1` and `d8b17e0`) carry no change of their own.
 
+- 5bdd97c mutator: drop the plan path from the parity test comment (MU-36, MU-37) [none]
 - 25b636e mutator: point the parity test comment at the archived plan (MU-36, MU-37) [none]
 - c90914d mutator: record the parity run of the coverage release in last-run.txt (MU-PB-2) [none]
 - 7be66b7 mutator: approve the five coverage entries (MU-35, MU-36, MU-37) [none]
