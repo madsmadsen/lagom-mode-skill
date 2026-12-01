@@ -4,7 +4,7 @@
 //! with a normal `--coverage-command` run. A parity case runs the normal flow, the T2 flow,
 //! and the T3 flow on a second copy of the project, then compares the exit code and the
 //! `.metrics` snapshots. The cases follow step 10 of
-//! `docs/plans/coverage-only-and-named-reports.md`.
+//! `docs/plans/completed/coverage-only-and-named-reports.md`.
 
 mod common;
 
