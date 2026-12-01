@@ -632,3 +632,10 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - `parity/test_status.py` names the approved ids, so I added the five ids to the set that `test_mu_pb_6_the_real_fixes_toml_has_these_approved_ids` expects.
 - The parity run on a scratch copy against the pinned original: 42 runs, 36 pass, 6 accepted differences, 0 failed. The two help runs are now accepted. Exit code 0.
 - Checks: `cargo test` (all suites), and `python3.12 -m unittest parity.test_status parity.test_pin` in `tools/mutator`.
+
+## 2026-12-01: new parity/last-run.txt
+
+- The file was a record of the run of 2026-11-20 with 38 entries. The runner does not write it, so it had become stale. I ran `parity/run.py` against the pinned original in a scratch copy under `/tmp` and wrote the header and the 42 result lines into the file.
+- Result: 36 PASS, 6 DIFF-ALLOWED, 0 FAIL, exit code 0. The original ran with the newest grammar bundle (tree-sitter 0.27.0, tree-sitter-language-pack 1.28.0), because the README pins none. The header says so.
+- Reason: a reader of the file must see the parity state of the release, with the two help runs accepted.
+- Checks: `cargo test --test parity_map` and `python3.12 -m unittest parity.test_status parity.test_pin`.
