@@ -170,10 +170,12 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
 /// with the recorded help of the original:
 /// - the `--lines` option (CR-26); the original has no such option.
 /// - the `--coverage-only` option (CR-37); the original has no such option.
+/// - the `--coverage-report` option (CR-38); the original has no such option.
 /// - the exit codes block (CR-3, CR-13); the original does not document its codes.
-const PORT_ONLY_HELP: [&[u8]; 3] = [
+const PORT_ONLY_HELP: [&[u8]; 4] = [
     b"  --lines <n,n,...>             Score only the functions that contain one of\n                                these source lines. The report, the snapshot,\n                                and --threshold see only those functions.\n",
     b"  --coverage-only               Run --coverage-command, print the paths of the\n                                reports it wrote, one per line, and stop.\n",
+    b"  --coverage-report <path>      Read this coverage report instead of running\n                                coverage. May be repeated. The file name sets\n                                the type: lcov.info, coverage.out, jacoco.xml.\n",
     b"Exit codes:\n  0  success\n  1  usage error or another failure\n  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n\n",
 ];
 

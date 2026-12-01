@@ -105,6 +105,30 @@ pub fn load_bundle(root: &Path) -> Result<CoverageBundle, String> {
     })
 }
 
+/// CR-38: the bundle of the files that `--coverage-report` names, split by file name.
+/// The files are read in the order given, and each real file is read once (first wins).
+/// A missing or empty file gives no coverage, and there is no form HTML.
+pub fn load_named_bundle(files: &[PathBuf]) -> Result<CoverageBundle, String> {
+    let mut lcov = Vec::new();
+    let mut go = Vec::new();
+    let mut jacoco = Vec::new();
+    for file in files {
+        match file.file_name().and_then(|name| name.to_str()) {
+            Some("lcov.info") => lcov.push(file.clone()),
+            Some("coverage.out") => go.push(file.clone()),
+            Some("jacoco.xml") => jacoco.push(file.clone()),
+            Some(_) | None => {}
+        }
+    }
+    Ok(CoverageBundle {
+        lcov: merge_lcov_files(&lcov)?,
+        form_html: Keyed::default(),
+        go_profile: merge_go_files(&go)?,
+        jacoco: merge_jacoco_files(&jacoco)?,
+        source_parts: Vec::new(),
+    })
+}
+
 /// The LCOV reports to merge: `target/coverage` first, then `coverage`.
 fn lcov_paths(root: &Path) -> Vec<PathBuf> {
     let mut lcov_files = find_named(&root.join("target").join("coverage"), &|name| {
@@ -117,8 +141,12 @@ fn lcov_paths(root: &Path) -> Vec<PathBuf> {
 }
 
 fn merge_lcov(root: &Path) -> Result<Keyed<FileCoverage>, String> {
+    merge_lcov_files(&lcov_paths(root))
+}
+
+fn merge_lcov_files(paths: &[PathBuf]) -> Result<Keyed<FileCoverage>, String> {
     let mut merged: Keyed<FileCoverage> = Keyed::default();
-    for (_, text) in merge_texts(&lcov_paths(root))? {
+    for (_, text) in merge_texts(paths)? {
         for (key, record) in parse_lcov(&text) {
             merged.insert(key, record);
         }
@@ -182,8 +210,12 @@ fn go_paths(root: &Path) -> Vec<PathBuf> {
 }
 
 fn merge_go(root: &Path) -> Result<Keyed<Vec<GoSegment>>, String> {
+    merge_go_files(&go_paths(root))
+}
+
+fn merge_go_files(paths: &[PathBuf]) -> Result<Keyed<Vec<GoSegment>>, String> {
     let mut merged: Keyed<Vec<GoSegment>> = Keyed::default();
-    for (path, text) in merge_texts(&go_paths(root))? {
+    for (path, text) in merge_texts(paths)? {
         let profile =
             parse_go_profile(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         for (key, segments) in profile {
@@ -203,8 +235,12 @@ fn jacoco_paths(root: &Path) -> Vec<PathBuf> {
 }
 
 fn merge_jacoco(root: &Path) -> Result<Keyed<Vec<JacocoMethod>>, String> {
+    merge_jacoco_files(&jacoco_paths(root))
+}
+
+fn merge_jacoco_files(paths: &[PathBuf]) -> Result<Keyed<Vec<JacocoMethod>>, String> {
     let mut merged: Keyed<Vec<JacocoMethod>> = Keyed::default();
-    for (path, text) in merge_texts(&jacoco_paths(root))? {
+    for (path, text) in merge_texts(paths)? {
         let index =
             parse_jacoco_index(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         for (key, methods) in index {
