@@ -5,7 +5,7 @@ Status: ready for release. The source tree of the three tools is final, Mads Mad
 ## 1. Release id and commit
 
 - Release id: `coverage-1`.
-- Tool source commit: `03610899d90d6fe7b574a79689d265e5ae728dd7`. The binaries in section 3 were built from this tree. The three later commits under `tools/` (`87b31a0`, `1f168fe`, `7be66b7`) change only logs, fixtures, recordings, parity data, and tests, so the binaries do not change.
+- Tool source commit: `03610899d90d6fe7b574a79689d265e5ae728dd7`. The binaries in section 3 were built from this tree. The five later commits under `tools/` (`87b31a0`, `1f168fe`, `7be66b7`, `c90914d`, `25b636e`) change only logs, fixtures, recordings, parity data, and tests, so the binaries do not change.
 - The skills and this note are in the commit that follows it. Find that commit with `git log -1 -- docs/handoffs/coverage-release.md`.
 
 ## 2. Install
@@ -270,8 +270,10 @@ The list has one line for each commit under `tools/` since that commit. It was m
 
 Warning: an existing waiver can stop matching. A waiver matches a mutant on its form id and on a hash. The tools give no warning when a waiver stops matching. After you install this release, run each gate once and read each new survivor. Treat a survivor in a function that has a nested function, a Go declaration list, a generator, a Rust trait impl, or a Clojure `comment`, `quote`, or `#_` form as a possible waiver that no longer matches.
 
-The first twelve lines are the commits of this release. Two merge commits (`26aeed1` and `d8b17e0`) carry no change of their own.
+The first fourteen lines are the commits of this release. Two merge commits (`26aeed1` and `d8b17e0`) carry no change of their own.
 
+- 25b636e mutator: point the parity test comment at the archived plan (MU-36, MU-37) [none]
+- c90914d mutator: record the parity run of the coverage release in last-run.txt (MU-PB-2) [none]
 - 7be66b7 mutator: approve the five coverage entries (MU-35, MU-36, MU-37) [none]
 - 1f168fe crapper: add the five approved coverage fixes with fixtures, recordings and tests (CR-36, CR-37, CR-38, AC-47, AC-48, AC-49) [none]
 - 87b31a0 crapper, dryer, mutator: log the final gates and parity runs of the coverage release (CR-36, CR-37, CR-38, MU-35, MU-36, MU-37) [none]
@@ -395,7 +397,7 @@ The runners ran against the pinned originals, in a scratch worktree. None of the
 | --- | --- |
 | dryer | 41 cases, 0 failed, 11 accepted differences. The original needs `tree-sitter==0.26.1` and `tree-sitter-language-pack==1.25.0`. With the newest grammar bundle, five cases fail, as `tools/dryer/LOG.md` says. |
 | crapper | 71 runs, 48 pass, 22 accepted differences, 1 skipped (`cr13-python`, because this host has no `coverage` tool), 0 failed. The five new `fix-coverage-*` runs are accepted differences. |
-| mutator | 42 runs, 36 pass, 6 accepted differences, 0 failed. The two help runs are accepted now that the three ids are approved. |
+| mutator | 42 runs, 36 pass, 6 accepted differences, 0 failed. `tools/mutator/parity/last-run.txt` holds this run. The two help runs are accepted now that the three ids are approved. |
 
 The mutator runner needs an absolute `MUTATOR_BIN`, because runs happen in copies of the fixture. The dryer runner needs an absolute `--port`, for the same reason, and Python 3.10 or later.
 
