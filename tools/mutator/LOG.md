@@ -612,3 +612,9 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - The help lists the option. Added the entry `coverage-report` to `parity/fixes.toml` without `approved`, named it in the two help runs of `parity/coverage.toml`, and added `--coverage-report` to `PORT_ONLY_FLAGS`. Added MU-37 and AC-35 to the PRD. Mads Madsen must approve the entry.
 - Gates on the changed lines of `src/cli.rs` and `src/coverage.rs`: `crapper --threshold 10` exit 0, `dryer --threshold 0.8` no candidates, `mutator --max-workers 2` exit 0 (9 mutants killed, 0 survivors, 0 uncovered).
 - Tests: `cargo test`, clippy, `cargo fmt --check`, `cargo build --release`, and `python3.12 -m unittest parity.test_status parity.test_pin` pass.
+
+## 2026-12-01: parity test for the coverage options, and how `SF:` paths resolve (MU-35, MU-36, MU-37)
+
+- Plan step 9. `lookup` and `candidate_paths` in `src/coverage.rs` match the `SF:` text of a record to a source path by an exact candidate (relative and absolute spelling) first, then by the best suffix. They never use the place of the report, so a copy of a report in another directory gives the same result. `crapper` also tries the spelling without `src/`, and mutator does not. This is in MU-37 (rule 10) and CR-38 (rule 8).
+- Plan step 10. Added `tests/coverage_only_parity.rs` with 19 tests for the 13 cases. Each compares `--coverage-only` and `--coverage-report` with a normal `--coverage-command` run by exit code and by the bytes of every snapshot, with real LCOV, Go, and JaCoCo files. Tests that compare snapshots also check that at least one mutant was killed, so an empty result cannot pass. All 19 passed at the first run. Added AC-36 to `docs/prd/mutator.md`.
+- Tests: `cargo test`, clippy, `cargo fmt --check`, `python3.12 -m unittest parity.test_status parity.test_pin`, and `dryer --threshold 0.8` on the new file pass. No production file changed, so the crapper and mutator gates have no changed line to check.
