@@ -39,7 +39,7 @@ A unit or a feature passes its gates when all of these are true at once:
 1. All tests pass.
 2. `crapper` reports no function with a CRAP score higher than 10 in the functions that contain a changed line.
 3. `dryer` reports no candidate pair with a score of 0.8 or more in the checked files in which the `:start-line` to `:end-line` range of one of the two sides holds a changed line of that side's `:file`. A pair of two old forms does not count.
-4. `mutator` exits `0` for the changed lines, and its snapshots have 0 uncovered sites in the checked functions. Delete the snapshot of the file before each run, as below. Then a survivor can come only from a changed line.
+4. `mutator` exits `0` for the changed lines, and its snapshots have 0 uncovered sites in the checked functions. A failed `--coverage-command` exits `4` and fails this condition. Delete the snapshot of the file before each run, as below. Then a survivor can come only from a changed line.
 
 `dryer` checks whole files. `crapper` and `mutator` check only the changed lines of each file. Run them once for each changed file that is not a test file. Leave out a file that no longer exists. Give each run the changed lines of that file in `--lines`. Skip a file that has no changed line. Skip a file that is not source code in a language the tools know, such as the build manifest of a project or a README file. Do not use `--changed` for `crapper` or `mutator`.
 
@@ -74,6 +74,10 @@ A plain run skips a test file. No tool enters a directory named `test`, `tests`,
 The unit gates see only uncommitted changes. The feature gates see the whole feature. They catch a problem that spans two units, for example duplication between code from unit 1 and code from unit 3.
 
 Retry limit: you have 5 tries for each gate. The count is separate for each gate of each unit and for each gate of the feature gates. The count restarts for each new unit and for the feature gates. A return to step 11 does not restart the count of tries of a gate. A try is one failed run of the gate after a change. The first failed run of a gate is try 1. The loop stops after the fifth failed run of a gate, and no sixth run of that gate follows. A run that passes uses no try, so a passing run after a rebase leaves the count as it was. A failed feature gate sends the loop back to step 7 and then to step 10. That return does not restart the count of the feature gates, and a unit that the fix adds has its own unit counts from step 3. A gate that fails after the rebase of step 11 counts as a failed run of that gate, and its fix returns to step 7 through the same rule. If a gate still fails after the limit, stop (stop condition 1). Do not lower a threshold, delete a test, or edit a gate command to pass.
+
+If `crapper` or `mutator` exits `4`, the coverage command failed. The gate has failed, and no table and no snapshot were written. The run uses one try of that gate, and the retry rules above stay as written. Read the line `Coverage command failed:` first on stderr. Fix the coverage command. Do not change the code and do not lower a threshold.
+
+`--coverage-only` and `--coverage-report` change only where the coverage data comes from. Use them only when the user or the project instructions name them. A gate command and a threshold are never edited (SK-9), so never use these flags to make a gate pass. `--coverage-only` runs the coverage command once and prints the path of each report on stdout. Pass each path to a later run with `--coverage-report`. A run with `--coverage-report` needs at least one path. The `crapper` and `mutator` skills give the rules of each flag.
 
 ## Stop conditions
 

@@ -77,15 +77,50 @@ A checked form is a form whose `:file` is that changed file and whose `:line` to
 
 | Code | Meaning | What you do |
 | --- | --- | --- |
-| 0 | Every executed mutant was killed, or nothing ran. | Read the snapshots. The gate passes only if `:uncovered` is 0 in every checked form. An exit 0 with a notice on stderr that no coverage data was found is a fail: no report was found, so no site was covered. Fix the coverage command. An exit 0 with a warning on stderr that the coverage tool failed is also a fail: every site scores 0%. Fix the coverage run. Do not pass `--no-coverage`: it sets `:uncovered` to 0, so the snapshot check proves nothing. It also edits a gate command (SK-9). |
+| 0 | Every executed mutant was killed, or nothing ran. | Read the snapshots. The gate passes only if `:uncovered` is 0 in every checked form. An exit 0 with a notice on stderr that no coverage data was found is a fail: no report was found, so no site was covered. An exit 0 with a warning on stderr that the default coverage tool failed is also a fail: every site scores 0%. Fix the coverage run in both cases. Do not pass `--no-coverage`: it sets `:uncovered` to 0, so the snapshot check proves nothing. It also edits a gate command (SK-9). |
 | 1 | Usage error. | Fix the command. |
 | 2 | The baseline tests failed. | Fix the failing tests first. mutator cannot judge the tests until they pass. |
 | 3 | At least one mutant survived. | Find the survivors in `:outcomes` and kill them, as below. You deleted the snapshot of the file before the run, so each survivor comes from a changed line. |
-| other code | `--coverage-command` failed and returned its own exit code. | Read the message on stderr. It names the exit code. Fix the coverage command. |
+| 4 | The explicit `--coverage-command` failed. | Read the first line on stderr after the command ends: `Coverage command failed: <reason>`. Then read the last 20 lines of its output, unless the reason is `could not start:`. Fix the coverage command. No baseline, no mutant, and no snapshot change happened. |
 
-mutator reads the coverage report `lcov.info` in the same two places as crapper: below `coverage/` and below `target/coverage/` of the project root, at any depth. It reads no report at another path. With no report that it reads, mutator finds no coverage data for each file, prints a notice on stderr, counts every site as uncovered, and still exits 0. The row above makes that run a fail. Fix the output path of the coverage command. A custom coverage command does not always create the output directory, so create it before the run. With no coverage command, mutator runs the default command of each language and creates the directory itself. The default Rust run writes its report to `target/coverage/rust/lcov.info`, and mutator reads it.
+mutator reads the coverage report `lcov.info` in the same two places as crapper: below `coverage/` and below `target/coverage/` of the project root, at any depth. It reads no report at another path. With no report that it reads, mutator finds no coverage data for each file, prints a notice on stderr, counts every site as uncovered, and still exits 0. The row for code 0 makes that run a fail. Fix the output path of the coverage command. A custom coverage command does not always create the output directory, so create it before the run. With no coverage command, mutator runs the default command of each language and creates the directory itself. The default Rust run writes its report to `target/coverage/rust/lcov.info`, and mutator reads it.
 
-A failed `--coverage-command` can also exit with 1, 2, or 3, because its code is not a mutator code. Code 1 looks like a usage error. Read stderr before you read those rows: the message names the exit code of the failed command.
+An explicit `--coverage-command` that fails exits 4, not the code of the command. Code 4 belongs to no mutator check, so a failed command cannot look like a usage error or a baseline failure. The line `Coverage command failed:` on stderr names the reason.
+
+## Run the coverage once, or name the reports
+
+Use `--coverage-only` and `--coverage-report` only when the user or the project instructions name them. Never use them to make a gate pass. A gate command is not edited, see the `lagom-mode` skill.
+
+`--coverage-only` runs one explicit `--coverage-command` and lists the report files of the selected source files. The file selection is the one of a normal run.
+
+* The command runs once in the project root. Its stdout goes to stderr.
+* stdout holds one absolute path per line for each report file that exists and is not empty. Each real file appears once, and the first path wins. No other text goes to stdout. The order is Go profile, JaCoCo, LCOV, Cloverage HTML.
+* mutator lists only the reports that match the languages of the selected files. Java files get JaCoCo. Go files get Go profiles. Clojure files get LCOV and Cloverage HTML. Other files get LCOV.
+* The option runs no restore, no baseline, and no mutant. It writes no snapshot.
+* If no source file is selected, the command does not run. stdout is empty, stderr has `No source files. The coverage command did not run.`, and the exit is 0. An empty stdout without the note means the command wrote no report.
+* The command has no time limit. A hung command hangs mutator. Set the time limit outside the tool.
+* The option needs `--coverage-command`. It cannot be combined with `--no-coverage`, `--use-existing-coverage`, or `--scan`. Such a combination exits 1.
+* `--lines`, `--max-workers`, and `--test-command` have no effect.
+
+`--coverage-report <path>` reads the report files that you name, then goes on as a normal run: restore, baseline, mutants, snapshots, and the exit codes 0, 2, and 3. It runs no coverage tool and no coverage command.
+
+* Repeat the option to name more than one file. A relative path is relative to the project root, and an absolute path stays.
+* The file name sets the type: `lcov.info`, `coverage.out` (Go), or `jacoco.xml`. Another name, or a path that ends in `.html`, exits 1 with `Report type is not supported: <path>`. There is no `lcov:<path>` form. Pass the path alone.
+* mutator reads only the named files, in the given order, each real file once. A missing or empty file gives no coverage and no error.
+* mutator reads a named file only when its type matches the selected files. Java files read only JaCoCo files. Go files read only Go profiles. Other files read only LCOV files.
+* A selected Clojure file is refused: exit 1 with `--coverage-report is not supported for Clojure files`. Use another way to get coverage for Clojure.
+* The option cannot be combined with `--coverage-command`, `--use-existing-coverage`, `--no-coverage`, `--coverage-only`, or `--scan`. Such a combination exits 1.
+* A caller that has no report path must not use `--coverage-report`. Zero options is a normal run that starts the default coverage tools.
+
+A typical use runs `mutator --coverage-only --coverage-command '<command>'` once, then passes each printed path to later runs as `--coverage-report`, or to crapper.
+
+mutator resolves each `SF:` path in an LCOV report by exact spelling first, then by best suffix. It does not use the place of the report file, and it does not resolve a relative path against the directory of the report. A copy of the report in another directory with the same name gives the same result. You do not have to do anything. Two equally good keys give no coverage for the file.
+
+If the explicit command fails, mutator exits 4. The first line on stderr after the command ends is `Coverage command failed: <reason>`. The reason is `exited with code N`, `killed by signal N`, or `could not start: <system error>`. The next lines are the last 20 lines of the output, except after `could not start:`. A child of the command that a signal kills makes `sh` end with code 128 plus the signal. The line then reads `exited with code 137`. The line reads `killed by signal 9` only when the `sh` process itself is killed, for example `kill -9 $$`. An empty value, or a value that starts with `-`, is a usage error: exit 1 with `--coverage-command requires a value`.
+
+`--use-existing-coverage` and `--scan` do not run the command. A failed command gives no failure there.
+
+Run `mutator --help` and make sure that it lists `--coverage-only` and `--coverage-report`. An older build lacks them. Install the release, see `docs/handoffs/coverage-release.md`.
 
 ## Act on an outcome
 
