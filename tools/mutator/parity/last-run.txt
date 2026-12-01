@@ -1,5 +1,5 @@
 # Parity run of the mutator port against the original
-# date -u: 2026-11-20T23:48:42Z
+# date -u: 2026-12-01T21:03:22Z
 # uname -m: arm64
 # venv: /tmp/mutator-orig (python3.12 -m venv), original installed with
 #   /tmp/mutator-orig/bin/pip install "git+https://github.com/unclebob/mutator@a5a0cb803b66e0cdb8bf471b3b08af701d424a41"
@@ -7,12 +7,13 @@
 #   git -C /tmp/crapper-orig checkout 6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d
 #   ln -s /tmp/crapper-orig /tmp/mutator-orig/lib/crapper
 #   (the original's crapper_link.py looks for <venv>/lib/../crapper/src)
-# commands, from tools/mutator of /tmp/lagom-fix11:
-#   cargo build --release
-#   ORIGINAL_PYTHON=/tmp/mutator-orig/bin/python MUTATOR_BIN=/tmp/lagom-fix11/tools/mutator/target/release/mutator /tmp/mutator-orig/bin/python parity/run.py
+# commands, from tools/mutator of a scratch copy at /tmp/mutator-parity (source commit 7e544d4b976a0beb4a96391d94a14ca805a92e6e):
+#   cargo build --release (the binary is the one of tools/mutator/target/release)
+#   ORIGINAL_PYTHON=/tmp/mutator-orig/bin/python MUTATOR_BIN=<absolute path>/tools/mutator/target/release/mutator /tmp/mutator-orig/bin/python parity/run.py
+# original grammar: tree-sitter 0.27.0 and tree-sitter-language-pack 1.28.0 (the newest, no pin)
 # exit code: 0
-DIFF-ALLOWED flag-help-short                      exit original=0 port=0  metrics=0  info: stdout-diff=22 stderr-diff=0  | stdout differs in 22 lines
-DIFF-ALLOWED flag-help-long                       exit original=0 port=0  metrics=0  info: stdout-diff=22 stderr-diff=0  | stdout differs in 22 lines
+DIFF-ALLOWED flag-help-short                      exit original=0 port=0  metrics=0  info: stdout-diff=28 stderr-diff=0  | stdout differs in 28 lines
+DIFF-ALLOWED flag-help-long                       exit original=0 port=0  metrics=0  info: stdout-diff=28 stderr-diff=0  | stdout differs in 28 lines
 PASS         flag-root                            exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
 PASS         flag-source-root-short               exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
 PASS         flag-source-root-long                exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
@@ -29,19 +30,19 @@ PASS         flag-timeout-factor                  exit original=3 port=3  metric
 PASS         flag-mutation-warning                exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
 PASS         flag-max-workers                     exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
 PASS         flag-verbose                         exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=58
-PASS         usage-mutate-all-since-last-run      exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-no-coverage-coverage-command   exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-scan-mutate-all                exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-scan-max-workers               exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-unknown-flag                   exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-missing-value                  exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-timeout-factor-not-number      exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-timeout-factor-zero            exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-max-workers-zero               exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-lines-zero                     exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
-PASS         usage-lines-not-int                  exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=22
+PASS         usage-mutate-all-since-last-run      exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-no-coverage-coverage-command   exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-scan-mutate-all                exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-scan-max-workers               exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-unknown-flag                   exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-missing-value                  exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-timeout-factor-not-number      exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-timeout-factor-zero            exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-max-workers-zero               exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-lines-zero                     exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
+PASS         usage-lines-not-int                  exit original=1 port=1  metrics=0  info: stdout-diff=0 stderr-diff=28
 PASS         exit-2-baseline-fails                exit original=2 port=2  metrics=2  info: stdout-diff=0 stderr-diff=0
-PASS         exit-3-survivor-changed-backup       exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
+PASS         exit-3-survivor-changed-backup       exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=2
 PASS         differential-default                 exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
 PASS         fixture-clojure                      exit original=3 port=3  metrics=1  info: stdout-diff=0 stderr-diff=0
 PASS         fixture-java                         exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
@@ -49,3 +50,7 @@ PASS         fixture-go                           exit original=3 port=3  metric
 PASS         fixture-typescript                   exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
 PASS         fixture-rust                         exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
 PASS         fixture-python                       exit original=3 port=3  metrics=2  info: stdout-diff=0 stderr-diff=0
+DIFF-ALLOWED fix-nested-functions                 exit original=0 port=0  metrics=0  info: stdout-diff=32 stderr-diff=0  | stdout differs in 32 lines
+DIFF-ALLOWED fix-naming-parity                    exit original=0 port=0  metrics=0  info: stdout-diff=7 stderr-diff=0  | stdout differs in 7 lines
+DIFF-ALLOWED fix-rust-nested-test-code-no-sites   exit original=0 port=0  metrics=0  info: stdout-diff=3 stderr-diff=0  | stdout differs in 3 lines
+DIFF-ALLOWED fix-snapshot-storage-identity        exit original=0 port=0  metrics=0  info: stdout-diff=4 stderr-diff=0  | stdout differs in 4 lines
