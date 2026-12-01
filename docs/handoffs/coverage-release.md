@@ -1,11 +1,11 @@
 # Release notes: coverage options of crapper and mutator
 
-Status: draft for review. The source tree of the three tools is final for the three features. Four things are still open: the approval of the `fixes.toml` entries (section 7), the parity runs against the original tools, the last gate run (section "Gates"), and a refresh of this note after the last tool commit. A commit under `tools/` after this note changes the changelog count and the hashes, so run these steps again then.
+Status: ready for release. The source tree of the three tools is final, Mads Madsen approved all ten `fixes.toml` entries (section 7), and the gates and the parity runners pass. A commit under `tools/` after this note changes the changelog count and the hashes, so run these steps again then.
 
 ## 1. Release id and commit
 
 - Release id: `coverage-1`.
-- Tool source commit: `03610899d90d6fe7b574a79689d265e5ae728dd7`. The binaries in section 3 were built from this tree. The one later commit under `tools/`, `87b31a061373a9b4098802afa03a26a30749de99`, changes only the three `LOG.md` files, so the binaries do not change.
+- Tool source commit: `03610899d90d6fe7b574a79689d265e5ae728dd7`. The binaries in section 3 were built from this tree. The three later commits under `tools/` (`87b31a0`, `1f168fe`, `7be66b7`) change only logs, fixtures, recordings, parity data, and tests, so the binaries do not change.
 - The skills and this note are in the commit that follows it. Find that commit with `git log -1 -- docs/handoffs/coverage-release.md`.
 
 ## 2. Install
@@ -270,8 +270,10 @@ The list has one line for each commit under `tools/` since that commit. It was m
 
 Warning: an existing waiver can stop matching. A waiver matches a mutant on its form id and on a hash. The tools give no warning when a waiver stops matching. After you install this release, run each gate once and read each new survivor. Treat a survivor in a function that has a nested function, a Go declaration list, a generator, a Rust trait impl, or a Clojure `comment`, `quote`, or `#_` form as a possible waiver that no longer matches.
 
-The first ten lines are the commits of this release. Two merge commits (`26aeed1` and `d8b17e0`) carry no change of their own.
+The first twelve lines are the commits of this release. Two merge commits (`26aeed1` and `d8b17e0`) carry no change of their own.
 
+- 7be66b7 mutator: approve the five coverage entries (MU-35, MU-36, MU-37) [none]
+- 1f168fe crapper: add the five approved coverage fixes with fixtures, recordings and tests (CR-36, CR-37, CR-38, AC-47, AC-48, AC-49) [none]
 - 87b31a0 crapper, dryer, mutator: log the final gates and parity runs of the coverage release (CR-36, CR-37, CR-38, MU-35, MU-36, MU-37) [none]
 - 0361089 mutator: parity test for --coverage-only and --coverage-report (MU-35, MU-36, MU-37) [none]
 - 55bdfce crapper: parity test for --coverage-only and --coverage-report (CR-36, CR-37, CR-38) [none]
@@ -348,12 +350,12 @@ The first ten lines are the commits of this release. Two merge commits (`26aeed1
 
 ## 7. Approval
 
-Mads Madsen has not approved the `fixes.toml` entries yet, so this release is not complete. Each of these entries needs the approval.
+Mads Madsen approved all ten `fixes.toml` entries on 2026-12-01. The entries are:
 
-- crapper (drafts in `docs/handoffs/coverage-release-fixes-draft.md`, not yet in `tools/crapper/parity/fixes.toml`): `coverage-command-exit-code`, `coverage-command-killed-by-signal`, `coverage-command-start-failure`, `coverage-only`, `coverage-report`. An entry gets `approved_by = "Mads Madsen"` in the same commit that adds its fixture, its recording under `parity/recorded/`, and its test.
-- mutator (in `tools/mutator/parity/fixes.toml`, without `approved`): `coverage-command-exit-code`, `coverage-command-killed-by-signal`, `coverage-command-start-failure`, `coverage-only`, `coverage-report`. After the approval, each gets `approved = true`, and `parity/test_status.py` names the approved ids.
+- crapper, in `tools/crapper/parity/fixes.toml` with `approved_by = "Mads Madsen"`: `coverage-command-exit-code`, `coverage-command-killed-by-signal`, `coverage-command-start-failure`, `coverage-only`, and `coverage-report`. The five entries share the fixture `coverage-options`, which is a copy of `python`, because the runner exempts a difference by fixture name.
+- mutator, in `tools/mutator/parity/fixes.toml` with `approved = true`: `coverage-command-exit-code`, `coverage-command-killed-by-signal`, `coverage-command-start-failure`, `coverage-only`, and `coverage-report`.
 
-Mads Madsen also decides these points. The notes follow the defaults of the plan.
+The twelve points below follow the defaults of the plan. They were part of the drafts. Mads Madsen can still change any of them.
 
 1. The reserved code is 4, and the Git passthrough codes stay as they are.
 2. There is no typed form `--coverage-report lcov:<path>`.
@@ -368,8 +370,6 @@ Mads Madsen also decides these points. The notes follow the defaults of the plan
 11. `--coverage-report` has no form for an empty set. A normal run with no reports writes a snapshot, and a skipped tool writes none.
 12. `--coverage-report` for Clojure in mutator is refused with exit 1. The rule is stricter than needed, because a normal run falls back to LCOV when no Cloverage HTML matches. Mads Madsen can relax it.
 
-When the approval is complete, this section must say so in one sentence that names each approved entry.
-
 ## Gates
 
 The final run was done on a clean worktree of the commit in section 1, with release builds of the three tools. The gate commands ran on the lines that the release changed in each source file (`git diff -U0 0d37c29 HEAD`). The files are `src/cli.rs`, `src/runners/mod.rs`, and `src/coverage/mod.rs` of crapper, and `src/cli.rs`, `src/cover_run.rs`, `src/coverage.rs`, `src/runner.rs`, and `src/workers.rs` of mutator.
@@ -377,7 +377,7 @@ The final run was done on a clean worktree of the commit in section 1, with rele
 | Gate | Result |
 | --- | --- |
 | `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` in `tools/crapper`, `tools/mutator`, and `tools/dryer` | all three crates pass |
-| `dryer --threshold 0.8` on the changed files of crapper and of mutator | exit 0, no pair |
+| `dryer --threshold 0.8` on the changed files of crapper and of mutator, and on `tests/fixes.rs` of crapper | exit 0, no pair |
 | `crapper --threshold 10 --lines <changed lines>` on each of the eight files | exit 0 for each file |
 | `mutator --max-workers 2 --lines <changed lines>` on the three crapper files | exit 0. 8 mutants killed in `cli.rs`, 2 in `runners/mod.rs`, 4 in `coverage/mod.rs`. No survivor, nothing uncovered |
 | `mutator --max-workers 2 --lines <changed lines>` on the five mutator files | exit 0. 18 mutants killed in `cli.rs`, 5 in `coverage.rs`. `cover_run.rs`, `runner.rs`, and `workers.rs` have no mutation site on the changed lines. No survivor, nothing uncovered |
@@ -394,16 +394,16 @@ The runners ran against the pinned originals, in a scratch worktree. None of the
 | Tool | Result |
 | --- | --- |
 | dryer | 41 cases, 0 failed, 11 accepted differences. The original needs `tree-sitter==0.26.1` and `tree-sitter-language-pack==1.25.0`. With the newest grammar bundle, five cases fail, as `tools/dryer/LOG.md` says. |
-| crapper | 66 runs, 48 pass, 17 accepted differences, 1 skipped (`cr13-python`, because this host has no `coverage` tool), 0 failed. |
-| mutator | 42 runs, 36 pass, 4 accepted differences, 2 fail. The two failures are `flag-help-short` and `flag-help-long`. The help text of the port has the new options and the line `4  coverage command failed`. These differences name `coverage-command-exit-code`, `coverage-only`, and `coverage-report`, which are not approved. So the runner does not accept them. The other 40 runs are pass or accepted. |
+| crapper | 71 runs, 48 pass, 22 accepted differences, 1 skipped (`cr13-python`, because this host has no `coverage` tool), 0 failed. The five new `fix-coverage-*` runs are accepted differences. |
+| mutator | 42 runs, 36 pass, 6 accepted differences, 0 failed. The two help runs are accepted now that the three ids are approved. |
 
 The mutator runner needs an absolute `MUTATOR_BIN`, because runs happen in copies of the fixture. The dryer runner needs an absolute `--port`, for the same reason, and Python 3.10 or later.
 
 ### Exit criteria of the plan
 
-I ran all 43 criteria. Criteria 10, 11, and 37 failed in my first batch run only because of a quoting error of my script. They pass when run alone. 39 criteria pass. These four do not pass yet.
+I ran all 43 criteria after the approval. 41 pass as written. These two do not pass as written, and they pass in a working form of the same command.
 
-1. Criterion 20 fails until the approval. The mutator parity runner fails the two help runs until the three ids `coverage-command-exit-code`, `coverage-only`, and `coverage-report` get `approved = true`. The command also uses a relative `MUTATOR_BIN`, which fails in the fixture copies, so the run above used an absolute path.
-2. Criterion 36 fails until the approval. The crapper `fixes.toml` has 17 entries and needs 22. The five drafts are in `docs/handoffs/coverage-release-fixes-draft.md`.
-3. Criterion 41 needs the approval sentence of section 7.
-4. Criterion 19 fails as written, because `python3` is Python 3.9 on this host and the dryer runner needs the arguments `--port` and `--original`. In its working form, with Python 3.12 and those arguments, the dryer run passes.
+1. Criterion 19 uses `python3`, which is Python 3.9 on this host, and the dryer runner needs the arguments `--port` and `--original`. With Python 3.12 and those arguments, the dryer run passes (41 cases, 0 failed).
+2. Criterion 20 uses a relative `MUTATOR_BIN`, which fails in the fixture copies. With an absolute path, the mutator run passes (42 runs, 0 failed).
+
+Criterion 41 passes with the sentence of section 7. Criterion 35 passes when the changelog has one line for each commit under `tools/`.

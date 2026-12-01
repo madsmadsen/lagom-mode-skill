@@ -1,6 +1,6 @@
 # Draft `fixes.toml` entries for crapper (requirement CR-36)
 
-Status: draft. Nothing here is in `tools/crapper/parity/fixes.toml`. An entry without `approved_by` makes the test `ac_24_fixes_entries_approved` and the parity runner fail. Mads Madsen must approve each entry first. After the approval, one commit adds each entry with `approved_by = "Mads Madsen"`, its fixture, its `fix-<id>` run in `parity/coverage.toml`, its recording under `parity/recorded/`, and its test in `tests/fixes.rs`.
+Status: approved by Mads Madsen on 2026-12-01 and added to `tools/crapper/parity/fixes.toml`. The fixture of the five entries is `coverage-options`, a copy of `python`, because the runner exempts a difference by fixture name. An entry without `approved_by` makes the test `ac_24_fixes_entries_approved` and the parity runner fail. Mads Madsen must approve each entry first. After the approval, one commit adds each entry with `approved_by = "Mads Madsen"`, its fixture, its `fix-<id>` run in `parity/coverage.toml`, its recording under `parity/recorded/`, and its test in `tests/fixes.rs`.
 
 Each entry has a new requirement (CR-36 in `docs/prd/crapper.md`) and a test that fails on the recorded output of the original. The original exits with 0 for each case below, or with 2 when `--threshold` is exceeded and the empty coverage gives a score above the limit.
 
