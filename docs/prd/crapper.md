@@ -28,7 +28,7 @@ crapper gives a CRAP score to each function, so that a human or an agent can fin
 
 ## 4. Non-goals
 
-1. The port does not add languages or metrics. It adds two options that the original does not have: `--lines` (CR-26) and `--coverage-only` (CR-37).
+1. The port does not add languages or metrics. It adds three options that the original does not have: `--lines` (CR-26), `--coverage-only` (CR-37), and `--coverage-report` (CR-38).
 2. The port does not change the formula or the threshold logic of the original. A bug fix is not a change of formula. A fixes.toml entry is not a change of formula.
 3. Mads Madsen says that the port is published in a public repository on GitHub. This document does not check that. The port is not published to crates.io.
 4. The port does not support Windows.
@@ -140,6 +140,15 @@ This section holds a difference that does not come from an upstream issue or pul
   4. After a successful command, crapper prints one absolute path on each line of stdout and nothing else. It lists each report file that CR-12 reads, in this order: Go profiles, JaCoCo reports, LCOV reports, and Cloverage form HTML files. It lists only a file that exists and is not empty. It lists each real file once, with the path that comes first in that order. A command that writes no report gives an empty stdout and exit code 0.
   5. `--lines` and `--threshold` have no effect. The option writes no snapshot.
   6. The help text lists the option.
+- CR-38: The port has the option `--coverage-report <path>`. The original does not have it and rejects it as an unknown option. The option names a coverage report that crapper reads instead of a report that it finds or that a command writes. The option can repeat. These rules hold:
+  1. A relative path is relative to the project root (`--root`), as a path argument is. An absolute path stays as it is. The file can lie in any directory. The discovery rules of CR-12 do not apply to it.
+  2. The file name sets the type. `lcov.info` is an LCOV report, `coverage.out` is a Go profile, and `jacoco.xml` is a JaCoCo report. There is no other way to set the type. A name with a prefix, such as `lcov:<path>`, is not supported. Any other file name, and any path that ends in `.html`, gives exit code 1, the message `Report type is not supported: <path>` with the path as the caller wrote it, and the help text on stderr. Crapper checks the names before it does any other work. It writes no snapshot.
+  3. Crapper reads only the named files, in the order that the caller gave them. It does not sort them. A later LCOV file replaces the record of an earlier file for the same source file. It reads each real file once, and the first path wins. It runs no coverage tool and no coverage command, and it reads no file that it finds by CR-12. The rest of the run is a normal run: crapper scores the functions, prints the table, writes the snapshot, and checks `--threshold`.
+  4. A named file that does not exist, and a named file that is empty, give no coverage and no error. A malformed Go profile or a malformed JaCoCo report gives an error, as it does for a report that crapper finds by CR-12.
+  5. The option cannot be combined with `--coverage-command`, `--use-existing-coverage`, `--no-coverage`, or `--coverage-only`. Each of these gives exit code 1, the message `--coverage-report cannot be combined with <option>`, and the help text on stderr. This message comes before the message of any other conflict.
+  6. A run with no `--coverage-report` option is a normal run, because the option has no form for an empty set. A caller that has no report path does not use the option.
+  7. For the same reports, a run with `--coverage-report` gives the same stdout and the same snapshot as a run with `--use-existing-coverage` that finds the reports at their normal places.
+  8. The help text lists the option.
 
 ## 6. Non-functional requirements
 
@@ -151,7 +160,7 @@ This section holds a difference that does not come from an upstream issue or pul
 
 ## 7. Parity and bug fixes
 
-The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has twelve deliberate differences that are not bug fixes:
+The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has thirteen deliberate differences that are not bug fixes:
 
 - CR-25 leaves out Rust test code.
 - CR-26 adds the option `--lines`.
@@ -165,6 +174,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 - CR-34 hides the functions in quoted, commented, and discarded Clojure forms.
 - CR-36 stops the run with exit code 4 when the coverage command fails.
 - CR-37 adds the option `--coverage-only`.
+- CR-38 adds the option `--coverage-report`.
 
 - CR-PB-1: `tools/crapper/parity/upstream.toml` records the pinned commit of the original and the exact versions of `tree-sitter`, `tree-sitter-language-pack`, and each other Python dependency of the original. The parity runner installs these versions.
 - CR-PB-2: A change of the pinned commit needs a passing parity run, as AC-1 defines a pass. The parity runner writes `tools/crapper/parity/last-run.toml` with the commit and the result.
@@ -246,6 +256,17 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     6. No `.metrics/crap.edn` exists after any run of this mode. `--lines` and `--threshold` do not change stdout.
     7. `--coverage-only` without `--coverage-command`, and with `--no-coverage`, and with `--use-existing-coverage`, each give exit code 1, the matching message, and the help text on stderr. The command does not run.
     8. `crapper --help` lists `--coverage-only`.
+49. AC-49 (CR-38): The test file is `tools/crapper/tests/coverage_report.rs`. A project has one source file. Each case checks the exit code, stdout, stderr, and the snapshot.
+    1. For an LCOV report, a Go profile, and a JaCoCo report, a run with `--coverage-report <copy>` gives the same stdout and the same snapshot as a run with `--use-existing-coverage` that finds the report at its normal place. The copy lies in a directory outside the project and keeps the file name. The rows show coverage above 0.0%.
+    2. Two LCOV files that both have a record for the source file, with different hits, give two different results when the order of the two options changes. Each result is the result of the last file alone.
+    3. A report at `coverage/lcov.info` in the project is not read when another file is named.
+    4. The names `report.txt`, `lcov.out`, `coverage.xml`, and `index.html` each give exit code 1, the line `Report type is not supported: <path>` on stderr, the help text, an empty stdout, and no snapshot.
+    5. `--coverage-report` with `--coverage-command`, with `--use-existing-coverage`, with `--no-coverage`, and with `--coverage-only` each give exit code 1, the message `--coverage-report cannot be combined with <option>`, and the help text. The coverage command does not run.
+    6. A missing file and an empty file give 0.0% coverage and no error. A malformed Go profile and a malformed JaCoCo report each give exit code 1, an empty stdout, and a message that names the file.
+    7. A file and a symbolic link to it give the same result as the file alone.
+    8. A relative path is relative to `--root`.
+    9. No coverage tool runs, no line that starts with `+ (` is written, and the project has no `target` directory afterward.
+    10. `crapper --help` lists `--coverage-report`.
 
 ## 9. Risks
 

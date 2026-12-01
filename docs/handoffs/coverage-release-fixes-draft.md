@@ -56,3 +56,17 @@ fixture = "python"
 ```
 
 Run `fix-coverage-only`: `--coverage-only --coverage-command true` on the fixture `python`. Test property: the exit code is 0 and stdout is empty. The recorded output of the original has exit code 1 and the help text on stderr.
+
+## Entry 5: the option `--coverage-report`
+
+```toml
+[[fix]]
+id = "coverage-report"
+description = "Difference from the original, not from an upstream issue (CR-38). The original has no option that names the coverage reports to read."
+behavior = "The port accepts --coverage-report <path>, repeated. The file name sets the type (lcov.info, coverage.out, jacoco.xml). Any other name, and any .html path, gives exit code 1 and the message `Report type is not supported: <path>`. The port reads only the named files, in the given order, and runs no coverage tool and no coverage command. It cannot be combined with --coverage-command, --use-existing-coverage, --no-coverage, or --coverage-only. The original rejects the option as unknown and exits with 1."
+fixture = "python"
+```
+
+Run `fix-coverage-report`: `--coverage-report lcov.info` on the fixture `python` with an LCOV file at that path. Test property: the exit code is 0 and the table is printed. The recorded output of the original has exit code 1 and the help text on stderr.
+
+Decision for Mads Madsen: a caller with no report path must not use the option. A run with zero `--coverage-report` options is a normal run. A normal run with no report writes a snapshot, and a skipped tool writes none.

@@ -315,14 +315,17 @@ def run_setup(commands: list[str], project: Path) -> None:
 
 GO_TEST_TIME = re.compile(rb"(\t)\d+\.\d+s(\t)")
 # Help blocks that only the port has. The comparison leaves them out: the original
-# has no --lines option (CR-26), no --coverage-only option (CR-37), and does not
-# document its exit codes (CR-3, CR-13).
+# has no --lines option (CR-26), no --coverage-only option (CR-37), no
+# --coverage-report option (CR-38), and does not document its exit codes (CR-3, CR-13).
 PORT_ONLY_HELP = (
     b"  --lines <n,n,...>             Score only the functions that contain one of\n"
     b"                                these source lines. The report, the snapshot,\n"
     b"                                and --threshold see only those functions.\n",
     b"  --coverage-only               Run --coverage-command, print the paths of the\n"
     b"                                reports it wrote, one per line, and stop.\n",
+    b"  --coverage-report <path>      Read this coverage report instead of running\n"
+    b"                                coverage. May be repeated. The file name sets\n"
+    b"                                the type: lcov.info, coverage.out, jacoco.xml.\n",
     b"Exit codes:\n  0  success\n  1  usage error or another failure\n"
     b"  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n\n",
 )

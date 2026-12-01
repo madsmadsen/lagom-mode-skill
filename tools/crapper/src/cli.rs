@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
 
 use crate::analyze::analyze_files;
-use crate::coverage::{load_bundle, report_paths, CoverageBundle};
+use crate::coverage::{load_bundle, load_named_bundle, report_paths, CoverageBundle};
 use crate::discover::{
     is_test_file, iter_source_files, language_of, CLOJURE_TEST_SUFFIXES, GO_TEST_SUFFIX,
     JS_TEST_SUFFIXES, SKIP_DIRS, TEST_DIRS,
@@ -53,6 +53,9 @@ Options:
                                 coverage tools, then read the reports it wrote.
   --coverage-only               Run --coverage-command, print the paths of the
                                 reports it wrote, one per line, and stop.
+  --coverage-report <path>      Read this coverage report instead of running
+                                coverage. May be repeated. The file name sets
+                                the type: lcov.info, coverage.out, jacoco.xml.
   --threshold <number>          Exit 2 when the worst CRAP score is above this.
   --lines <n,n,...>             Score only the functions that contain one of
                                 these source lines. The report, the snapshot,
@@ -122,6 +125,7 @@ pub struct Options {
     pub use_existing_coverage: bool,
     pub coverage_command: Option<String>,
     pub coverage_only: bool,
+    pub coverage_reports: Vec<String>,
     pub threshold: Option<f64>,
     pub changed: bool,
     pub lines: Option<BTreeSet<u32>>,
@@ -137,6 +141,7 @@ impl Default for Options {
             use_existing_coverage: false,
             coverage_command: None,
             coverage_only: false,
+            coverage_reports: Vec::new(),
             threshold: None,
             changed: false,
             lines: None,
@@ -185,7 +190,8 @@ fn apply_option(options: &mut Options, args: &[String], index: usize) -> Result<
         "--use-existing-coverage" => options.use_existing_coverage = true,
         "--coverage-only" => options.coverage_only = true,
         "--changed" => options.changed = true,
-        "-s" | "--source-root" | "--root" | "--coverage-command" | "--threshold" | "--lines" => {
+        "-s" | "--source-root" | "--root" | "--coverage-command" | "--coverage-report"
+        | "--threshold" | "--lines" => {
             let value = take(args, index, arg)?;
             apply_value(options, arg, value)?;
             return Ok(2);
@@ -202,6 +208,7 @@ fn apply_value(options: &mut Options, option: &str, value: String) -> Result<(),
         "-s" | "--source-root" => options.source_roots.push(value),
         "--root" => options.project_root = PathBuf::from(value),
         "--coverage-command" => options.coverage_command = Some(value),
+        "--coverage-report" => options.coverage_reports.push(value),
         "--lines" => options.lines = Some(parse_lines(&value)?),
         _ => options.threshold = Some(parse_threshold(&value)?),
     }
@@ -240,6 +247,7 @@ fn parse_lines(raw: &str) -> Result<BTreeSet<u32>, String> {
 }
 
 fn check_conflicts(options: Options) -> Result<Options, String> {
+    check_coverage_reports(&options)?;
     if options.coverage_only {
         if options.coverage_command.is_none() {
             return Err("--coverage-only requires --coverage-command".to_string());
@@ -257,6 +265,44 @@ fn check_conflicts(options: Options) -> Result<Options, String> {
         return Err("--no-coverage cannot be combined with --coverage-command".to_string());
     }
     Ok(options)
+}
+
+/// CR-38: `--coverage-report` names the only coverage input, so it conflicts with every other
+/// coverage source. The file name sets the report type, and any other name is a usage error.
+/// The mode names the conflict inside `--coverage-only`, not its required command.
+fn check_coverage_reports(options: &Options) -> Result<(), String> {
+    if options.coverage_reports.is_empty() {
+        return Ok(());
+    }
+    let conflicts = [
+        (
+            options.coverage_command.is_some() && !options.coverage_only,
+            "--coverage-command",
+        ),
+        (options.use_existing_coverage, "--use-existing-coverage"),
+        (options.no_coverage, "--no-coverage"),
+        (options.coverage_only, "--coverage-only"),
+    ];
+    for (present, flag) in conflicts {
+        if present {
+            return Err(format!("--coverage-report cannot be combined with {flag}"));
+        }
+    }
+    for path in &options.coverage_reports {
+        if !is_supported_report(path) {
+            return Err(format!("Report type is not supported: {path}"));
+        }
+    }
+    Ok(())
+}
+
+/// CR-38: the type comes from the exact file name. Any other name, including one that ends in
+/// `.html`, is not supported.
+fn is_supported_report(path: &str) -> bool {
+    matches!(
+        Path::new(path).file_name().and_then(|name| name.to_str()),
+        Some("lcov.info" | "coverage.out" | "jacoco.xml")
+    )
 }
 
 /// A git call that failed. `code` is the status the process exits with.
@@ -437,6 +483,16 @@ fn coverage_bundle(
 ) -> Result<Option<CoverageBundle>, CoverageError> {
     if options.no_coverage {
         return Ok(None);
+    }
+    if !options.coverage_reports.is_empty() {
+        let paths: Vec<PathBuf> = options
+            .coverage_reports
+            .iter()
+            .map(|path| resolve(&root.join(path)))
+            .collect();
+        return load_named_bundle(&paths)
+            .map(Some)
+            .map_err(CoverageError::Other);
     }
     if options.use_existing_coverage {
         return load_bundle(root).map(Some).map_err(CoverageError::from);
@@ -702,6 +758,106 @@ mod tests {
                 parse_args(&args(&flags)),
                 Parsed::Help {
                     message: format!("{message}\n\n{}", help_text()),
+                    exit_code: 1,
+                },
+                "flags {flags:?}"
+            );
+        }
+    }
+
+    // CR-38
+    #[test]
+    fn cr_38_coverage_report_repeats_and_keeps_the_given_order() {
+        let flags = [
+            "--coverage-report",
+            "reports/lcov.info",
+            "--coverage-report",
+            "/abs/coverage.out",
+            "--coverage-report",
+            "reports/jacoco.xml",
+        ];
+        let Parsed::Analyze(options) = parse_args(&args(&flags)) else {
+            panic!("expected an analysis");
+        };
+        assert_eq!(
+            options.coverage_reports,
+            args(&[
+                "reports/lcov.info",
+                "/abs/coverage.out",
+                "reports/jacoco.xml"
+            ])
+        );
+    }
+
+    // CR-38
+    #[test]
+    fn cr_38_coverage_report_conflicts_with_every_other_coverage_source() {
+        let cases = [
+            (vec!["--coverage-command", "true"], "--coverage-command"),
+            (vec!["--use-existing-coverage"], "--use-existing-coverage"),
+            (vec!["--no-coverage"], "--no-coverage"),
+            (
+                vec!["--coverage-only", "--coverage-command", "true"],
+                "--coverage-only",
+            ),
+        ];
+        for (extra, other) in cases {
+            let mut flags = vec!["--coverage-report", "reports/lcov.info"];
+            flags.extend(extra);
+            assert_eq!(
+                parse_args(&args(&flags)),
+                Parsed::Help {
+                    message: format!(
+                        "--coverage-report cannot be combined with {other}\n\n{}",
+                        help_text()
+                    ),
+                    exit_code: 1,
+                },
+                "flags {flags:?}"
+            );
+        }
+    }
+
+    // CR-38
+    #[test]
+    fn cr_38_coverage_report_rejects_an_unsupported_file_name() {
+        for name in [
+            "report.txt",
+            "lcov.out",
+            "coverage.xml",
+            "index.html",
+            "reports/lcov.info.html",
+        ] {
+            assert_eq!(
+                parse_args(&args(&["--coverage-report", name])),
+                Parsed::Help {
+                    message: format!("Report type is not supported: {name}\n\n{}", help_text()),
+                    exit_code: 1,
+                },
+                "name {name:?}"
+            );
+        }
+        for name in [
+            "lcov.info",
+            "reports/lcov.info",
+            "/abs/coverage.out",
+            "jacoco.xml",
+        ] {
+            let Parsed::Analyze(options) = parse_args(&args(&["--coverage-report", name])) else {
+                panic!("{name}: expected an analysis");
+            };
+            assert_eq!(options.coverage_reports, args(&[name]), "name {name:?}");
+        }
+    }
+
+    // CR-38
+    #[test]
+    fn cr_38_coverage_report_requires_a_value() {
+        for flags in [vec!["--coverage-report"], vec!["--coverage-report", "-x"]] {
+            assert_eq!(
+                parse_args(&args(&flags)),
+                Parsed::Help {
+                    message: format!("--coverage-report requires a value\n\n{}", help_text()),
                     exit_code: 1,
                 },
                 "flags {flags:?}"

@@ -58,6 +58,13 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         # CR-37: the port lists --coverage-only in its help text. The original has no such option.
         before = b"  --coverage-command <cmd>      Run this command.\n"
         after = b"  --threshold <number>          Exit 2.\n"
+        block = run.PORT_ONLY_HELP[1]
+        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
+
+    def test_coverage_report_help_block_is_left_out(self):
+        # CR-38: the port lists --coverage-report in its help text. The original has no such option.
+        before = b"  --coverage-only               Run --coverage-command.\n"
+        after = b"  --threshold <number>          Exit 2.\n"
         block = run.PORT_ONLY_HELP[2]
         self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
 
@@ -65,7 +72,7 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         # CR-3, CR-13: the port documents its exit codes. The original has no such block.
         before = b"  --threshold <number>          Exit 2.\n\n"
         after = b"Arguments:\n"
-        block = run.PORT_ONLY_HELP[1]
+        block = run.PORT_ONLY_HELP[3]
         self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
 
 
