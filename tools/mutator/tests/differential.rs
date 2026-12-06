@@ -48,8 +48,8 @@ fn mu_19_ac7_second_run_reruns_survivors() {
     assert_eq!(second.code, 3, "{}", second.stderr);
     assert_eq!(
         ran,
-        1 + 1 + sites,
-        "one baseline, one worker baseline, and every surviving site"
+        1 + sites,
+        "one baseline in the sole worker, and every surviving site"
     );
 }
 
@@ -84,8 +84,8 @@ fn mu_19_ac7_changed_function_reruns_alone_and_mutate_all_reruns_all() {
     assert_eq!(second.code, 0, "{}", second.stderr);
     assert_eq!(
         ran,
-        1 + 1 + g_sites,
-        "one baseline, one worker baseline, and the sites of g only"
+        1 + g_sites,
+        "one baseline in the sole worker, and the sites of g only"
     );
 
     let (third, ran) = counted_run(
@@ -97,7 +97,7 @@ fn mu_19_ac7_changed_function_reruns_alone_and_mutate_all_reruns_all() {
     assert_eq!(third.code, 0, "{}", third.stderr);
     assert_eq!(
         ran,
-        1 + 1 + f_sites + g_sites,
-        "one baseline, one worker baseline, and every site"
+        1 + f_sites + g_sites,
+        "one baseline in the sole worker, and every site"
     );
 }

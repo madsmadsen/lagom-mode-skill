@@ -639,3 +639,14 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Result: 36 PASS, 6 DIFF-ALLOWED, 0 FAIL, exit code 0. The original ran with the newest grammar bundle (tree-sitter 0.27.0, tree-sitter-language-pack 1.28.0), because the README pins none. The header says so.
 - Reason: a reader of the file must see the parity state of the release, with the two help runs accepted.
 - Checks: `cargo test --test parity_map` and `python3.12 -m unittest parity.test_status parity.test_pin`.
+
+## 2026-12-06: no baseline in the project root when one worker runs (MU-38)
+
+- Wrote `tests/mu38_sole_worker_baseline.rs` first. On the old code, five of its seven tests failed for the expected reason: the run started the test command in the project root, the sole worker baseline got the timeout of the root baseline and the MU-21 second run, a failing suite printed the root message without `in worker 0`, and the mutant timeout came from the fast root baseline. Two tests pinned the memory limit of the sole baseline and the 2 second floor.
+- `engine::apply_selected` now computes `workers::worker_count` before the baseline, which is rule 1 of MU-38. A count of 1 gives `workers::Baseline::Worker` and no root run at all. A count above 1 keeps the cached root baseline of MU-14 and its `Baselines` entry (rule 2). `WorkerFailure` carries the text of the command that failed, so the MU-27 message names the command.
+- `workers::run_mutants` takes the worker count and a `RunSpec` with the baseline mode. The new `sole_baseline` runs each baseline command once in the worker with no timeout, with the memory limit of MU-25, and without the MU-21 second run (rule 3). `timeout_for` gives the mutant timeout from that time (rule 4). The mutant run itself is unchanged.
+- Renamed the four baseline tests of `engine.rs` to MU-38 and changed the run counts in `engine.rs` and `tests/differential.rs` that the removed root run made wrong.
+- Help text of `--max-memory-mb` and the worker paragraph in `src/cli.rs`. Changed MU-14, MU-15, MU-25, MU-27, MU-37 rule 8, AC-3, non-goal 2, and the last row of the risk table in `docs/prd/mutator.md`, and added MU-38 and AC-37.
+- Added the entry `sole-worker-baseline` (requirement MU-38) to `parity/fixes.toml` without `approved`. Mads Madsen must approve it. `parity/test_status.py` is unchanged, because it names approved ids only. The two help runs of `parity/coverage.toml` name the new id. Added README entry 17.
+- Why: one full suite run for each call saves about 210 s for an rr-server file, and about 1,700 s over the 8 `verdict_tools.rs` runs of plan 46. The root build can be cold in a new worktree, so the saving can be larger.
+- Tests: `cargo test` (690 tests), `cargo clippy --all-targets`, `cargo fmt --check`, and `cargo build --release` pass.
