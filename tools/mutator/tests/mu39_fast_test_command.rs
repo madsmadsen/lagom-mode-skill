@@ -447,6 +447,57 @@ fn mu_39_ac_38_the_mutant_timeout_comes_from_the_full_baseline_only() {
     assert_eq!(count(&log, "fast"), 1, "the fast run was not repeated");
 }
 
+/// MU-39 rule 1, MU-15, MU-21, AC-38: with more than one worker a hanging fast baseline runs
+/// again with twice the timeout and then fails the run. The mutant runs do not start.
+#[test]
+fn mu_39_ac_38_a_hanging_fast_baseline_times_out_after_the_second_run() {
+    let dir = project();
+    write(dir.path(), "src/m.py", TWO_SITES);
+    let scratch = tempfile::tempdir().unwrap();
+    let log = scratch.path().join("runs.log");
+    let fast = format!("echo fast >> '{}'; sleep 30", log.display());
+    let out = run(
+        dir.path(),
+        &[
+            "--no-coverage",
+            "--mutate-all",
+            "--max-workers",
+            "2",
+            "--timeout-factor",
+            "1",
+            "--test-command",
+            "exit 0",
+            "--fast-test-command",
+            &fast,
+        ],
+    );
+    assert_eq!(
+        out.code, 2,
+        "stdout: {}\nstderr: {}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr
+            .contains("Baseline failed for src/m.py in worker "),
+        "stderr: {}",
+        out.stderr
+    );
+    assert!(out.stderr.contains(&fast), "stderr: {}", out.stderr);
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line == "timed out after 4 seconds"),
+        "stderr: {}",
+        out.stderr
+    );
+    assert_eq!(
+        count(&log, "fast"),
+        6,
+        "two runs in each worker and two in the passes-alone check: {:?}",
+        logged(&log)
+    );
+}
+
 /// MU-39 rule 1, AC-38: a slow fast baseline completes and runs once in the sole worker.
 #[test]
 fn mu_39_ac_38_a_slow_fast_baseline_has_no_timeout_and_no_second_run() {
