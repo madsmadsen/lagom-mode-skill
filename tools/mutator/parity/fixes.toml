@@ -292,3 +292,13 @@ fixture = "tests/mu38_sole_worker_baseline.rs"
 test = "tests/mu38_sole_worker_baseline.rs::mu_38_ac_37_one_worker_runs_no_baseline_in_the_project_root"
 changes_snapshot_keys_or_shape = false
 approved = false
+
+[[fix]]
+id = "fast-test-command"
+requirement = "MU-39"
+description = """Difference from the original, not from an upstream issue (MU-39). The sentence of MU-27 that the port replaces is "Before the mutants of a file run, the port runs the unmutated test command once in each worker directory of that file". The port adds `--fast-test-command <command>`, which the original rejects. The fast command runs as a second baseline and before the full command for each mutant. A fast run that fails or times out kills the mutant, and a full baseline that also runs sets the mutant timeout. The option has no effect with `--scan` or `--coverage-only`."""
+changed_behavior = "A run with --fast-test-command runs the full baseline and then the fast baseline, and runs the fast command before the full command for each mutant. A non-zero or timed-out fast run kills the mutant. The mutant timeout comes from the full baseline only. The option is rejected with exit 1 when its value is empty or starts with `-`, and the help text lists it."
+fixture = "tests/mu39_fast_test_command.rs"
+test = "tests/mu39_fast_test_command.rs::mu_39_ac_38_one_worker_runs_the_full_baseline_then_the_fast_one"
+changes_snapshot_keys_or_shape = false
+approved = false

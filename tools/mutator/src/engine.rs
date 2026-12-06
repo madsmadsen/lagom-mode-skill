@@ -35,6 +35,7 @@ pub struct MutateOptions<'a> {
     pub mutate_all: bool,
     pub lines: Option<&'a LineSet>,
     pub test_command: Option<&'a str>,
+    pub fast_test_command: Option<&'a str>,
     pub timeout_factor: f64,
     pub mutation_warning: usize,
     pub max_workers: Option<usize>,
@@ -359,6 +360,9 @@ fn apply_selected(
     }
     let (command, cwd) =
         runner::test_plan(target.root, target.path, target.language, opts.test_command);
+    let fast = opts
+        .fast_test_command
+        .map(|text| Command::Shell(text.to_string()));
     let count = workers::worker_count(selected.len(), opts.max_workers);
     let baseline = if count == 1 {
         workers::Baseline::Worker(opts.timeout_factor)
@@ -377,6 +381,7 @@ fn apply_selected(
     };
     let spec = workers::RunSpec {
         command: &command,
+        fast: fast.as_ref(),
         cwd: &cwd,
         baseline,
         max_memory: memory::limit_bytes(opts.max_memory_mb),
@@ -550,6 +555,7 @@ mod tests {
             mutate_all,
             lines: None,
             test_command: Some(command),
+            fast_test_command: None,
             timeout_factor: 10.0,
             mutation_warning: 50,
             max_workers: Some(1),
