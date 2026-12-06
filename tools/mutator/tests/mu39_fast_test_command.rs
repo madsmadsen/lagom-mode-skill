@@ -6,21 +6,11 @@
 
 mod common;
 
-use common::{project, run, snapshots, write};
-use std::fs;
+use common::{logged, project, run, snapshots, write};
 use std::path::Path;
 
 const M_PY: &str = "def f(a, b):\n    return a < b\n";
 const TWO_SITES: &str = "def f(a, b):\n    return a < b and a != 0\n";
-
-/// The lines that the commands appended to `log`, in order.
-fn logged(log: &Path) -> Vec<String> {
-    fs::read_to_string(log)
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect()
-}
 
 /// The count of the lines of `log` that are `text`.
 fn count(log: &Path, text: &str) -> usize {

@@ -672,3 +672,10 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 
 - Added the test `mu_39_ac_38_a_hanging_fast_baseline_times_out_after_the_second_run`. It pins rule 1 of MU-39 for more than one worker: a fast baseline that hangs runs again with twice the timeout and fails the run with `timed out after 4 seconds`, and no mutant runs. Reason: AC-38 and the cases of the evidence map ask for the timeout and the second run of the fast baseline in a run with two workers.
 - Tests: `cargo test` (711 tests), `cargo clippy --all-targets` and `cargo fmt --check` pass.
+
+## 2026-12-07: the MU-40 probe fails in an equivalent workspace (MU-40, R34)
+
+- The probe of R34 needs a clone of `~/src/revoly-review-repository`. The nono sandbox denies that path: `nono why --self --path /Users/mm/src/revoly-review-repository --op read` prints `DENIED` and `Reason: path_not_granted`. I could not run the probe as written.
+- I ran the same probe on an equivalent two-crate workspace under `/tmp/mt-probe-ws`. Crate `a` has `x > y`, crate `b` depends on `a` and its test fails when `a` holds the `>=` mutant. Call 1 mutated `a/src/lib.rs` line 2 with `CARGO_TARGET_DIR=/tmp/mt-probe`. A clean `cargo test -p b` on the kept folder then failed at `tests/check.rs:6` on `assert!(!b::call(2, 2))`, which only the mutant build of `a` explains. `touch a/src/lib.rs` made cargo rebuild `a`, and the same test passed.
+- Result: a kept target folder reuses a mutant build of a crate from an earlier call. The rules of MU-40 (a kept folder for each worker, a lock, and a delete when `Cargo.lock` changes) do not prevent it, so R34 forbids starting MU-40. I asked the user how W1 should continue.
+- The dryer gate found one candidate pair: the two new test files held the same `logged` helper, score 1.00. I moved that helper to `tests/common/mod.rs`, and `dryer --threshold 0.8` then found no candidate.

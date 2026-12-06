@@ -7,22 +7,12 @@
 
 mod common;
 
-use common::{project, run, write};
-use std::fs;
+use common::{logged, project, run, write};
 use std::path::Path;
 use std::time::Instant;
 
 const M_PY: &str = "def f(a, b):\n    return a < b\n";
 const TWO_SITES: &str = "def f(a, b):\n    return a < b and a != 0\n";
-
-/// The lines that the command appended to `log`, newest last.
-fn logged(log: &Path) -> Vec<String> {
-    fs::read_to_string(log)
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect()
-}
 
 /// A command that appends the name of the run and the working directory to `log`.
 fn logged_command(log: &Path, body: &str) -> String {
