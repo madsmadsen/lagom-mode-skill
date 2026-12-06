@@ -142,6 +142,11 @@ fn mu_38_ac_37_a_failing_sole_worker_baseline_names_worker_zero() {
         "stderr: {}",
         out.stderr
     );
+    assert!(
+        !out.stderr.contains("The command passes alone"),
+        "one worker cannot pass alone: {}",
+        out.stderr
+    );
     assert_eq!(logged(&log).len(), 1, "the failing baseline ran once");
 }
 
