@@ -62,6 +62,10 @@ Options:
   --test-command <cmd>          Run this command for the baseline and every
                                 mutant. The working directory is the project
                                 root.
+  --fast-test-command <cmd>     Run this command before the full test command
+                                for each mutant, and as a second baseline.
+                                An exit code that is not 0 kills the mutant.
+                                The mutant timeout comes from the full baseline.
   --timeout-factor <number>     Mutant timeout, as a multiple of the baseline
                                 duration. Default: 10. The timeout is at least
                                 2 seconds.
@@ -140,6 +144,7 @@ pub struct Options {
     pub coverage_only: bool,
     pub coverage_reports: Vec<String>,
     pub test_command: Option<String>,
+    pub fast_test_command: Option<String>,
     pub timeout_factor: f64,
     pub mutation_warning: usize,
     pub max_workers: Option<usize>,
@@ -167,6 +172,7 @@ impl Default for Options {
             coverage_only: false,
             coverage_reports: Vec::new(),
             test_command: None,
+            fast_test_command: None,
             timeout_factor: 10.0,
             mutation_warning: 50,
             max_workers: None,
@@ -195,6 +201,9 @@ const VALUE_OPTIONS: &[(&[&str], ValueSetter)] = &[
     }),
     (&["--test-command"], |options, value| {
         set_text(options, value, |o| &mut o.test_command)
+    }),
+    (&["--fast-test-command"], |options, value| {
+        set_text(options, value, |o| &mut o.fast_test_command)
     }),
     (&["--timeout-factor"], set_timeout_factor),
     (&["--mutation-warning"], set_mutation_warning),
@@ -904,6 +913,7 @@ fn mutate_files(options: &Options, root: &Path, reports: &[PathBuf], files: &[Pa
             mutate_all: options.mutate_all,
             lines: options.lines.as_ref(),
             test_command: options.test_command.as_deref(),
+            fast_test_command: options.fast_test_command.as_deref(),
             timeout_factor: options.timeout_factor,
             mutation_warning: options.mutation_warning,
             max_workers: options.max_workers,
