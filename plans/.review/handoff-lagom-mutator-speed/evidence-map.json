@@ -1,0 +1,233 @@
+{
+  "requirements": [
+    {
+      "id": "R1",
+      "runtime": false
+    },
+    {
+      "id": "R2",
+      "runtime": false
+    },
+    {
+      "id": "R3",
+      "runtime": false
+    },
+    {
+      "id": "R4",
+      "runtime": false
+    },
+    {
+      "id": "R5",
+      "runtime": false
+    },
+    {
+      "id": "R6",
+      "runtime": false
+    },
+    {
+      "id": "R7",
+      "runtime": false
+    },
+    {
+      "id": "R8",
+      "runtime": false
+    },
+    {
+      "id": "R9",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, on a temporary fixture project with a shell test command",
+      "scenario_description": "Worker count before baseline: case 'max-workers-1' runs the test command zero times in the project root before the worker baseline; case 'max-workers-2' still runs the root baseline first.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R10",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "More than one worker: case 'root-baseline-runs' counts one root run plus one run per worker; case 'worker-timeout-from-root' a worker baseline that sleeps beyond factor x root time times out after the MU-21 second run and gives exit 2 with the --max-workers 1 hint.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R11",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker: case 'no-root-run' a test command that appends its cwd to a log file shows no entry for the project root, only the worker run folder; the test fails on the original behavior (root run).",
+      "criterion": "X2"
+    },
+    {
+      "id": "R12",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker baseline: case 'no-timeout' a slow baseline completes and is not killed; case 'memory-limit' a baseline over --max-memory-mb is killed with the MU-25 message; case 'no-second-run' a failing baseline runs once only.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R13",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker mutant timeout: case 'factor-of-worker-baseline' a mutant that sleeps longer than factor x worker baseline time counts as timed out; case 'minimum-2s' a near-instant baseline gives a 2 second floor.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R14",
+      "runtime": false
+    },
+    {
+      "id": "R15",
+      "runtime": false
+    },
+    {
+      "id": "R16",
+      "runtime": false
+    },
+    {
+      "id": "R17",
+      "runtime": false
+    },
+    {
+      "id": "R18",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker failing suite: case 'worker-0-message' stderr starts with 'Baseline failed for <file> in worker 0:' and exit is 2; existing engine.rs tests renamed to MU-38 still assert starts_with/contains/ends_with.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R19",
+      "runtime": false
+    },
+    {
+      "id": "R20",
+      "runtime": false
+    },
+    {
+      "id": "R21",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host",
+      "scenario_description": "CLI accepts --fast-test-command: case 'help-lists-flag' --help lists the option; case 'accepted' a run with the option parses and runs.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R22",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker with fast command: case 'order' log shows full then fast baseline in worker 0, no root run; case 'full-fails' fast baseline does not run; case 'no-timeout-no-second-run' slow fast baseline completes, failing one runs once.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R23",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Two workers with fast command: case 'root-full-only' root runs only the full command; case 'fast-after-all-full' each worker runs fast only after the full command passed in every worker; case 'timeout-and-second-run' a hanging fast baseline in a worker times out after the MU-21 second run.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R24",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Fast baseline failure: case 'fast-fails' exit 2 and the MU-27 message names the fast command; case 'alone-check' the passes-alone check reruns the failed (fast) command.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R25",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Mutant timeout source: case 'fast-not-timed-from-fast-baseline' a fast mutant run longer than 10x a short fast baseline but under 10x the full baseline is not killed; case 'second-run' a timing-out mutant run gets the MU-21 second run.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R26",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Per-mutant order: case 'fast-kills' a non-zero fast exit counts killed and the full command does not run; case 'fast-timeout' and 'fast-memory' count killed; case 'fast-passes-full-decides' full command result decides survived or killed.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R27",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Stability: case 'snapshot-keys' the .metrics/mutate snapshot with and without the option has the same keys; case 'exit-codes' all killed gives 0, failed baseline gives 2, survivors give 3.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R28",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host",
+      "scenario_description": "CLI value check: case 'empty' and case 'dash-value' exit 1 with '--fast-test-command requires a value'.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R29",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "No effect: case 'scan' and case 'coverage-only' give the same output and exit with and without the option and never run the fast command.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R30",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Default full command: case 'no-test-command' the language default test command runs as the full command alongside the fast command.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R31",
+      "runtime": false
+    },
+    {
+      "id": "R32",
+      "runtime": false
+    },
+    {
+      "id": "R33",
+      "runtime": false
+    },
+    {
+      "id": "R34",
+      "runtime": true,
+      "environment": "scratch clone of revoly-review-repository under /tmp with cargo, released mutator binary",
+      "scenario_description": "MU-40 probe: call 1 on an rr-domain file, call 2 on an rr-store file with a shared CARGO_TARGET_DIR; probe passes when /tmp/mt-probe-2.log has 'Compiling rr-domain' with a worker-0 path. No ledger criterion runs this.",
+      "criterion": null
+    },
+    {
+      "id": "R35",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary Rust fixture project with cargo",
+      "scenario_description": "Kept target folder: case 'env-set' the worker test command sees CARGO_TARGET_DIR=<root>/target/mutation-target/worker-0; case 'kept' the folder exists after the call; case 'non-rust' a Python file gets no variable.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R36",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary Rust fixture project",
+      "scenario_description": "Preset variable: case 'preset' with CARGO_TARGET_DIR set in mutator's environment the worker sees the preset value unchanged.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R37",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary Rust fixture project",
+      "scenario_description": "Lock: case 'lock-held' with the worker folder lock held by another process the worker gets no CARGO_TARGET_DIR and builds in its run folder; case 'lock-free' the variable is set.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R38",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary Rust fixture project",
+      "scenario_description": "Cargo.lock change: case 'lock-changed' a kept folder made before a Cargo.lock change is deleted before the call; case 'lock-same' it stays.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R39",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary Python fixture project",
+      "scenario_description": "Worker path: case 'run-parent' the worker path keeps target/mutation-workers/run-<pid>-<n> and a Python worker still gets PYTHONPATH.",
+      "criterion": "X2"
+    },
+    {
+      "id": "R40",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary two-crate Rust fixture workspace with cargo",
+      "scenario_description": "No stale mutant: case 'two-calls' call 1 mutates crate a, call 2 mutates crate b that depends on a; call 2's test run never executes a binary built from a mutant of call 1 (its result matches a clean build).",
+      "criterion": "X2"
+    }
+  ]
+}

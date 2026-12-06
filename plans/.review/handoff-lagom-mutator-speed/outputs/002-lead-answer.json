@@ -1,0 +1,6 @@
+{
+  "mode": "answer",
+  "answered": true,
+  "choice": "Leave the row",
+  "reason": "The plan answers this. R34 (\"Do not start MU-40 before this probe passes\", plan line 115) is a process gate that the ledger extracts as kind `judged`, and the plan gives it no command on purpose: the pass condition of step 4 is a line `Compiling rr-domain` with a `worker-0` path in `/tmp/mt-probe-2.log`, a file outside the repository that comes from a clone of `~/src/revoly-review-repository` and a cargo build. A criterion command cannot prove that in this checkout, and this host cannot read that folder. The plan records the probe in another way: rule 5 puts each action and its reason in `tools/mutator/LOG.md`, and plan line 45 keeps MU-40 last and only after the probe passes. No other judged requirement in the ledger has a criterion either. So the row stays without a criterion and the report names it. The other option needs a plan change by the user (`user_action: true`), which I cannot choose. Not checked: I did not run the probe or any command of the plan."
+}
