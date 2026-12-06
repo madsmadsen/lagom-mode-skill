@@ -15,7 +15,7 @@ use crate::metrics;
 use crate::model::{FormResult, History, Language, LineSet, RunResult, Site, Status};
 use crate::report;
 use crate::runner::{self, Command, CommandRunner};
-use crate::workers::{self, Limits, WorkerFailure};
+use crate::workers::{self, WorkerFailure};
 
 /// Baseline cache: (command key, cwd) -> (passed, seconds, failure tail).
 pub type Baselines = HashMap<(String, String), (bool, f64, String)>;
@@ -282,7 +282,7 @@ fn changed_forms(history: &History, digests: &Digests) -> HashSet<FormKey> {
         .collect()
 }
 
-fn timeout_for(seconds: f64, factor: f64) -> Duration {
+pub(crate) fn timeout_for(seconds: f64, factor: f64) -> Duration {
     let raw = seconds * factor;
     let secs = if raw.is_nan() {
         MIN_TIMEOUT_SECS
@@ -314,18 +314,12 @@ fn baseline_failure(file_key: &str, command: &Command, tail: &str) -> RunResult 
     failed_baseline(file_key, &head, tail)
 }
 
-/// The failure of the unmutated command in one worker (MU-27). It names the worker and the
-/// reason, and says so when the command passes alone.
-fn worker_baseline_failure(
-    file_key: &str,
-    command: &Command,
-    failure: &WorkerFailure,
-) -> RunResult {
+/// The failure of the unmutated command in one worker (MU-27). It names the worker, the command
+/// that failed (MU-39), and the reason, and says so when the command passes alone.
+fn worker_baseline_failure(file_key: &str, failure: &WorkerFailure) -> RunResult {
     let mut head = format!(
         "Baseline failed for {file_key} in worker {}: {}\n{}",
-        failure.worker,
-        runner::display_command(command),
-        failure.reason
+        failure.worker, failure.command, failure.reason
     );
     if failure.passes_alone {
         head.push_str("\nThe command passes alone. Run with --max-workers 1.");
@@ -348,7 +342,10 @@ fn failed_baseline(file_key: &str, head: &str, tail: &str) -> RunResult {
     }
 }
 
-/// Run the selected mutants against the cached baseline; a failed baseline aborts the file.
+/// Run the selected mutants. The worker count comes before the baseline (MU-38 rule 1). A run
+/// with one worker measures the timeout in that worker and runs no baseline in the project root
+/// (MU-38 rule 3). A run with more workers keeps the cached root baseline of MU-14 (MU-38
+/// rule 2). A failed baseline aborts the file.
 fn apply_selected(
     target: &Target,
     selected: &[Site],
@@ -362,34 +359,40 @@ fn apply_selected(
     }
     let (command, cwd) =
         runner::test_plan(target.root, target.path, target.language, opts.test_command);
-    let key = (
-        runner::command_key(&command),
-        cwd.to_string_lossy().into_owned(),
-    );
-    let (passed, seconds, tail) = baselines
-        .entry(key)
-        .or_insert_with(|| measure_baseline(runner, &command, &cwd));
-    if !*passed {
-        return Some(baseline_failure(target.file_key, &command, tail));
-    }
-    let timeout = timeout_for(*seconds, opts.timeout_factor);
+    let count = workers::worker_count(selected.len(), opts.max_workers);
+    let baseline = if count == 1 {
+        workers::Baseline::Worker(opts.timeout_factor)
+    } else {
+        let key = (
+            runner::command_key(&command),
+            cwd.to_string_lossy().into_owned(),
+        );
+        let (passed, seconds, tail) = baselines
+            .entry(key)
+            .or_insert_with(|| measure_baseline(runner, &command, &cwd));
+        if !*passed {
+            return Some(baseline_failure(target.file_key, &command, tail));
+        }
+        workers::Baseline::Root(timeout_for(*seconds, opts.timeout_factor))
+    };
+    let spec = workers::RunSpec {
+        command: &command,
+        cwd: &cwd,
+        baseline,
+        max_memory: memory::limit_bytes(opts.max_memory_mb),
+    };
     workers::run_mutants(
         target.root,
         target.path,
         target.source.as_bytes(),
         selected,
-        opts.max_workers,
+        count,
         runner,
-        &command,
-        &cwd,
-        Limits {
-            timeout,
-            max_memory: memory::limit_bytes(opts.max_memory_mb),
-        },
+        &spec,
         target.file_key,
         outcomes,
     )
-    .map(|failure| worker_baseline_failure(target.file_key, &command, &failure))
+    .map(|failure| worker_baseline_failure(target.file_key, &failure))
 }
 
 fn group_by_form(sites: &[Site]) -> HashMap<FormKey, Vec<&Site>> {
@@ -597,8 +600,8 @@ mod tests {
         assert_eq!(form.id, "defn/add");
         assert_eq!(form.namespace, "demo");
         assert_eq!((form.killed, form.survived, form.sites), (2, 2, 4));
-        // one baseline, one baseline in the worker, and every site
-        assert_eq!(calls(&log), 1 + 1 + form.sites);
+        // one baseline in the sole worker, and every site
+        assert_eq!(calls(&log), 1 + form.sites);
         assert_eq!(fs::read_to_string(&path).expect("read"), SOURCE);
         let snapshot = metrics::snapshot_path(root.path(), "demo").expect("snapshot path");
         assert!(snapshot.is_file());
@@ -613,8 +616,8 @@ mod tests {
         run(&path, root.path(), &options(&command, true));
         let before = calls(&log);
         let second = run(&path, root.path(), &options(&command, false));
-        // one baseline, one baseline in the worker, and the two surviving sites
-        assert_eq!(calls(&log) - before, 1 + 1 + 2);
+        // one baseline in the sole worker, and the two surviving sites
+        assert_eq!(calls(&log) - before, 1 + 2);
         let form = &second.forms[0];
         assert_eq!((form.killed, form.survived), (2, 2));
     }
@@ -630,13 +633,13 @@ mod tests {
         fs::write(&path, &changed).expect("write changed");
         let before = calls(&log);
         run(&path, root.path(), &options(&command, false));
-        // one baseline, one baseline in the worker, and all four sites
-        assert_eq!(calls(&log) - before, 1 + 1 + 4);
+        // one baseline in the sole worker, and all four sites
+        assert_eq!(calls(&log) - before, 1 + 4);
     }
 
-    // MU-14: a failing baseline writes no snapshot and leaves the source untouched.
+    // MU-38: a failing sole worker baseline writes no snapshot and leaves the source untouched.
     #[test]
-    fn mu_14_failed_baseline_writes_no_snapshot() {
+    fn mu_38_failed_baseline_writes_no_snapshot() {
         let (root, path) = project(SOURCE);
         let result = run(&path, root.path(), &options("false", true));
         assert!(result.baseline_failed);
@@ -645,9 +648,9 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).expect("read"), SOURCE);
     }
 
-    // MU-14: a failing baseline keeps the bytes of an existing snapshot.
+    // MU-38: a failing sole worker baseline keeps the bytes of an existing snapshot.
     #[test]
-    fn mu_14_failed_baseline_keeps_existing_snapshot_bytes() {
+    fn mu_38_failed_baseline_keeps_existing_snapshot_bytes() {
         let (root, path) = project(SOURCE);
         run(&path, root.path(), &options("true", true));
         let snapshot = metrics::snapshot_path(root.path(), "demo").expect("snapshot path");
@@ -657,9 +660,9 @@ mod tests {
         assert_eq!(fs::read(&snapshot).expect("read snapshot"), before);
     }
 
-    // MU-20: a failing baseline is flagged so the CLI can exit 2, with no forms reported.
+    // MU-38: a failing sole worker baseline is flagged so the CLI can exit 2, with no forms.
     #[test]
-    fn mu_20_failed_baseline_is_flagged_for_exit_two() {
+    fn mu_38_failed_baseline_is_flagged_for_exit_two() {
         let (root, path) = project(SOURCE);
         let result = run(&path, root.path(), &options("false", true));
         assert!(result.baseline_failed);
@@ -883,9 +886,9 @@ mod tests {
         assert!(carry_forward(&found, &covered(true), &history, &stale).is_empty());
     }
 
-    // MU-20: a failed baseline message carries the tail of the command output after a newline.
+    // MU-38: a failed baseline message carries the tail of the command output after a newline.
     #[test]
-    fn mu_20_failed_baseline_message_includes_output_tail() {
+    fn mu_38_failed_baseline_message_includes_output_tail() {
         let (root, path) = project(SOURCE);
         let result = run(&path, root.path(), &options("echo boom; false", true));
         assert!(

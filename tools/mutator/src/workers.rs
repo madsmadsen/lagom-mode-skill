@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
+use crate::engine::timeout_for;
 use crate::model::{Site, Status};
 use crate::runner::{Command, CommandResult, CommandRunner};
 use crate::sites::apply_site;
@@ -643,6 +644,26 @@ pub struct Limits {
     pub max_memory: Option<u64>,
 }
 
+/// Where the mutant timeout comes from (MU-15, MU-38 rule 4).
+#[derive(Clone, Copy, Debug)]
+pub enum Baseline {
+    /// MU-15: a root baseline measured the timeout. Each worker baseline gets that timeout and
+    /// the second run of MU-21.
+    Root(Duration),
+    /// MU-38 rule 4: the sole worker baseline measured the timeout, as its time times the factor.
+    Worker(f64),
+}
+
+/// The commands and limits of one file's mutants (MU-27, MU-39).
+pub struct RunSpec<'a> {
+    /// The full test command.
+    pub command: &'a Command,
+    /// The directory where the command runs, mapped into each worker.
+    pub cwd: &'a Path,
+    pub baseline: Baseline,
+    pub max_memory: Option<u64>,
+}
+
 /// The unmutated command failed in a worker (MU-27).
 #[derive(Debug)]
 pub struct WorkerFailure {
@@ -652,6 +673,8 @@ pub struct WorkerFailure {
     pub reason: String,
     /// The full output of the failing run.
     pub output: String,
+    /// The command that failed, as the message shows it (MU-39 rule 1).
+    pub command: String,
     /// True only when more than one worker ran and worker 0 passes when run alone after the failure.
     pub passes_alone: bool,
 }
@@ -726,6 +749,20 @@ pub fn check_workers(
     root: &Path,
     cwd: &Path,
     runner: &CommandRunner,
+    commands: &[&Command],
+    limits: Limits,
+) -> Option<WorkerFailure> {
+    commands
+        .iter()
+        .find_map(|command| check_command(directories, root, cwd, runner, command, limits))
+}
+
+/// Runs one unmutated command in every worker at the same time.
+fn check_command(
+    directories: &[PathBuf],
+    root: &Path,
+    cwd: &Path,
+    runner: &CommandRunner,
     command: &Command,
     limits: Limits,
 ) -> Option<WorkerFailure> {
@@ -738,8 +775,42 @@ pub fn check_workers(
         worker,
         reason: reason_of(result, *timeout, limits),
         output: result.output.clone(),
+        command: crate::runner::display_command(command),
         passes_alone: passes_alone(directories, root, cwd, runner, command, limits),
     })
+}
+
+/// The baseline of a run with one worker (MU-38 rule 3). Each command runs once in the worker, in
+/// order, with no timeout, with the memory limit of MU-25, and without the second run of MU-21.
+/// Returns the seconds of the full command, or the failure of the first command that fails.
+fn sole_baseline(
+    directory: &Path,
+    root: &Path,
+    cwd: &Path,
+    runner: &CommandRunner,
+    commands: &[&Command],
+    max_memory: Option<u64>,
+) -> Result<f64, WorkerFailure> {
+    let worker_cwd = mapped_cwd(directory, root, cwd);
+    let limits = Limits {
+        timeout: Duration::ZERO,
+        max_memory,
+    };
+    let mut full_seconds = None;
+    for command in commands {
+        let result = runner.run_limited(command, &worker_cwd, None, max_memory);
+        if failed(&result) {
+            return Err(WorkerFailure {
+                worker: 0,
+                reason: reason_of(&result, limits.timeout, limits),
+                output: result.output.clone(),
+                command: crate::runner::display_command(command),
+                passes_alone: false,
+            });
+        }
+        full_seconds.get_or_insert(result.seconds);
+    }
+    Ok(full_seconds.unwrap_or_default())
 }
 
 /// Removes the output links of MU-28 from the worker root and from the directory where the command
@@ -760,8 +831,8 @@ fn drop_output_links(worker: &Path, root: &Path, cwd: &Path) -> io::Result<()> {
 }
 
 /// Mutates `sites` in parallel overlays of `root`. The source stays put. First the unmutated
-/// command runs once in every worker (MU-27). If one of those runs fails, no mutant runs and the
-/// failure is returned.
+/// command runs in every worker, or in the sole worker (MU-27, MU-38). If one of those runs
+/// fails, no mutant runs and the failure is returned.
 /// Before that, each worker drops its output links (MU-28) and copies the JavaScript and
 /// TypeScript files of the command directory (MU-30).
 #[allow(clippy::too_many_arguments)]
@@ -770,11 +841,9 @@ pub fn run_mutants(
     source: &Path,
     original: &[u8],
     sites: &[Site],
-    max_workers: Option<usize>,
+    count: usize,
     runner: &CommandRunner,
-    command: &Command,
-    cwd: &Path,
-    limits: Limits,
+    spec: &RunSpec<'_>,
     file_key: &str,
     outcomes: &mut BTreeMap<String, Status>,
 ) -> Option<WorkerFailure> {
@@ -785,31 +854,55 @@ pub fn run_mutants(
         str::from_utf8(original).unwrap_or_else(|error| panic!("{file_key} is not UTF-8: {error}"));
     let run = RunDir(or_fail(new_run_dir(root), "run directory"));
     let relative = or_fail(relative_key(root, source), "source path");
-    let count = worker_count(sites.len(), max_workers);
     let directories = or_fail(
         create_workers(&run.0, root, &relative, original, count),
         "worker overlays",
     );
     for directory in &directories {
-        or_fail(drop_output_links(directory, root, cwd), "output links");
+        or_fail(drop_output_links(directory, root, spec.cwd), "output links");
         or_fail(
-            copy_command_modules(directory, root, cwd),
+            copy_command_modules(directory, root, spec.cwd),
             "command modules",
         );
     }
-    if let Some(failure) = check_workers(&directories, root, cwd, runner, command, limits) {
-        return Some(failure);
-    }
+    let commands = [spec.command];
+    let timeout = match spec.baseline {
+        Baseline::Root(timeout) => {
+            let limits = Limits {
+                timeout,
+                max_memory: spec.max_memory,
+            };
+            if let Some(failure) =
+                check_workers(&directories, root, spec.cwd, runner, &commands, limits)
+            {
+                return Some(failure);
+            }
+            timeout
+        }
+        Baseline::Worker(factor) => {
+            match sole_baseline(
+                &directories[0],
+                root,
+                spec.cwd,
+                runner,
+                &commands,
+                spec.max_memory,
+            ) {
+                Ok(seconds) => timeout_for(seconds, factor),
+                Err(failure) => return Some(failure),
+            }
+        }
+    };
     let shared = Shared {
         plan: Plan {
             root,
             relative: &relative,
             text,
             runner,
-            command,
-            cwd,
-            timeout: limits.timeout,
-            max_memory: limits.max_memory,
+            command: spec.command,
+            cwd: spec.cwd,
+            timeout,
+            max_memory: spec.max_memory,
             file_key,
         },
         queue: Mutex::new(sites.iter().collect()),
@@ -1105,12 +1198,12 @@ mod tests {
             &source,
             &original,
             &sites,
-            None,
+            worker_count(sites.len(), None),
             &CommandRunner::default(),
-            &command,
-            root,
-            Limits {
-                timeout: Duration::from_secs(20),
+            &RunSpec {
+                command: &command,
+                cwd: root,
+                baseline: Baseline::Root(Duration::from_secs(20)),
                 max_memory: None,
             },
             "src/x.txt",
@@ -1145,12 +1238,12 @@ mod tests {
             &source,
             &original,
             &sites,
-            Some(1),
+            1,
             &CommandRunner::default(),
-            &command,
-            root,
-            Limits {
-                timeout: Duration::from_secs(20),
+            &RunSpec {
+                command: &command,
+                cwd: root,
+                baseline: Baseline::Worker(10.0),
                 max_memory: None,
             },
             "src/x.txt",
@@ -1226,12 +1319,12 @@ mod tests {
             &source,
             &original,
             &sites,
-            Some(1),
+            1,
             &CommandRunner::default(),
-            &command,
-            &root,
-            Limits {
-                timeout: Duration::from_secs(60),
+            &RunSpec {
+                command: &command,
+                cwd: &root,
+                baseline: Baseline::Worker(10.0),
                 max_memory: Some(1),
             },
             "src/x.txt",
@@ -1354,12 +1447,12 @@ mod tests {
             &source,
             &original,
             &sites,
-            Some(1),
+            1,
             &CommandRunner::default(),
-            &command,
-            &root,
-            Limits {
-                timeout: Duration::from_secs(1),
+            &RunSpec {
+                command: &command,
+                cwd: &root,
+                baseline: Baseline::Root(Duration::from_secs(1)),
                 max_memory: None,
             },
             "src/x.txt",
@@ -1391,12 +1484,12 @@ mod tests {
             &source,
             &original,
             &sites,
-            Some(1),
+            1,
             &CommandRunner::default(),
-            &command,
-            &root,
-            Limits {
-                timeout: Duration::from_secs(20),
+            &RunSpec {
+                command: &command,
+                cwd: &root,
+                baseline: Baseline::Root(Duration::from_secs(20)),
                 max_memory: None,
             },
             "src/x.txt",
@@ -1432,7 +1525,7 @@ mod tests {
             root,
             root,
             &CommandRunner::default(),
-            &command,
+            &[&command],
             limits(20),
         )
         .expect("worker 0 fails");
@@ -1465,7 +1558,7 @@ mod tests {
             root,
             root,
             &CommandRunner::default(),
-            &command,
+            &[&command],
             limits(20),
         )
         .expect("one worker loses the lock");
@@ -1491,7 +1584,7 @@ mod tests {
                 root,
                 root,
                 &CommandRunner::default(),
-                &command,
+                &[&command],
                 limits(20),
             )
             .is_none()
@@ -1579,7 +1672,7 @@ mod tests {
             root,
             root,
             &CommandRunner::default(),
-            &command,
+            &[&command],
             limits(20),
         )
         .expect("the only worker fails");

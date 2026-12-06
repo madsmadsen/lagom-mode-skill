@@ -165,6 +165,13 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    earlier version stays valid. The forms that keep their id and their digest keep their outcomes.
    The original has no route entries.
 
+17. `sole-worker-baseline` (MU-38). A run with one worker runs no baseline in the project root. It
+   runs the test command in that worker only, with no timeout, with the memory limit of MU-25, and
+   without the second run of MU-21. The time of that baseline sets the mutant timeout. A failing
+   suite then prints `Baseline failed for <file> in worker 0:`. A run with more than one worker keeps
+   the root baseline and the worker baselines of MU-27. The original always runs the baseline in the
+   project root.
+
 ## Coverage installs and the network
 
 MU-11: when a coverage tool is missing, the port installs it the same way as the original, and it
