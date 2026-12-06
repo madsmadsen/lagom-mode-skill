@@ -74,7 +74,8 @@ Options:
   --max-memory-mb <number>      Kill a mutant test run when its process group
                                 uses more than this many MiB of resident
                                 memory. Default: 4096. 0 turns the limit off.
-                                The baseline run has no limit.
+                                The baseline run in the project root has no
+                                memory limit. A worker baseline has it.
   --verbose                     Print each test command and each mutant.
 
 Arguments:
@@ -91,7 +92,8 @@ whose text changed. Killed mutants in unchanged functions are kept.
 Selected mutants of one file run at the same time, at most one worker per two
 cores, even when --max-workers asks for more. A worker is a symlink overlay under
 target/mutation-workers with its own copy of the mutated file. The project
-tree is left unchanged. A copy left under target/mutator-backup/ by an
+tree is left unchanged. A run with one worker runs its baseline in that
+worker and not in the project root. A copy left under target/mutator-backup/ by an
 interrupted older run is restored before a non-scan run.
 
 Exit codes:

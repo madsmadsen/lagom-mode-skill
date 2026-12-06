@@ -282,3 +282,13 @@ fixture = "tests/coverage_report.rs (project built inline)"
 test = "tests/coverage_report.rs::mu_37_lcov_parity_with_use_existing_coverage"
 changes_snapshot_keys_or_shape = false
 approved = true
+
+[[fix]]
+id = "sole-worker-baseline"
+requirement = "MU-38"
+description = """Difference from the original, not from an upstream issue (MU-38). The sentence of MU-14 that the port replaces is "The port runs the baseline test command once in the project root before any mutant." The original always runs the baseline in the project root. The port computes the worker count of MU-17 first, and a run with one worker runs the test command in that worker only. That baseline has no timeout, has the memory limit of MU-25, and gets no second run of MU-21. Its time sets the mutant timeout. A run with more than one worker keeps the root baseline and the worker baselines of MU-27."""
+changed_behavior = "A run with one worker runs no baseline in the project root. Its sole worker baseline has no timeout and no second run, and its time sets the mutant timeout. A failing suite then prints `Baseline failed for <file> in worker 0:`. A run with more than one worker does not change."
+fixture = "tests/mu38_sole_worker_baseline.rs"
+test = "tests/mu38_sole_worker_baseline.rs::mu_38_ac_37_one_worker_runs_no_baseline_in_the_project_root"
+changes_snapshot_keys_or_shape = false
+approved = false
