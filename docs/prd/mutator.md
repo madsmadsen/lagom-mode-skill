@@ -32,7 +32,7 @@ mutator makes small changes to the code and runs the tests after each change. A 
 
 ## 4. Non-goals
 
-1. The port does not add languages, mutation rules, or flags that the original does not have. The upstream fixes in section 5.4 and the `--max-memory-mb` flag of MU-25 are the only exceptions.
+1. The port does not add languages, mutation rules, or flags that the original does not have. The upstream fixes in section 5.4, the `--max-memory-mb` flag of MU-25, and the `--fast-test-command` flag of MU-39 are the only exceptions.
 2. The port does not change the mutation rules or the outcome rules of the original. A bug fix is not a change of rules. The upstream fixes in section 5.4, the test code rule of MU-26, the nested functions of MU-31, the naming rules of MU-33, the worker baseline of MU-27, and the baseline of MU-38 are the only exceptions.
 3. The port is not published to crates.io. It is published in a public repository on GitHub.
 
@@ -41,7 +41,7 @@ mutator makes small changes to the code and runs the tests after each change. A 
 ### 5.1 Command line and files
 
 - MU-1: The port is a Rust binary named `mutator`.
-- MU-2: The port accepts every flag and positional argument of the original, with the same meaning and the same default. It rejects each flag that the original rejects, with the same exit code. Each number value, for example an item of `--lines`, follows the rules of Python `int()` or `float()` as the original does. So `1_0` means 10, `+5` means 5, and a value with spaces around it is accepted. There are four exceptions. `--max-memory-mb` is a flag that the original rejects and the port accepts (MU-25). `--coverage-only` is another such flag (MU-36), and so is `--coverage-report` (MU-37). `--max-workers` is a flag that both accept, but the port caps it at half the cores and uses that cap as the default (MU-17).
+- MU-2: The port accepts every flag and positional argument of the original, with the same meaning and the same default. It rejects each flag that the original rejects, with the same exit code. Each number value, for example an item of `--lines`, follows the rules of Python `int()` or `float()` as the original does. So `1_0` means 10, `+5` means 5, and a value with spaces around it is accepted. There are five exceptions. `--max-memory-mb` is a flag that the original rejects and the port accepts (MU-25). `--coverage-only` is another such flag (MU-36), and so is `--coverage-report` (MU-37). `--fast-test-command` is the last (MU-39). `--max-workers` is a flag that both accept, but the port caps it at half the cores and uses that cap as the default (MU-17).
 - MU-3: The port returns the same exit code as the original for the same input. The exit code 4 of MU-35 is a deliberate difference.
 - MU-4: The port writes one snapshot for each namespace to `.metrics/mutate/<namespace>.edn`, in the same EDN shape and with the same keys as the original.
 - MU-5: The port detects the language of each file by its extension, the same as the original.
@@ -136,7 +136,7 @@ The original imports code from a crapper checkout for the work in this section. 
   2. Mutator selects the source files as in a normal run. `--changed`, the paths, and the filters all have their effect. If no source file is selected, mutator does not run the command. It writes nothing on stdout, writes the note `No source files. The coverage command did not run.` on stderr, and exits with 0. A caller can tell this case from an empty set of reports by the note on stderr.
   3. Otherwise mutator runs the command once with `sh -c` in the project root. The command has no time limit, and a hung command hangs mutator. The stdout and the stderr of the command go to stderr, and mutator does not capture them. A failure ends the run with the exit code 4 and the line of MU-35. No tail of output follows it, because the output already went to stderr.
   4. After a successful command, mutator prints one absolute path on each line of stdout and nothing else. It lists the report files that a normal run reads for the languages of the selected files, as MU-10 says: JaCoCo reports for Java files, Go profiles for Go files, Cloverage form HTML files and LCOV reports for Clojure files, and LCOV reports for the other languages. The order is fixed: Go profiles, JaCoCo reports, LCOV reports, and then Cloverage form HTML files. It lists only a file that exists and is not empty. It lists each real file once, with the path that comes first in that order. A command that writes no report gives an empty stdout and exit code 0.
-  5. `--max-workers`, `--test-command`, and `--lines` have no effect. The option writes no snapshot.
+  5. `--max-workers`, `--test-command`, `--fast-test-command`, and `--lines` have no effect. The option writes no snapshot.
   6. The help text lists the option.
 - MU-37: The port has the option `--coverage-report <path>`. The original does not have it and rejects it as an unknown option. The option names a coverage report that mutator reads instead of a report that it finds or that a command writes. The option can repeat. These rules hold:
   1. A relative path is relative to the project root, as a path argument is. An absolute path stays as it is. The file can lie in any directory. The discovery rules of MU-10 do not apply to it.
@@ -158,6 +158,16 @@ The original imports code from a crapper checkout for the work in this section. 
   4. In the case of rule 3, the timeout of MU-15 is the time of the worker baseline multiplied by `--timeout-factor`, with a minimum of 2 seconds.
   5. A failing baseline of rule 3 prints `Baseline failed for <file> in worker 0: <command>` and the reason. It prints no root baseline message.
   6. The help text says that the project-root baseline has no memory limit, that a worker baseline has it, and that a run with one worker runs its baseline in that worker.
+  This behavior differs from the original, and `tools/mutator/parity/fixes.toml` lists it.
+
+- MU-39: The port has the option `--fast-test-command <command>`. The original does not have it and rejects it as an unknown option. The fast command is a cheaper test command that the port runs before the full one. These rules hold:
+  1. The baselines. With one worker (MU-38 rule 3), the worker runs the full command first. When it passes, the worker runs the fast command. Both runs have no timeout and no second run of MU-21, and both have the memory limit of MU-25. With more than one worker (MU-38 rule 2), the root baseline runs the full command only. Each worker then runs the full command, and when the full command passed in every worker, each worker runs the fast command. These worker runs use the timeout of MU-15 and get the second run of MU-21. A failed baseline of either command gives exit `2`. The message of MU-27 holds the command that failed. The run that checks whether the command passes alone uses the command that failed.
+  2. Each mutant run of either command uses the timeout of MU-15, which comes from the full baseline only: the root baseline, or the sole worker baseline of MU-38 rule 4. MU-21 applies to each mutant run.
+  3. For each mutant the port runs the fast command first. An exit code that is not 0 of the fast command counts as killed. A timeout of the fast command after the second run of MU-21, and a memory kill of the fast command, count as killed, as MU-15 and MU-25 say. When the fast command passes, the port runs the full command, and its result decides.
+  4. The snapshot keys and the exit codes 0, 2, and 3 do not change.
+  5. An empty value, or a value that starts with `-`, gives exit 1 and `--fast-test-command requires a value`. The option has no effect with `--scan` and with `--coverage-only`.
+  6. `--fast-test-command` without `--test-command` uses the default test command of the language as the full command.
+  7. The help text lists the option.
   This behavior differs from the original, and `tools/mutator/parity/fixes.toml` lists it.
 
 ### 5.4 Upstream fixes
@@ -206,7 +216,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 7. AC-7 (MU-19): After a first run, the text of one function changes and the port runs again. The second run reruns only the survivors and the sites in the changed function. A run with `--mutate-all` reruns all sites.
 8. AC-8 (MU-7): On a fixture with a modified, a staged, and an untracked source file, the original and the port, both run with `--changed`, select the same files and write the same snapshots.
 9. AC-9 (MU-10, MU-11): On a Rust fixture on a host without `cargo-llvm-cov`, the port installs it, prints the install on stderr, and writes snapshots with coverage values.
-10. AC-10 (MU-2): A flag that the original rejects is rejected by the port, with the same exit code. The exceptions are `--max-memory-mb`, `--coverage-only`, and `--coverage-report`, which the original rejects and the port accepts (MU-25, MU-36, MU-37).
+10. AC-10 (MU-2): A flag that the original rejects is rejected by the port, with the same exit code. The exceptions are `--max-memory-mb`, `--coverage-only`, `--coverage-report`, and `--fast-test-command`, which the original rejects and the port accepts (MU-25, MU-36, MU-37, MU-39).
 11. AC-11 (Goal 3): The fixtures for Clojure, Java, Go, TypeScript, and Rust pass with the port on a host that has no Python installed and no crapper checkout. The expected results come from an earlier parity run.
 12. AC-12 (MU-PB-4): Each entry in `fixes.toml` has a test that names the entry and passes on the port.
 13. AC-13 (MU-21, MU-NFR-1): On a fixture with a mutant whose test time is within 10% of its timeout, the port runs the mutant a second time with 2 times the timeout. Five runs on this fixture give the same outcome for each mutant and byte-identical snapshots, so the `:tested-at` value stays the same.
@@ -244,7 +254,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     4. The command `exit 2` gives exit code 4, an empty stdout, and the line `Coverage command failed: exited with code 2`. The command `kill -9 $$` gives the line `Coverage command failed: killed by signal 9`.
     5. A project with no source file and the command `touch RAN; exit 3` gives exit code 0, an empty stdout, the line `No source files. The coverage command did not run.` on stderr, and no file `RAN`. `--changed` in a Git project with no change gives the same result.
     6. An empty report and a missing report are not listed. A report that an earlier run left, with a command that does not touch it, is listed. Two paths to one real file give one line, with the path that comes first in the order of MU-10.
-    7. No file exists below `.metrics/mutate` after a run of this mode. No baseline runs, so a `--test-command` that creates a file does not create it. `--max-workers` and `--test-command` do not change stdout.
+    7. No file exists below `.metrics/mutate` after a run of this mode. No baseline runs, so a `--test-command` or a `--fast-test-command` that creates a file does not create it. `--max-workers`, `--test-command`, and `--fast-test-command` do not change stdout.
     8. `--coverage-only` without `--coverage-command`, and with `--no-coverage`, with `--use-existing-coverage`, and with `--scan`, each give exit code 1, the matching message, and the help text on stderr. The command does not run.
     9. `mutator --help` lists `--coverage-only`.
 35. AC-35 (MU-37): The test file is `tools/mutator/tests/coverage_report.rs`. Each case checks the exit code, stdout, stderr, and the snapshots.
@@ -282,6 +292,19 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     4. The sole worker baseline has the memory limit of MU-25. A baseline over the limit is killed with the memory message.
     5. The mutant timeout is the time of the sole worker baseline multiplied by `--timeout-factor`, with a minimum of 2 seconds.
     6. A run with two workers keeps the root baseline and the timeout of MU-15. A worker baseline that sleeps past that timeout after the second run gives exit `2` and the message to use `--max-workers 1`.
+
+38. AC-38 (MU-39): The test file is `tools/mutator/tests/mu39_fast_test_command.rs`. Each case checks the exit code, stdout, stderr, and the runs of the two commands.
+    1. With one worker the full baseline runs first and the fast baseline second. Each mutant runs the fast command before the full command.
+    2. A failed full baseline gives exit `2` and runs no fast command. A failed fast baseline gives exit `2`, names the fast command, and runs once in the sole worker.
+    3. With more than one worker the root baseline runs the full command only. Each worker runs the full command, and the fast baseline follows it. The passes-alone check reruns the fast command that failed.
+    4. A fast mutant run that exits non-zero kills the mutant, and the full command does not run. When the fast command passes, the full command decides.
+    5. A timeout of the fast command counts as killed after the second run of MU-21. A memory kill of the fast command counts as killed and runs once.
+    6. The mutant timeout comes from the full baseline only. A fast baseline that is near instant does not set it.
+    7. A slow fast baseline of the sole worker has no timeout and no second run.
+    8. `--scan` and `--coverage-only` ignore the fast command.
+    9. Without `--test-command` the default test command of the language is the full command.
+    10. A run with the fast command writes the snapshots and exit codes of a run without it.
+    11. An empty value and a value that starts with `-` give exit 1 and the message of the option.
 
 ## 9. Risks
 

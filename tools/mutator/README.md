@@ -172,6 +172,14 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    the root baseline and the worker baselines of MU-27. The original always runs the baseline in the
    project root.
 
+18. `fast-test-command` (MU-39). The option `--fast-test-command <command>` runs a cheaper test
+   command before the full one. With one worker the full baseline runs first and the fast baseline
+   second, both without a timeout and without a second run. With more than one worker the root
+   baseline runs the full command only, and the fast baseline follows the full baseline in every
+   worker. Each mutant runs the fast command first: a non-zero exit, a timeout after the second run,
+   or a memory kill counts as killed. When the fast command passes, the full command decides. The
+   mutant timeout comes from the full baseline only. The original rejects the option.
+
 ## Coverage installs and the network
 
 MU-11: when a coverage tool is missing, the port installs it the same way as the original, and it

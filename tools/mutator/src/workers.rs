@@ -102,6 +102,7 @@ struct Plan<'a> {
     text: &'a str,
     runner: &'a CommandRunner,
     command: &'a Command,
+    fast: Option<&'a Command>,
     cwd: &'a Path,
     timeout: Duration,
     max_memory: Option<u64>,
@@ -577,7 +578,9 @@ fn run_checked(
     (second, timeout)
 }
 
-/// Writes one mutant into the worker, runs the command, and restores the original text.
+/// Writes one mutant into the worker, runs the fast command and then the full command, and
+/// restores the original text. MU-39 rule 3: a kill by the fast command ends the mutant, and a
+/// pass hands it to the full command.
 fn run_mutant(directory: &Path, plan: &Plan<'_>, mutated: &str) -> io::Result<CommandResult> {
     let destination = directory.join(plan.relative);
     fs::write(&destination, mutated)?;
@@ -586,9 +589,21 @@ fn run_mutant(directory: &Path, plan: &Plan<'_>, mutated: &str) -> io::Result<Co
         timeout: plan.timeout,
         max_memory: plan.max_memory,
     };
-    let (result, _) = run_checked(plan.runner, plan.command, &cwd, limits);
+    let result = mutant_result(plan, &cwd, limits);
     fs::write(&destination, plan.text)?;
     Ok(result)
+}
+
+/// The result of one mutant: the fast command first, and the full command only when the fast
+/// command passed.
+fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits) -> CommandResult {
+    if let Some(fast) = plan.fast {
+        let (fast_result, _) = run_checked(plan.runner, fast, cwd, limits);
+        if outcome_of(&fast_result) == Status::Killed {
+            return fast_result;
+        }
+    }
+    run_checked(plan.runner, plan.command, cwd, limits).0
 }
 
 fn execute(directory: &Path, site: &Site, plan: &Plan<'_>) -> io::Result<Status> {
@@ -658,7 +673,9 @@ pub enum Baseline {
 pub struct RunSpec<'a> {
     /// The full test command.
     pub command: &'a Command,
-    /// The directory where the command runs, mapped into each worker.
+    /// The fast test command of MU-39, when the caller gave one.
+    pub fast: Option<&'a Command>,
+    /// The directory where the commands run, mapped into each worker.
     pub cwd: &'a Path,
     pub baseline: Baseline,
     pub max_memory: Option<u64>,
@@ -865,7 +882,9 @@ pub fn run_mutants(
             "command modules",
         );
     }
-    let commands = [spec.command];
+    let commands: Vec<&Command> = spec
+        .fast
+        .map_or_else(|| vec![spec.command], |fast| vec![spec.command, fast]);
     let timeout = match spec.baseline {
         Baseline::Root(timeout) => {
             let limits = Limits {
@@ -900,6 +919,7 @@ pub fn run_mutants(
             text,
             runner,
             command: spec.command,
+            fast: spec.fast,
             cwd: spec.cwd,
             timeout,
             max_memory: spec.max_memory,
@@ -1202,6 +1222,7 @@ mod tests {
             &CommandRunner::default(),
             &RunSpec {
                 command: &command,
+                fast: None,
                 cwd: root,
                 baseline: Baseline::Root(Duration::from_secs(20)),
                 max_memory: None,
@@ -1242,6 +1263,7 @@ mod tests {
             &CommandRunner::default(),
             &RunSpec {
                 command: &command,
+                fast: None,
                 cwd: root,
                 baseline: Baseline::Worker(10.0),
                 max_memory: None,
@@ -1323,6 +1345,7 @@ mod tests {
             &CommandRunner::default(),
             &RunSpec {
                 command: &command,
+                fast: None,
                 cwd: &root,
                 baseline: Baseline::Worker(10.0),
                 max_memory: Some(1),
@@ -1451,6 +1474,7 @@ mod tests {
             &CommandRunner::default(),
             &RunSpec {
                 command: &command,
+                fast: None,
                 cwd: &root,
                 baseline: Baseline::Root(Duration::from_secs(1)),
                 max_memory: None,
@@ -1488,6 +1512,7 @@ mod tests {
             &CommandRunner::default(),
             &RunSpec {
                 command: &command,
+                fast: None,
                 cwd: &root,
                 baseline: Baseline::Root(Duration::from_secs(20)),
                 max_memory: None,
