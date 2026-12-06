@@ -88,6 +88,15 @@ pub fn git_commit_all(dir: &Path) {
     git(dir, &["commit", "-q", "--allow-empty", "-m", "snapshot"]);
 }
 
+/// The lines that a command appended to `path`, in order.
+pub fn logged(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
 pub fn snapshot_text(dir: &Path, rel: &str) -> String {
     fs::read_to_string(dir.join(".metrics/mutate").join(rel)).expect("read snapshot")
 }
