@@ -1,0 +1,14 @@
+{
+  "action": "result",
+  "item": "W1",
+  "pass": false,
+  "failed_checks": [
+    {
+      "check": "precheck",
+      "detail": "R35: runtime row has no scenario; R35: runtime row has no cases; R36: runtime row has no scenario; R36: runtime row has no cases; R37: runtime row has no scenario; R37: runtime row has no cases; R38: runtime row has no scenario; R38: runtime row has no cases; R39: runtime row has no scenario; R39: runtime row has no cases; R40: runtime row has no scenario; R40: runtime row has no cases",
+      "logs": []
+    }
+  ],
+  "rounds_used": 1,
+  "budget": 14
+}

@@ -37,35 +37,86 @@
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, on a temporary fixture project with a shell test command",
       "scenario_description": "Worker count before baseline: case 'max-workers-1' runs the test command zero times in the project root before the worker baseline; case 'max-workers-2' still runs the root baseline first.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:25-58",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_one_worker_runs_no_baseline_in_the_project_root",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:25-58"
+        },
+        {
+          "case": "mu_38_ac_37_two_workers_keep_the_root_baseline_and_its_timeout",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:273-334"
+        }
+      ]
     },
     {
       "id": "R10",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "More than one worker: case 'root-baseline-runs' counts one root run plus one run per worker; case 'worker-timeout-from-root' a worker baseline that sleeps beyond factor x root time times out after the MU-21 second run and gives exit 2 with the --max-workers 1 hint.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:273-334",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_two_workers_keep_the_root_baseline_and_its_timeout",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:273-334"
+        }
+      ]
     },
     {
       "id": "R11",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "One worker: case 'no-root-run' a test command that appends its cwd to a log file shows no entry for the project root, only the worker run folder; the test fails on the original behavior (root run).",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:25-58",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_one_worker_runs_no_baseline_in_the_project_root",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:25-58"
+        }
+      ]
     },
     {
       "id": "R12",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "One worker baseline: case 'no-timeout' a slow baseline completes and is not killed; case 'memory-limit' a baseline over --max-memory-mb is killed with the MU-25 message; case 'no-second-run' a failing baseline runs once only.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:63-102",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_the_sole_worker_baseline_has_no_timeout_and_no_second_run",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:63-102"
+        },
+        {
+          "case": "mu_38_ac_37_the_sole_worker_baseline_has_the_memory_limit_of_mu_25",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:146-188"
+        },
+        {
+          "case": "mu_38_ac_37_a_failing_sole_worker_baseline_names_worker_zero",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:107-141"
+        }
+      ]
     },
     {
       "id": "R13",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "One worker mutant timeout: case 'factor-of-worker-baseline' a mutant that sleeps longer than factor x worker baseline time counts as timed out; case 'minimum-2s' a near-instant baseline gives a 2 second floor.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:194-228",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_the_mutant_timeout_is_the_worker_baseline_times_the_factor",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:194-228"
+        },
+        {
+          "case": "mu_38_ac_37_the_mutant_timeout_has_the_two_second_minimum",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:233-267"
+        }
+      ]
     },
     {
       "id": "R14",
@@ -88,7 +139,18 @@
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "One worker failing suite: case 'worker-0-message' stderr starts with 'Baseline failed for <file> in worker 0:' and exit is 2; existing engine.rs tests renamed to MU-38 still assert starts_with/contains/ends_with.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:107-141",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_a_failing_sole_worker_baseline_names_worker_zero",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:107-141"
+        },
+        {
+          "case": "mu_38_failed_baseline_is_flagged_for_exit_two",
+          "anchor": "tools/mutator/src/engine.rs:669-678"
+        }
+      ]
     },
     {
       "id": "R19",
@@ -103,70 +165,184 @@
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host",
       "scenario_description": "CLI accepts --fast-test-command: case 'help-lists-flag' --help lists the option; case 'accepted' a run with the option parses and runs.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:25-34",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_help_lists_the_fast_test_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:25-34"
+        },
+        {
+          "case": "mu_39_ac_38_one_worker_runs_the_full_baseline_then_the_fast_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:39-69"
+        }
+      ]
     },
     {
       "id": "R22",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "One worker with fast command: case 'order' log shows full then fast baseline in worker 0, no root run; case 'full-fails' fast baseline does not run; case 'no-timeout-no-second-run' slow fast baseline completes, failing one runs once.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:39-69",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_one_worker_runs_the_full_baseline_then_the_fast_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:39-69"
+        },
+        {
+          "case": "mu_39_ac_38_a_failed_full_baseline_runs_no_fast_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:74-115"
+        },
+        {
+          "case": "mu_39_ac_38_a_slow_fast_baseline_has_no_timeout_and_no_second_run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:493-529"
+        }
+      ]
     },
     {
       "id": "R23",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "Two workers with fast command: case 'root-full-only' root runs only the full command; case 'fast-after-all-full' each worker runs fast only after the full command passed in every worker; case 'timeout-and-second-run' a hanging fast baseline in a worker times out after the MU-21 second run.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:158-210",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_two_workers_run_the_fast_baseline_after_every_full_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:158-210"
+        },
+        {
+          "case": "mu_39_ac_38_a_hanging_fast_baseline_times_out_after_the_second_run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:443-489"
+        }
+      ]
     },
     {
       "id": "R24",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "Fast baseline failure: case 'fast-fails' exit 2 and the MU-27 message names the fast command; case 'alone-check' the passes-alone check reruns the failed (fast) command.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:120-152",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_a_failed_fast_baseline_names_the_fast_command_and_runs_once",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:120-152"
+        },
+        {
+          "case": "mu_39_ac_38_two_workers_run_the_fast_baseline_after_every_full_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:158-210"
+        }
+      ]
     },
     {
       "id": "R25",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "Mutant timeout source: case 'fast-not-timed-from-fast-baseline' a fast mutant run longer than 10x a short fast baseline but under 10x the full baseline is not killed; case 'second-run' a timing-out mutant run gets the MU-21 second run.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:397-438",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_the_mutant_timeout_comes_from_the_full_baseline_only",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:397-438"
+        },
+        {
+          "case": "mu_39_ac_38_a_timeout_of_the_fast_command_is_a_kill_after_the_second_run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:310-347"
+        }
+      ]
     },
     {
       "id": "R26",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "Per-mutant order: case 'fast-kills' a non-zero fast exit counts killed and the full command does not run; case 'fast-timeout' and 'fast-memory' count killed; case 'fast-passes-full-decides' full command result decides survived or killed.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:215-255",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_a_failed_fast_mutant_run_kills_before_the_full_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:215-255"
+        },
+        {
+          "case": "mu_39_ac_38_a_timeout_of_the_fast_command_is_a_kill_after_the_second_run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:310-347"
+        },
+        {
+          "case": "mu_39_ac_38_a_memory_kill_of_the_fast_command_is_a_kill",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:352-391"
+        },
+        {
+          "case": "mu_39_ac_38_the_full_command_decides_a_mutant_that_passes_the_fast_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:259-305"
+        }
+      ]
     },
     {
       "id": "R27",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "Stability: case 'snapshot-keys' the .metrics/mutate snapshot with and without the option has the same keys; case 'exit-codes' all killed gives 0, failed baseline gives 2, survivors give 3.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:622-655",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_the_snapshot_keys_and_exit_codes_do_not_change",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:622-655"
+        },
+        {
+          "case": "mu_39_ac_38_a_failed_full_baseline_runs_no_fast_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:74-115"
+        },
+        {
+          "case": "mu_39_ac_38_the_full_command_decides_a_mutant_that_passes_the_fast_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:259-305"
+        }
+      ]
     },
     {
       "id": "R28",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host",
       "scenario_description": "CLI value check: case 'empty' and case 'dash-value' exit 1 with '--fast-test-command requires a value'.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:660-676",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_an_empty_or_dash_value_exits_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:660-676"
+        }
+      ]
     },
     {
       "id": "R29",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "No effect: case 'scan' and case 'coverage-only' give the same output and exit with and without the option and never run the fast command.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:533-569",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_scan_and_coverage_only_ignore_the_fast_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:533-569"
+        }
+      ]
     },
     {
       "id": "R30",
       "runtime": true,
       "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
       "scenario_description": "Default full command: case 'no-test-command' the language default test command runs as the full command alongside the fast command.",
-      "criterion": "X2"
+      "criterion": "X2",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:574-617",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_without_test_command_the_default_command_is_the_full_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:574-617"
+        }
+      ]
     },
     {
       "id": "R31",

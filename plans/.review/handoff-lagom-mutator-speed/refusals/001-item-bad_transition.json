@@ -1,0 +1,20 @@
+{
+  "refused": true,
+  "subcommand": "item",
+  "action": "start",
+  "item": "W1",
+  "reason": "bad_transition",
+  "detail": "--start needs the state open, merged after a failed qa result, or qa_passed after a failed security result; W1 is in_progress",
+  "stop": false,
+  "next": {
+    "items": [
+      {
+        "id": "W1",
+        "state": "in_progress",
+        "next_step": "message_agent"
+      }
+    ],
+    "action": null
+  },
+  "file": "/Users/mm/src/lagom-mode-skill/plans/.review/handoff-lagom-mutator-speed/refusals/001-item-bad_transition.json"
+}

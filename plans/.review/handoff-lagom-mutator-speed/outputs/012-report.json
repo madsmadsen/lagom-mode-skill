@@ -1,0 +1,255 @@
+{
+  "status": {
+    "exit_status": "unfinished",
+    "true_statuses": [
+      "unfinished"
+    ],
+    "reasons": [
+      "W1: parked: R34 and R35-R40 cannot both be met. How should W1 continue?"
+    ],
+    "clean_conditions": {
+      "items_done": false,
+      "final_review_agrees": false,
+      "full_run_passes": false,
+      "no_blocked_criterion": true,
+      "no_requirement_dropped": true,
+      "no_open_blocking_finding": true,
+      "same_head": false,
+      "plan_lagom_passes": true
+    },
+    "stopped_causes": [],
+    "blocked_criteria": [],
+    "unfinished_items": [
+      "W1"
+    ]
+  },
+  "items": [
+    {
+      "id": "W1",
+      "order": 1,
+      "state": "parked",
+      "rounds": 1,
+      "security_reviews": 0,
+      "consults": 0,
+      "clarifications": 0,
+      "predecessor": null,
+      "fix": false,
+      "commits": [
+        "180a31cb26da96da70758422003847e5b8cbe1d8",
+        "d13ab17b387e5bffa2382b446f8f251d6a9f7f8c",
+        "d3c37a6914059b36ff215c850affc173e4aee83d",
+        "6c8190ff0b1b5f49c03fe163a4a798063deef871",
+        "1b834cf4f47527b005c5a05cd7950656deca4977",
+        "b08e6c26cc7649156e96de5c96c2fbd5c249089e"
+      ],
+      "cause": null
+    }
+  ],
+  "unfinished": [
+    {
+      "id": "W1",
+      "state": "parked",
+      "cause": null,
+      "questions": [
+        {
+          "question_id": "W1-Q2",
+          "question": "R34 and R35-R40 cannot both be met. How should W1 continue?",
+          "question_file": "/Users/mm/src/lagom-mode-skill/plans/.review/handoff-lagom-mutator-speed/questions/W1-Q2.json",
+          "log_id": "c4bd7472-d749-4e65-8a98-19b15826a501"
+        }
+      ]
+    }
+  ],
+  "findings": {
+    "open_by_grade": {
+      "P0": [],
+      "P1": [],
+      "P2": [],
+      "P3": []
+    },
+    "p3": [],
+    "grades": [],
+    "changed_by_final_review": [],
+    "secrets": []
+  },
+  "final_reviews": [],
+  "runs": [
+    {
+      "batch": "orchestrator-2026-12-07T06:24:34.399Z",
+      "full": false,
+      "commit": "b08e6c26cc7649156e96de5c96c2fbd5c249089e",
+      "ran_at": "2026-12-07T06:24:34.399Z",
+      "criteria": [
+        {
+          "criterion": "X1",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X2",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X3",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X4",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        }
+      ]
+    }
+  ],
+  "flaky": [],
+  "land": {
+    "landed": false,
+    "landed_head": null,
+    "stop_reason": null,
+    "parent_branch": "master",
+    "parent_head": "d15cfb3644ccbcf9c813f75cdc45c52a5a9380ac",
+    "plan_branch": "impl/handoff-lagom-mutator-speed",
+    "plan_branch_exists": true
+  },
+  "dirty_refusals": [],
+  "questions": [
+    {
+      "log_id": "4CD06143-0851-46C1-8F0A-9BB2DA369DCF",
+      "question": "Requirement R34 (the MU-40 probe must pass before MU-40 starts) has no criterion. Do you want to add a criterion for it to the plan?",
+      "answered_by": "lead-engineer",
+      "choice": "Leave the row",
+      "choices": [
+        "Leave the row"
+      ]
+    },
+    {
+      "log_id": "07b23614-296e-48ea-b66f-15c71dea4b0e",
+      "question": "Requirement R34 (the MU-40 probe must pass before MU-40 starts) has no criterion. Do you want to add a criterion for it to the plan?",
+      "answered_by": null,
+      "choice": null,
+      "choices": []
+    },
+    {
+      "log_id": "775dcc7f-98ca-4858-a1df-b0d049411cfe",
+      "question": "The MU-40 probe fails, so R34 forbids MU-40. How should W1 continue?",
+      "answered_by": "user",
+      "choice": "Leave MU-40 out",
+      "choices": [
+        "Leave MU-40 out"
+      ]
+    },
+    {
+      "log_id": "c4bd7472-d749-4e65-8a98-19b15826a501",
+      "question": "R34 and R35-R40 cannot both be met. How should W1 continue?",
+      "answered_by": "user",
+      "choice": "Drop MU-40 and restart the run",
+      "choices": [
+        "Drop MU-40 and restart the run"
+      ]
+    }
+  ],
+  "moves": [],
+  "answers": [
+    {
+      "at": "2026-12-06T22:18:42.774Z",
+      "item": null,
+      "question_id": "Q1",
+      "question": "Requirement R34 (the MU-40 probe must pass before MU-40 starts) has no criterion. Do you want to add a criterion for it to the plan?",
+      "question_file": "/Users/mm/src/lagom-mode-skill/plans/.review/handoff-lagom-mutator-speed/questions/Q1.json",
+      "log_id": "07b23614-296e-48ea-b66f-15c71dea4b0e",
+      "by": "lead",
+      "choices": [
+        {
+          "label": "Leave the row",
+          "description": "The row stays without a criterion. The report names it.",
+          "action": {
+            "instruct": true
+          }
+        }
+      ],
+      "other": null
+    },
+    {
+      "at": "2026-12-07T06:11:01.802Z",
+      "item": "W1",
+      "question_id": "W1-Q1",
+      "question": "The MU-40 probe fails, so R34 forbids MU-40. How should W1 continue?",
+      "question_file": "/Users/mm/src/lagom-mode-skill/plans/.review/handoff-lagom-mutator-speed/questions/W1-Q1.json",
+      "log_id": "775dcc7f-98ca-4858-a1df-b0d049411cfe",
+      "by": "user",
+      "choices": [
+        {
+          "label": "Leave MU-40 out",
+          "description": "The user changes the plan to drop MU-40: R34-R40 leave W1, and W1 finishes with MU-38 and MU-39, which are committed and pass the item gate.",
+          "action": {
+            "instruct": true
+          }
+        }
+      ],
+      "other": null
+    },
+    {
+      "at": "2026-12-07T17:20:55.260Z",
+      "item": "W1",
+      "question_id": "W1-Q2",
+      "question": "R34 and R35-R40 cannot both be met. How should W1 continue?",
+      "question_file": "/Users/mm/src/lagom-mode-skill/plans/.review/handoff-lagom-mutator-speed/questions/W1-Q2.json",
+      "log_id": "c4bd7472-d749-4e65-8a98-19b15826a501",
+      "by": "user",
+      "choices": [
+        {
+          "label": "Drop MU-40 and restart the run",
+          "description": "You remove the MU-40 section and R34-R40 from plans/handoff-lagom-mutator-speed.md and delete plans/.review/handoff-lagom-mutator-speed/work-items.json, then run /implement again. The new run plans W1 without MU-40 and redoes MU-38 and MU-39; their commits stay on impl/handoff-lagom-mutator-speed.",
+          "action": {
+            "instruct": true
+          }
+        }
+      ],
+      "other": null
+    }
+  ],
+  "exceptions": [],
+  "worktrees_left": [
+    "/Users/mm/src/lagom-mode-skill/.git/lagom/handoff-lagom-mutator-speed-W1-r2"
+  ],
+  "bad_criteria": [],
+  "rows_without_criterion": [
+    "R34"
+  ],
+  "lint_note": "linter gate not configured",
+  "secret_flag": false,
+  "failures": [
+    {
+      "at": "2026-12-07T06:11:07.512Z",
+      "kind": "orchestrator",
+      "step": "item",
+      "item": "W1",
+      "agent": null,
+      "reason": "bad_transition"
+    }
+  ],
+  "refusals": [
+    {
+      "at": "2026-12-07T06:11:05.081Z",
+      "subcommand": "item",
+      "action": "start",
+      "item": "W1",
+      "reason": "bad_transition",
+      "detail": "--start needs the state open, merged after a failed qa result, or qa_passed after a failed security result; W1 is in_progress",
+      "stop": false,
+      "round_head": null,
+      "paths": null,
+      "last_agent": null
+    }
+  ]
+}

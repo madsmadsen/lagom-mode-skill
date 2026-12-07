@@ -1,0 +1,276 @@
+{
+  "status": "question",
+  "stop_reason": null,
+  "lagom_log": "W1, round 1. Requirement ids R1-R40.\n\n- Work item: W1, mutator speed (MU-38, MU-39, MU-40).\n- Round: 1.\n- Worktree: /Users/mm/src/lagom-mode-skill/.git/lagom/handoff-lagom-mutator-speed-W1-r1\n- Loop branch: lagom-mode/handoff-lagom-mutator-speed-W1-r1\n- Source branch: impl/handoff-lagom-mutator-speed\n- Base commit: d45d4730cfe3411c39fac1f17b80e52605bd4c97\n- Head: b08e6c26cc7649156e96de5c96c2fbd5c249089e\n\n## Actions and reasons\n\n- Read the lagom-mode skill, the plan, AGENTS.md, the ledger and the item gate script. Created the worktree from the plan branch and added `.metrics/` to the exclude file. Baseline `cargo test` at the base: 690 pass.\n- MU-38. Wrote `tests/mu38_sole_worker_baseline.rs` first. Five of its seven tests failed on the old code for the expected reason: the run started the test command in the project root, the sole worker baseline got the root timeout and the MU-21 second run, a failing suite printed the message without `in worker 0`, and the mutant timeout came from the fast root baseline. Implemented the worker count before the baseline and `Baseline::Worker` in `engine::apply_selected`, `workers::sole_baseline` (no timeout, the MU-25 memory limit, no second run), and the failed command in `WorkerFailure`. Renamed the four `engine.rs` baseline tests to MU-38 and changed the run counts in `engine.rs` and `tests/differential.rs` that the removed root run made wrong. Changed MU-14, MU-15, MU-25, MU-27, MU-37 rule 8, AC-3, non-goal 2 and the last risk row; added MU-38 and AC-37; added the `fixes.toml` entry `sole-worker-baseline` (approved = false), its id in the two help runs of `parity/coverage.toml`, README entry 17 and the help text. Commit 180a31c.\n- MU-39. Wrote `tests/mu39_fast_test_command.rs` first. All 15 tests failed with `Unknown option: --fast-test-command`. Implemented the option with the `take` value rule, the no-effect rules for `--scan` and `--coverage-only`, the fast baseline after the full baseline in `run_mutants`, and the fast-first mutant run in `mutant_result`; the mutant timeout stays on the full baseline. Changed MU-2, AC-10, non-goal 1, MU-36 rule 5 and AC-34 case 7; added MU-39 and AC-38; added the `fixes.toml` entry `fast-test-command` (approved = false), its id in the two help runs, `PORT_ONLY_FLAGS` and README entry 18. Commits d13ab17 and 1b834cf (the two-worker hanging fast baseline).\n- The one-file mode of the item gate found one survivor (`passes_alone` false -> true in `sole_baseline`) and one duplicate pair (the same `logged` helper in the two new test files, score 1.00). Fixed with a test that asserts the absent passes-alone line, and by moving the helper to `tests/common/mod.rs`. Commits d3c37a6 and b08e6c2.\n- The coverage command of the work item writes its report below `tools/mutator/coverage/`, which the tools do not read from the root of the worktree, so rule 3 failed with `no_coverage`. The command `mkdir -p coverage && cd tools/mutator && cargo llvm-cov --lcov --output-path ../../coverage/lcov.info` writes the report below the root `coverage/`; I ran it and returned it in `command_fix`. Commit 6c8190f records this in LOG.md.\n- MU-40 and R34. The probe needs `~/src/revoly-review-repository`; the nono sandbox denies the path (`nono why --self --path /Users/mm/src/revoly-review-repository --op read` prints DENIED, path_not_granted). The same probe on an equivalent two-crate workspace under `/tmp/mt-probe-ws` (crate b depends on crate a, and b's test catches the `>=` mutant of a) shows the bad case: after call 1 mutated `a/src/lib.rs` with `CARGO_TARGET_DIR=/tmp/mt-probe`, a clean `cargo test -p b` on the kept folder failed at `assert!(!b::call(2, 2))`, and `touch a/src/lib.rs` made it pass. So a kept folder reuses a mutant build of an earlier call. The rules of MU-40 do not prevent that, so R34 forbids starting MU-40. I asked the user (W1-Q1) and kept the worktree.\n\n## Item gate\n\nitem gate of W1: head b08e6c26cc7649156e96de5c96c2fbd5c249089e, 6 commits, logs /var/folders/2m/v4v35cbs2w13w751q8zqnvym0000gn/T//item-gate-W1-O91blm\n\n- Rule 3, crapper on `src/cli.rs`, `src/engine.rs` and `src/workers.rs`: pass, each exit 0.\n- Rule 2, dryer: pass, exit 0, no counted candidate pair.\n- Rule 4, mutator on `src/cli.rs`, `src/engine.rs` and `src/workers.rs`: pass, each exit 0, no checked form with uncovered sites.\n- Linter: not configured.\n\n## Requirements\n\n- R1-R33: done (MU-38 and MU-39).\n- R34: the probe fails on an equivalent workspace, so MU-40 did not start.\n- R35-R40: not started, because R34 forbids them.\n- R2 and R3: no `fixes.toml` entry was approved or changed, and `parity/test_status.py` is unchanged.\n\n## Status\n\nquestion: W1-Q1. The worktree and the loop branch are kept.",
+  "evidence_rows": [
+    {
+      "id": "R9",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:35-68",
+      "cases": [
+        {
+          "case": "max-workers-1",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:35-68"
+        },
+        {
+          "case": "max-workers-2",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:283-344"
+        }
+      ]
+    },
+    {
+      "id": "R10",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:283-344",
+      "cases": [
+        {
+          "case": "root-baseline-runs",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:283-344"
+        },
+        {
+          "case": "worker-timeout-from-root",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:283-344"
+        }
+      ]
+    },
+    {
+      "id": "R11",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:35-68",
+      "cases": [
+        {
+          "case": "no-root-run",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:35-68"
+        }
+      ]
+    },
+    {
+      "id": "R12",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:73-112",
+      "cases": [
+        {
+          "case": "no-timeout",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:73-112"
+        },
+        {
+          "case": "memory-limit",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:156-198"
+        },
+        {
+          "case": "no-second-run",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:73-112"
+        }
+      ]
+    },
+    {
+      "id": "R13",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:204-238",
+      "cases": [
+        {
+          "case": "factor-of-worker-baseline",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:204-238"
+        },
+        {
+          "case": "minimum-2s",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:243-277"
+        }
+      ]
+    },
+    {
+      "id": "R18",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:117-151",
+      "cases": [
+        {
+          "case": "worker-0-message",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:117-151"
+        },
+        {
+          "case": "renamed-engine-tests",
+          "anchor": "tools/mutator/src/engine.rs:671-678"
+        }
+      ]
+    },
+    {
+      "id": "R21",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:35-44",
+      "cases": [
+        {
+          "case": "help-lists-flag",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:35-44"
+        },
+        {
+          "case": "accepted",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:49-79"
+        }
+      ]
+    },
+    {
+      "id": "R22",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:49-79",
+      "cases": [
+        {
+          "case": "order",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:49-79"
+        },
+        {
+          "case": "full-fails",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:84-125"
+        },
+        {
+          "case": "no-timeout-no-second-run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:503-539"
+        }
+      ]
+    },
+    {
+      "id": "R23",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:168-220",
+      "cases": [
+        {
+          "case": "root-full-only",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:168-220"
+        },
+        {
+          "case": "fast-after-all-full",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:168-220"
+        },
+        {
+          "case": "timeout-and-second-run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:453-499"
+        }
+      ]
+    },
+    {
+      "id": "R24",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:130-162",
+      "cases": [
+        {
+          "case": "fast-fails",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:130-162"
+        },
+        {
+          "case": "alone-check",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:168-220"
+        }
+      ]
+    },
+    {
+      "id": "R25",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:407-448",
+      "cases": [
+        {
+          "case": "fast-not-timed-from-fast-baseline",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:407-448"
+        },
+        {
+          "case": "second-run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:320-357"
+        }
+      ]
+    },
+    {
+      "id": "R26",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:225-265",
+      "cases": [
+        {
+          "case": "fast-kills",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:225-265"
+        },
+        {
+          "case": "fast-timeout",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:320-357"
+        },
+        {
+          "case": "fast-memory",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:362-401"
+        },
+        {
+          "case": "fast-passes-full-decides",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:269-315"
+        }
+      ]
+    },
+    {
+      "id": "R27",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:632-665",
+      "cases": [
+        {
+          "case": "snapshot-keys",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:632-665"
+        },
+        {
+          "case": "exit-codes",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:632-665"
+        }
+      ]
+    },
+    {
+      "id": "R28",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:670-686",
+      "cases": [
+        {
+          "case": "empty",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:670-686"
+        },
+        {
+          "case": "dash-value",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:670-686"
+        }
+      ]
+    },
+    {
+      "id": "R29",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:543-579",
+      "cases": [
+        {
+          "case": "scan",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:543-579"
+        },
+        {
+          "case": "coverage-only",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:543-579"
+        }
+      ]
+    },
+    {
+      "id": "R30",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:584-627",
+      "cases": [
+        {
+          "case": "no-test-command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:584-627"
+        }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "W1-Q1",
+      "question": "The MU-40 probe fails, so R34 forbids MU-40. How should W1 continue?",
+      "context": "R34 says not to start MU-40 before its probe passes. The probe needs ~/src/revoly-review-repository, which this session's nono sandbox denies (`nono why`: DENIED, path_not_granted). I ran the same two-call probe on an equivalent two-crate workspace under /tmp/mt-probe-ws: crate b depends on crate a, and b's test catches the `>=` mutant of a. Call 1 mutated a/src/lib.rs with CARGO_TARGET_DIR=/tmp/mt-probe. A clean `cargo test -p b` on that kept folder then failed at `assert!(!b::call(2, 2))`, and `touch a/src/lib.rs` made it pass. So a kept target folder reuses a mutant build of an earlier call. MU-40's rules (a kept folder for each worker, a lock, a delete when Cargo.lock changes) do not prevent that, and R34 forbids starting MU-40 on this result. MU-38 and MU-39 are committed and pass the item gate at head b08e6c2. R35-R40 are the remaining requirements of W1.",
+      "options": [
+        {
+          "label": "Leave MU-40 out",
+          "description": "The user changes the plan to drop MU-40: R34-R40 leave W1, and W1 finishes with MU-38 and MU-39, which are committed and pass the item gate.",
+          "user_action": true,
+          "instruct": true
+        },
+        {
+          "label": "Change the MU-40 rules",
+          "description": "The user changes MU-40 so a kept folder cannot hold an earlier mutant, for example by deleting the folder at the start of each call or by forcing a rebuild. I implement the new rules with tests in a later round.",
+          "user_action": true,
+          "instruct": true
+        },
+        {
+          "label": "Confirm on the real repository",
+          "description": "The user restarts the session with read access to /Users/mm/src (nono --read /Users/mm/src) so I can run the probe on ~/src/revoly-review-repository. The expected result is the same failure.",
+          "user_action": true,
+          "instruct": true
+        }
+      ],
+      "recommended": 0,
+      "multi": false,
+      "class": "user_action"
+    }
+  ],
+  "command_fix": {
+    "coverage_command": "mkdir -p coverage && cd tools/mutator && cargo llvm-cov --lcov --output-path ../../coverage/lcov.info"
+  }
+}

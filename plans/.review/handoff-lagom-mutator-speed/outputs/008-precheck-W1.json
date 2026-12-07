@@ -1,0 +1,58 @@
+{
+  "head": "b08e6c26cc7649156e96de5c96c2fbd5c249089e",
+  "rows": 40,
+  "problems": [
+    {
+      "id": "R35",
+      "problem": "runtime row has no scenario"
+    },
+    {
+      "id": "R35",
+      "problem": "runtime row has no cases"
+    },
+    {
+      "id": "R36",
+      "problem": "runtime row has no scenario"
+    },
+    {
+      "id": "R36",
+      "problem": "runtime row has no cases"
+    },
+    {
+      "id": "R37",
+      "problem": "runtime row has no scenario"
+    },
+    {
+      "id": "R37",
+      "problem": "runtime row has no cases"
+    },
+    {
+      "id": "R38",
+      "problem": "runtime row has no scenario"
+    },
+    {
+      "id": "R38",
+      "problem": "runtime row has no cases"
+    },
+    {
+      "id": "R39",
+      "problem": "runtime row has no scenario"
+    },
+    {
+      "id": "R39",
+      "problem": "runtime row has no cases"
+    },
+    {
+      "id": "R40",
+      "problem": "runtime row has no scenario"
+    },
+    {
+      "id": "R40",
+      "problem": "runtime row has no cases"
+    }
+  ],
+  "rows_without_criterion": [
+    "R34"
+  ],
+  "excepted": []
+}
