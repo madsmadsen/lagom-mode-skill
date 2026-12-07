@@ -150,6 +150,7 @@ This section holds a difference that does not come from an upstream issue or pul
   7. For the same reports, a run with `--coverage-report` gives the same stdout and the same snapshot as a run with `--use-existing-coverage` that finds the reports at their normal places.
   8. Crapper matches the `SF:` text of an LCOV record to the path of each source file with the rules of CR-12. It tries the exact spellings of the source path first. They are the relative path, the absolute path, and each of these without a leading `src/`. Then it takes the best suffix match. It does not use the place of the report file. A relative `SF:` path is not resolved against the directory of the report. So a copy of a report in another directory, with the same name, gives the same result. If two keys match equally well, the source file gets no coverage. A caller needs to do nothing to get the result of a normal run.
   9. The help text lists the option.
+- CR-39: In an LCOV report and in Cloverage form counts, the coverage of a function leaves out the lines and the branches that lie in the span of a function nested in it. A nested function is an entry of CR-29, CR-30, CR-31, or CR-33 whose first and last line lie in the span of the function, and whose span differs from it. A line or branch counts for the outer function only when no nested span holds it. Each nested function is scored on its own row over its own span. This matches the complexity of the outer function, which leaves out its nested functions (CR-30). If no branch record remains in the span of the outer function, the coverage of the outer function is its line coverage, as CR-10 says. The original counts the nested lines and branches for the outer function. Go profiles and JaCoCo reports are not changed.
 
 ## 6. Non-functional requirements
 
@@ -176,6 +177,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 - CR-36 stops the run with exit code 4 when the coverage command fails.
 - CR-37 adds the option `--coverage-only`.
 - CR-38 adds the option `--coverage-report`.
+- CR-39 leaves the coverage of nested functions out of the coverage of the outer function.
 
 - CR-PB-1: `tools/crapper/parity/upstream.toml` records the pinned commit of the original and the exact versions of `tree-sitter`, `tree-sitter-language-pack`, and each other Python dependency of the original. The parity runner installs these versions.
 - CR-PB-2: A change of the pinned commit needs a passing parity run, as AC-1 defines a pass. The parity runner writes `tools/crapper/parity/last-run.toml` with the commit and the result.
@@ -282,6 +284,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     11. Two paths to one real file give one line in `--coverage-only` with the first path, and the same snapshot in `--coverage-report` as one path.
     12. The edge cases of `--coverage-only`: no source file, `--lines`, `--threshold`, `--use-existing-coverage`, and `--no-coverage`.
     13. A malformed Go profile and a malformed JaCoCo report each give exit code 1 and a message that names the file, in the normal run and in `--coverage-report` alike.
+51. AC-51 (CR-39, CR-10): The unit tests in `tools/crapper/src/analyze.rs` run `src/main.ts` with a function `outer` that holds a closure `inner`, and an LCOV report with one unhit `BRDA` record in the closure. `outer` has coverage 100 and `outer.inner` has coverage 0. With one unhit line of `outer` outside the closure, `outer` has the line coverage of its own lines (6 of 7). A function with no nested function keeps its branch coverage.
 
 ## 9. Risks
 

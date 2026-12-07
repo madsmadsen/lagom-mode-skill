@@ -498,7 +498,7 @@ fn choose_row(out: &str) -> String {
         .to_string()
 }
 
-// CR-22, AC-31, CR-26: a nested-only line still scores both containing functions.
+// CR-22, AC-31, CR-26, CR-39: a nested-only line still scores both containing functions, and the outer function leaves out the nested lines.
 #[test]
 fn cr_22_ac_31_nested_body_can_fail_the_threshold() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -533,7 +533,7 @@ fn cr_22_ac_31_nested_body_can_fail_the_threshold() {
         concat!(
         "{:entries [\n",
         "  {:name \"outer.inner\", :namespace \"app\", :complexity 3, :coverage 0.0, :crap 12.0}\n",
-        "  {:name \"outer\", :namespace \"app\", :complexity 1, :coverage 33.3333, :crap 1.2963}\n",
+        "  {:name \"outer\", :namespace \"app\", :complexity 1, :coverage 100.0, :crap 1.0}\n",
         "]}\n",
     )
     );

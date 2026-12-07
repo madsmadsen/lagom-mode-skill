@@ -618,3 +618,8 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Added five tests to `tests/fixes.rs`, one for each entry. Each test fails on the recording of the original and passes on the port. `Outcome` has a new field `stderr`, because the failure line is on stderr. The test of `--coverage-only` expects exactly one line, the path of the report of the fixture. The draft expected an empty stdout, which is wrong for a fixture that holds a report.
 - The full parity run on a scratch copy: 71 runs, 48 pass, 1 skipped (`cr13-python`), 22 accepted differences, 0 failed. `--check-meta` prints `meta ok`. The runner rewrote `parity/last-run.toml` with 71 runs.
 - Checks: `cargo test` (562 tests), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
+
+- CR-39 (issue 1): `crapper` scored an outer function at 0% when a nested closure had an unhit `BRDA` record, because the span of the outer function holds the branches of the closure. Loop branch `lagom-mode/nested-coverage`, base `1e9aeb6`.
+- Wrote three tests in `src/analyze.rs` first. Two failed with outer coverage 0.0 instead of 100.0 and 6/7. The third (no nested function) passed and guards the old behavior.
+- `analyze_files` now gives the spans of the nested entries of a file to `CoverageBundle::percent_for_excluding`. `span_totals` skips the lines in those spans for LCOV and Cloverage. `percent_for` keeps its signature. Go and JaCoCo are not changed.
+- Added CR-39 and AC-51 to the PRD. I did not add a `fixes.toml` entry: `tests/meta.rs` (AC-24) requires that every entry has `approved_by`, and only Mads Madsen can add that. The entry needs approval and a parity recording first.

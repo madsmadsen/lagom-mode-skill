@@ -18,8 +18,29 @@ use crate::model::{Entry, Function};
 
 /// `None` means coverage was not requested (`--no-coverage`). A function the report
 /// does not mention scores 0%, so it sorts with the scored functions.
-fn coverage_of(bundle: Option<&CoverageBundle>, function: &Function) -> Option<f64> {
-    bundle.map(|bundle| bundle.percent_for(function).unwrap_or(0.0))
+fn coverage_of(
+    bundle: Option<&CoverageBundle>,
+    function: &Function,
+    nested: &[(u32, u32)],
+) -> Option<f64> {
+    bundle.map(|bundle| {
+        bundle
+            .percent_for_excluding(function, nested)
+            .unwrap_or(0.0)
+    })
+}
+
+/// CR-39: the `(start_line, end_line)` span of each function of `all` nested in `function`.
+/// A function's own span is not nested in itself; every other span must lie inside it.
+fn nested_spans(function: &Function, all: &[Function]) -> Vec<(u32, u32)> {
+    all.iter()
+        .filter(|other| {
+            (other.start_line, other.end_line) != (function.start_line, function.end_line)
+                && other.start_line >= function.start_line
+                && other.end_line <= function.end_line
+        })
+        .map(|other| (other.start_line, other.end_line))
+        .collect()
 }
 
 /// The file relative to the project root as a `/`-joined path, else the file path.
@@ -72,11 +93,16 @@ pub fn analyze_files(
         };
         let source = read_source(file)?;
         let relative = source_path(file, &root);
-        for function in functions_in_file(language, &source, &relative, &root_text) {
-            if !holds_a_line(&function, lines) {
+        let functions = functions_in_file(language, &source, &relative, &root_text);
+        for function in &functions {
+            if !holds_a_line(function, lines) {
                 continue;
             }
-            entries.push(make_entry(&function, coverage_of(coverage, &function)));
+            let nested = nested_spans(function, &functions);
+            entries.push(make_entry(
+                function,
+                coverage_of(coverage, function, &nested),
+            ));
         }
     }
     Ok(sort_entries(entries))
@@ -132,6 +158,35 @@ mod tests {
         assert!(holds_a_line(&function, Some(&lines(&[1, 6, 20]))));
     }
 
+    // CR-39
+    #[test]
+    fn cr_39_nested_spans_keep_a_nested_function_that_shares_a_boundary_line_with_the_outer_one() {
+        let at = |start_line: u32, end_line: u32| Function {
+            name: "f".into(),
+            namespace: "m".into(),
+            complexity: 1,
+            start_line,
+            end_line,
+            path: "m.py".into(),
+            language: "python".into(),
+            jacoco_class: None,
+        };
+        let outer = at(5, 10);
+        let nested = nested_spans(
+            &outer,
+            &[
+                outer.clone(),
+                at(5, 7),
+                at(8, 10),
+                at(6, 9),
+                at(4, 8),
+                at(7, 11),
+                at(5, 10),
+            ],
+        );
+        assert_eq!(nested, vec![(5, 7), (8, 10), (6, 9)]);
+    }
+
     // CR-5
     #[test]
     fn cr_5_a_file_with_an_unknown_extension_is_skipped() {
@@ -178,5 +233,136 @@ mod tests {
         assert!(message.starts_with("cannot read "), "{message}");
         assert!(message.contains("broken.py"), "{message}");
         assert!(!message.contains('\n'), "{message}");
+    }
+
+    // CR-39, AC-51
+    #[test]
+    fn cr_39_an_unhit_branch_in_a_nested_closure_does_not_lower_the_outer_function() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("coverage")).unwrap();
+        fs::write(
+            root.join("src/main.ts"),
+            r#"export function outer(flag: boolean, cb: () => void): number {
+  let total = 0;
+  if (flag) {
+    total += 1;
+  }
+  total += 2;
+  total += 3;
+  const inner = (x: number | undefined): number => {
+    if (!x) {
+      throw new Error('no x');
+    }
+    return x;
+  };
+  cb();
+  return total + (flag ? inner(1) : 0);
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("coverage/lcov.info"),
+            "TN:\nSF:src/main.ts\nDA:2,1\nDA:3,1\nDA:4,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nDA:10,0\nDA:12,1\nDA:14,1\nDA:15,1\nBRDA:9,1,0,0\nend_of_record\n",
+        )
+        .unwrap();
+        let mut bundle = crate::coverage::load_bundle(root).unwrap();
+        let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
+            .expect("analysis succeeds");
+        let coverage = |name: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("no entry {name}"))
+                .coverage
+        };
+        assert_eq!(coverage("outer"), Some(100.0));
+        assert_eq!(coverage("outer.inner"), Some(0.0));
+    }
+
+    // CR-39, AC-51
+    #[test]
+    fn cr_39_a_function_with_no_nested_function_keeps_its_branch_coverage() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("coverage")).unwrap();
+        fs::write(
+            root.join("src/main.ts"),
+            r#"export function pick(flag: boolean): number {
+  if (flag) {
+    return 1;
+  }
+  return 2;
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("coverage/lcov.info"),
+            "SF:src/main.ts\nDA:2,1\nDA:3,1\nDA:5,0\nBRDA:2,0,0,1\nBRDA:2,0,1,0\nend_of_record\n",
+        )
+        .unwrap();
+        let mut bundle = crate::coverage::load_bundle(root).unwrap();
+        let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
+            .expect("analysis succeeds");
+        let coverage = |name: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("no entry {name}"))
+                .coverage
+        };
+        assert_eq!(coverage("pick"), Some(50.0));
+    }
+
+    // CR-39, AC-51
+    #[test]
+    fn cr_39_branch_records_only_in_the_closure_make_the_outer_function_use_line_coverage() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("coverage")).unwrap();
+        fs::write(
+            root.join("src/main.ts"),
+            r#"export function outer(flag: boolean, cb: () => void): number {
+  let total = 0;
+  if (flag) {
+    total += 1;
+  }
+  total += 2;
+  total += 3;
+  const inner = (x: number | undefined): number => {
+    if (!x) {
+      throw new Error('no x');
+    }
+    return x;
+  };
+  cb();
+  return total + (flag ? inner(1) : 0);
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("coverage/lcov.info"),
+            "TN:\nSF:src/main.ts\nDA:2,1\nDA:3,0\nDA:4,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nDA:10,0\nDA:12,1\nDA:14,1\nDA:15,1\nBRDA:9,1,0,0\nend_of_record\n",
+        )
+        .unwrap();
+        let mut bundle = crate::coverage::load_bundle(root).unwrap();
+        let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
+            .expect("analysis succeeds");
+        let coverage = |name: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("no entry {name}"))
+                .coverage
+        };
+        let outer = coverage("outer").expect("outer has coverage");
+        assert!((outer - 6.0 / 7.0 * 100.0).abs() < 0.05, "{outer}");
+        assert_eq!(coverage("outer.inner"), Some(0.0));
     }
 }
