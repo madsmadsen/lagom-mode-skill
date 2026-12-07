@@ -1,0 +1,19 @@
+{
+  "mode": "final",
+  "verdict": "agree",
+  "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+  "regrades": [
+    {
+      "finding_id": "F1",
+      "grade": "P3",
+      "reason": "The grade stays. `git show --stat` of 180a31c (MU-38) and d13ab17 (MU-39) shows that each commit holds its own PRD text, fixes.toml entry, test file and code, so R5 is met. The MU-39 comments and the command list in the MU-38 commit affect only the history. No behavior changes, and a rewrite of the published commits would cost more than it gives."
+    },
+    {
+      "finding_id": "F2",
+      "grade": "P3",
+      "reason": "The grade stays. The plan does not name a directory for the fast command. engine.rs `apply_selected` gives the fast command the same `cwd` as the full command, which is the consistent choice. R30 is met: the test mu_39_ac_38_without_test_command_the_default_command_is_the_full_one passes in the X2 log. The edge case (nested project, no --test-command, a fast command with root-relative paths) fails the fast baseline with exit 2 and a message that names the fast command, so no result is wrong. Only the help text could be clearer."
+    }
+  ],
+  "criteria_checks": [],
+  "items": []
+}

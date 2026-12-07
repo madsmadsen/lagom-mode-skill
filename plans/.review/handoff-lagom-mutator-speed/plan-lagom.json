@@ -1,0 +1,106 @@
+{
+  "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+  "merge_base": "e9f97b5d4017348e73afc6df36af3a6d31838c27",
+  "changed": [],
+  "tests": [],
+  "tools": [
+    {
+      "tool": "crapper",
+      "argv": null,
+      "files": [],
+      "exit_code": null,
+      "pass": true,
+      "reason": null,
+      "skipped": "no changed file in a supported language",
+      "log": null,
+      "log_sha256": null,
+      "duration_s": null,
+      "runs": []
+    },
+    {
+      "tool": "dryer",
+      "argv": null,
+      "files": [],
+      "exit_code": null,
+      "pass": true,
+      "reason": null,
+      "skipped": "no changed file in a supported language",
+      "log": null,
+      "log_sha256": null,
+      "duration_s": null
+    },
+    {
+      "tool": "mutator",
+      "argv": null,
+      "files": [],
+      "exit_code": null,
+      "pass": true,
+      "reason": null,
+      "skipped": "no changed file in a supported language",
+      "log": null,
+      "log_sha256": null,
+      "duration_s": null,
+      "runs": []
+    },
+    {
+      "tool": "lint",
+      "argv": null,
+      "files": [],
+      "exit_code": null,
+      "pass": true,
+      "reason": null,
+      "problems": [],
+      "skipped": "linter gate not configured",
+      "log": null,
+      "log_sha256": null,
+      "duration_s": null
+    }
+  ],
+  "coverage_groups": [],
+  "pass": true,
+  "recorded_by": "review.ts lagom",
+  "ran_at": "2026-12-07T18:18:08.266Z",
+  "reused_rows": [],
+  "reused_duration_s": 0,
+  "ignore_pathspecs": [],
+  "ignored_files": [],
+  "lint_note": "linter gate not configured",
+  "reuse_key": {
+    "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+    "scope": {
+      "merge_base": "e9f97b5d4017348e73afc6df36af3a6d31838c27"
+    },
+    "owners": {
+      "owners": {},
+      "owners_all": {}
+    },
+    "changed": [],
+    "lines": {},
+    "argv": {
+      "crapper": [],
+      "dryer": [],
+      "mutator": []
+    },
+    "file_commands": {
+      "crapper": [],
+      "mutator": []
+    },
+    "config": {
+      "mutate": [],
+      "coverage_command": null,
+      "mutate_exit_2": "failure",
+      "base_setup_command": null
+    },
+    "exceptions": "ae0d4c21ceb55b8ca5b0d9bf32ccfa61f94437f5fca7a87b8b6f871723c2f2d2",
+    "lint_command": null,
+    "ignore_pathspecs": [],
+    "review_ts_sha256": "1a1f8dfcfc2b7d49b73c25203be640617219192836f76d146048f01dabce0bf7",
+    "tool_sha256": {
+      "crapper": "cd9bcedc9c637f6691cdf0ebf255772c8d1d459d3722bb4aa8cabc0b33f77edf",
+      "dryer": "d08259114e1165a031ea39ffa6856299bb7ba39d88ef54de91e8058eaf374ddd",
+      "mutator": "f737eceeef02f335d5ddd783df1e3cc16d276be5e3cc3d3f61c9a8d47b81d487"
+    }
+  },
+  "reused_from": null,
+  "reuse_miss": "no passing result with the same reuse key"
+}

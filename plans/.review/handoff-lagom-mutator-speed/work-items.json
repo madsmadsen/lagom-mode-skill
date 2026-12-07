@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "plan_path": "plans/handoff-lagom-mutator-speed.md",
+  "plan_path": "plans/completed/handoff-lagom-mutator-speed.md",
   "parent_branch": "impl/handoff-lagom-mutator-speed",
   "plan_branch": "impl/handoff-lagom-mutator-speed-2",
   "max_rounds": 7,
@@ -8,7 +8,13 @@
   "planner_items": 1,
   "budget": 14,
   "rounds_used": 1,
-  "final_reviews": [],
+  "final_reviews": [
+    {
+      "verdict": "agree",
+      "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+      "at": "2026-12-07T18:18:43.292Z"
+    }
+  ],
   "fix_counters": {},
   "failures": [],
   "refusals": [],
@@ -18,10 +24,10 @@
   "bad_criteria": [],
   "rows_without_criterion": [],
   "start_time": "2026-12-07T17:40:40.759Z",
-  "end_time": null,
-  "exit_status": null,
+  "end_time": "2026-12-07T18:18:46.614Z",
+  "exit_status": "clean",
   "status_reasons": [],
-  "landed_head": null,
+  "landed_head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
   "land_stop_reason": null,
   "last_agent": {
     "id": "EngineerW1R2N2",
@@ -177,5 +183,17 @@
       ],
       "other": null
     }
-  ]
+  ],
+  "plan_lagom": {
+    "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+    "merge_base": "e9f97b5d4017348e73afc6df36af3a6d31838c27",
+    "pass": true,
+    "reason": null,
+    "failed": [],
+    "owners": {},
+    "owners_all": {},
+    "at": "2026-12-07T18:18:08.268Z",
+    "file": "plans/.review/handoff-lagom-mutator-speed/plan-lagom.json",
+    "result_sha256": "16e615f096d0b603760aee22bcb1871c9492d1b1d824e3fd7a416f0cfe11ae51"
+  }
 }

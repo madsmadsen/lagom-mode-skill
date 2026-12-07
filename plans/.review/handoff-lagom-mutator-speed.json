@@ -1,6 +1,6 @@
 {
   "schema": 3,
-  "plan": "plans/handoff-lagom-mutator-speed.md",
+  "plan": "plans/completed/handoff-lagom-mutator-speed.md",
   "requirements": [
     {
       "id": "R1",
@@ -361,6 +361,90 @@
       "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "recorded_by": "review.ts run",
       "left_paths": []
+    },
+    {
+      "id": "V5",
+      "criterion": "X1",
+      "command": "cd tools/mutator && cargo build --release",
+      "cwd": ".",
+      "commit": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+      "exit_code": 0,
+      "expect_exit": 0,
+      "summary": "Finished `release` profile [optimized] target(s) in 0.10s",
+      "runner": "orchestrator",
+      "round": null,
+      "ran_at": "2026-12-07T18:16:58.192Z",
+      "duration_s": 0.1,
+      "batch": "orchestrator-2026-12-07T18:16:58.191Z",
+      "full": true,
+      "attempt": 1,
+      "log": "/var/folders/2m/v4v35cbs2w13w751q8zqnvym0000gn/T/omp-review/handoff-lagom-mutator-speed/094571f5513b/X1-orchestrator-1796667418192-1.log",
+      "log_sha256": "0b5fe2277fd2b29cc111b76604c482f8ec516047dbc0954657203c5614f4e4db",
+      "recorded_by": "review.ts run",
+      "left_paths": []
+    },
+    {
+      "id": "V6",
+      "criterion": "X2",
+      "command": "cd tools/mutator && cargo test",
+      "cwd": ".",
+      "commit": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+      "exit_code": 0,
+      "expect_exit": 0,
+      "summary": "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+      "runner": "orchestrator",
+      "round": null,
+      "ran_at": "2026-12-07T18:16:58.332Z",
+      "duration_s": 66.7,
+      "batch": "orchestrator-2026-12-07T18:16:58.191Z",
+      "full": true,
+      "attempt": 1,
+      "log": "/var/folders/2m/v4v35cbs2w13w751q8zqnvym0000gn/T/omp-review/handoff-lagom-mutator-speed/094571f5513b/X2-orchestrator-1796667418332-1.log",
+      "log_sha256": "1895fbef60d89af07572af36966eaa9ff784b7f98dd81f4720bd75ca052acb81",
+      "recorded_by": "review.ts run",
+      "left_paths": []
+    },
+    {
+      "id": "V7",
+      "criterion": "X3",
+      "command": "cd tools/mutator && cargo clippy --all-targets",
+      "cwd": ".",
+      "commit": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+      "exit_code": 0,
+      "expect_exit": 0,
+      "summary": "Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s",
+      "runner": "orchestrator",
+      "round": null,
+      "ran_at": "2026-12-07T18:18:05.002Z",
+      "duration_s": 0.2,
+      "batch": "orchestrator-2026-12-07T18:16:58.191Z",
+      "full": true,
+      "attempt": 1,
+      "log": "/var/folders/2m/v4v35cbs2w13w751q8zqnvym0000gn/T/omp-review/handoff-lagom-mutator-speed/094571f5513b/X3-orchestrator-1796667485002-1.log",
+      "log_sha256": "22e0df986057b9ba5be07526ac5fb348862a3dedef42108383cc3e088acbb889",
+      "recorded_by": "review.ts run",
+      "left_paths": []
+    },
+    {
+      "id": "V8",
+      "criterion": "X4",
+      "command": "cd tools/mutator && cargo fmt --check",
+      "cwd": ".",
+      "commit": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+      "exit_code": 0,
+      "expect_exit": 0,
+      "summary": "(no output)",
+      "runner": "orchestrator",
+      "round": null,
+      "ran_at": "2026-12-07T18:18:05.199Z",
+      "duration_s": 0.2,
+      "batch": "orchestrator-2026-12-07T18:16:58.191Z",
+      "full": true,
+      "attempt": 1,
+      "log": "/var/folders/2m/v4v35cbs2w13w751q8zqnvym0000gn/T/omp-review/handoff-lagom-mutator-speed/094571f5513b/X4-orchestrator-1796667485199-1.log",
+      "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "recorded_by": "review.ts run",
+      "left_paths": []
     }
   ],
   "findings": [
@@ -390,12 +474,19 @@
       "proposed_reason": "Each change does have its own complete commit. The leak is only forward-reference comments and a small generalization, so this is a style issue with no effect on behavior.",
       "secret": false,
       "severity": "P3",
-      "grade_source": "model",
-      "grade_reason": "model",
+      "grade_source": "final_review",
+      "grade_reason": "regrade",
       "grade_confidence": 0.6683612273041379,
       "model_grade": "P3",
       "log_id": "d2447db7-f41e-4194-91e4-f69230e66251",
-      "grade_history": []
+      "grade_history": [
+        {
+          "severity": "P3",
+          "grade_source": "model",
+          "grade_reason": "model",
+          "at": "2026-12-07T18:18:44.829Z"
+        }
+      ]
     },
     {
       "id": "F2",
@@ -423,12 +514,19 @@
       "proposed_reason": "The plan does not specify the directory, and the behavior matches the full command, so this is only a documentation suggestion for a risk that no run shows.",
       "secret": false,
       "severity": "P3",
-      "grade_source": "finder",
-      "grade_reason": "below_min_confidence",
+      "grade_source": "final_review",
+      "grade_reason": "regrade",
       "grade_confidence": 0.3434992036545238,
       "model_grade": "P2",
       "log_id": "306826a1-a7d6-43ac-a1c9-a66456b98e2d",
-      "grade_history": []
+      "grade_history": [
+        {
+          "severity": "P3",
+          "grade_source": "finder",
+          "grade_reason": "below_min_confidence",
+          "at": "2026-12-07T18:18:44.872Z"
+        }
+      ]
     }
   ],
   "fix_attempts": [],

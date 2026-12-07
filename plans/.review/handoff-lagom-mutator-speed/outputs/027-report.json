@@ -1,0 +1,284 @@
+{
+  "status": {
+    "exit_status": "clean",
+    "true_statuses": [
+      "clean"
+    ],
+    "reasons": [],
+    "clean_conditions": {
+      "items_done": true,
+      "final_review_agrees": true,
+      "full_run_passes": true,
+      "no_blocked_criterion": true,
+      "no_requirement_dropped": true,
+      "no_open_blocking_finding": true,
+      "same_head": true,
+      "plan_lagom_passes": true
+    },
+    "stopped_causes": [],
+    "blocked_criteria": [],
+    "unfinished_items": []
+  },
+  "items": [
+    {
+      "id": "W1",
+      "order": 1,
+      "state": "done",
+      "rounds": 1,
+      "security_reviews": 1,
+      "consults": 0,
+      "clarifications": 0,
+      "predecessor": null,
+      "fix": false,
+      "commits": [],
+      "cause": null
+    }
+  ],
+  "unfinished": [],
+  "findings": {
+    "open_by_grade": {
+      "P0": [],
+      "P1": [],
+      "P2": [],
+      "P3": [
+        "F1",
+        "F2"
+      ]
+    },
+    "p3": [
+      "F1",
+      "F2"
+    ],
+    "grades": [
+      {
+        "id": "F1",
+        "severity": "P3",
+        "grade_source": "final_review",
+        "grade_reason": "regrade"
+      },
+      {
+        "id": "F2",
+        "severity": "P3",
+        "grade_source": "final_review",
+        "grade_reason": "regrade"
+      }
+    ],
+    "changed_by_final_review": [],
+    "secrets": []
+  },
+  "final_reviews": [
+    {
+      "verdict": "agree",
+      "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+      "at": "2026-12-07T18:18:43.292Z"
+    }
+  ],
+  "runs": [
+    {
+      "batch": "orchestrator-2026-12-07T18:12:47.876Z",
+      "full": false,
+      "commit": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+      "ran_at": "2026-12-07T18:12:47.877Z",
+      "criteria": [
+        {
+          "criterion": "X1",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X2",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X3",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X4",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        }
+      ]
+    },
+    {
+      "batch": "orchestrator-2026-12-07T18:16:58.191Z",
+      "full": true,
+      "commit": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+      "ran_at": "2026-12-07T18:16:58.192Z",
+      "criteria": [
+        {
+          "criterion": "X1",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X2",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X3",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        },
+        {
+          "criterion": "X4",
+          "exit_code": 0,
+          "expect_exit": 0,
+          "left_paths": [],
+          "rerun": false
+        }
+      ]
+    }
+  ],
+  "flaky": [],
+  "land": {
+    "landed": false,
+    "landed_head": null,
+    "stop_reason": null,
+    "parent_branch": "impl/handoff-lagom-mutator-speed",
+    "parent_head": "e9f97b5d4017348e73afc6df36af3a6d31838c27",
+    "plan_branch": "impl/handoff-lagom-mutator-speed-2",
+    "plan_branch_exists": true
+  },
+  "dirty_refusals": [],
+  "questions": [
+    {
+      "log_id": "4CD06143-0851-46C1-8F0A-9BB2DA369DCF",
+      "question": "Requirement R34 (the MU-40 probe must pass before MU-40 starts) has no criterion. Do you want to add a criterion for it to the plan?",
+      "answered_by": "lead-engineer",
+      "choice": "Leave the row",
+      "choices": [
+        "Leave the row"
+      ]
+    },
+    {
+      "log_id": "07b23614-296e-48ea-b66f-15c71dea4b0e",
+      "question": "Requirement R34 (the MU-40 probe must pass before MU-40 starts) has no criterion. Do you want to add a criterion for it to the plan?",
+      "answered_by": null,
+      "choice": null,
+      "choices": []
+    },
+    {
+      "log_id": "775dcc7f-98ca-4858-a1df-b0d049411cfe",
+      "question": "The MU-40 probe fails, so R34 forbids MU-40. How should W1 continue?",
+      "answered_by": "user",
+      "choice": "Leave MU-40 out",
+      "choices": [
+        "Leave MU-40 out"
+      ]
+    },
+    {
+      "log_id": "c4bd7472-d749-4e65-8a98-19b15826a501",
+      "question": "R34 and R35-R40 cannot both be met. How should W1 continue?",
+      "answered_by": "user",
+      "choice": "Drop MU-40 and restart the run",
+      "choices": [
+        "Drop MU-40 and restart the run"
+      ]
+    },
+    {
+      "log_id": "03a94d25-42fb-4ed5-8aed-56426faf0f2f",
+      "question": "May the precheck skip the anchor check of the 16 runtime rows R9 to R13, R18 and R21 to R30? The code needs no change, and each case names a test that X2 runs at the code head.",
+      "answered_by": "user",
+      "choice": "Skip the anchor check of the 16 runtime rows",
+      "choices": [
+        "Skip the anchor check of the 16 runtime rows"
+      ]
+    }
+  ],
+  "moves": [],
+  "answers": [
+    {
+      "at": "2026-12-07T17:58:33.397Z",
+      "item": "W1",
+      "question_id": "W1-precheck-anchors",
+      "question": "May the precheck skip the anchor check of the 16 runtime rows R9 to R13, R18 and R21 to R30? The code needs no change, and each case names a test that X2 runs at the code head.",
+      "question_file": "/Users/mm/src/lagom-mode-skill/plans/.review/handoff-lagom-mutator-speed/questions/W1-precheck-anchors.json",
+      "log_id": "03a94d25-42fb-4ed5-8aed-56426faf0f2f",
+      "by": "user",
+      "choices": [
+        {
+          "label": "Skip the anchor check of the 16 runtime rows",
+          "description": "Record a precheck exception for R9 to R13, R18 and R21 to R30. X2 still runs at the code head, and each case name must appear in its log; only the changed-line anchor check is skipped. The verified code stays as it is.",
+          "action": {
+            "precheck_exception": {
+              "requirements": [
+                "R9",
+                "R10",
+                "R11",
+                "R12",
+                "R13",
+                "R18",
+                "R21",
+                "R22",
+                "R23",
+                "R24",
+                "R25",
+                "R26",
+                "R27",
+                "R28",
+                "R29",
+                "R30"
+              ]
+            }
+          }
+        }
+      ],
+      "other": null
+    }
+  ],
+  "exceptions": [
+    {
+      "id": "EX1",
+      "kind": "precheck",
+      "requirements": [
+        "R9",
+        "R10",
+        "R11",
+        "R12",
+        "R13",
+        "R18",
+        "R21",
+        "R22",
+        "R23",
+        "R24",
+        "R25",
+        "R26",
+        "R27",
+        "R28",
+        "R29",
+        "R30"
+      ],
+      "item": "W1",
+      "reason": "Record a precheck exception for R9 to R13, R18 and R21 to R30. X2 still runs at the code head, and each case name must appear in its log; only the changed-line anchor check is skipped. The verified code stays as it is.",
+      "authorized_by": "user",
+      "log_id": "03a94d25-42fb-4ed5-8aed-56426faf0f2f",
+      "question_id": "W1-precheck-anchors",
+      "at": "2026-12-07T17:58:33.396Z"
+    }
+  ],
+  "worktrees_left": [],
+  "bad_criteria": [],
+  "rows_without_criterion": [],
+  "lint_note": "linter gate not configured",
+  "secret_flag": false,
+  "failures": [],
+  "refusals": []
+}
