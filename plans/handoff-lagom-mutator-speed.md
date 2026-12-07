@@ -1,4 +1,4 @@
-# Handoff: three mutator changes that cut the time of /implement runs
+# Handoff: two mutator changes that cut the time of /implement runs
 
 For a session in `~/src/lagom-mode-skill`. The investigation in `~/src/review-process-analysis/reports/plan-run-investigation_2026-12-06/` gives the reasons, mostly `deep-MutantCost.md`. Fable reviewed this document two times (`fable-review-mutator-handoff.md` and `fable-review-mutator-handoff-v2.md` in the same folder). This version applies each finding of both reviews. The mutator code below is at commit `9357ba5`.
 
@@ -13,7 +13,7 @@ Follow `AGENTS.md` of `~/src/lagom-mode-skill`. For these changes it means:
 5. Add each action and its reason to `tools/mutator/LOG.md`.
 6. Use the `lagom-mode` skill for the code, and give each small unit to the `code-writer` agent with a complete brief.
 7. Load on the host: run at most one cargo command at a time for the crate, run `mutator` with `--max-workers 2`, and run mutation and parity work on scratch copies under `/tmp`, not in the repository.
-8. The highest requirement today is MU-37 (`docs/prd/mutator.md` line 141), and the highest acceptance criterion is AC-36 (line 254). The new ids are MU-38 to MU-40 and AC-37 on.
+8. The highest requirement today is MU-37 (`docs/prd/mutator.md` line 141), and the highest acceptance criterion is AC-36 (line 254). The new ids are MU-38 and MU-39, and AC-37 on.
 
 The working tree has one change that is not part of this handoff: `tools/crapper/parity/fixtures/rust/target/coverage/rust/lcov.info` is deleted. Leave it as it is.
 
@@ -42,9 +42,8 @@ The savings below come from the time model of `deep-MutantCost.md`. They are not
 
 1. MU-38 first and alone: the smallest change, about 210 s for each rr-server call.
 2. MU-39 second: the largest saving, about 900 s for each `verdict_tools.rs` run in the model.
-3. MU-40 last, and only after the probe of its section passes. It has the smallest saving and the largest risk.
 
-An option with no release comes before all three: option A of `deep-MutantCost.md`, a narrower `test_command` for one file in `plans/.review/config.json` of revoly-review-repository. In the model it saves about 1,200 s for each `verdict_tools.rs` run. Its risk is a false survivor when only another test binary kills a mutant.
+An option with no release comes before both: option A of `deep-MutantCost.md`, a narrower `test_command` for one file in `plans/.review/config.json` of revoly-review-repository. In the model it saves about 1,200 s for each `verdict_tools.rs` run. Its risk is a false survivor when only another test binary kills a mutant.
 
 ## MU-38: no root baseline when one worker runs
 
@@ -110,41 +109,11 @@ Saving: in the model of `deep-MutantCost.md`, about 900 s for each `verdict_tool
 - `review.ts` checks that `mutator --help` lists the flag before it passes it, as `toolShares` does (lines 2450 to 2458). An old binary exits 1 on an unknown flag.
 - The base-run key takes the flag from the argv by itself (line 2316).
 
-## MU-40: a kept cargo build folder for each worker
-
-Do not start MU-40 before this probe passes. A passing baseline gives no output: `measure_baseline` returns an empty text on a pass (`engine.rs` lines 302 and 303), and `check_workers` returns nothing (`workers.rs` lines 732 to 735). So the probe writes the cargo output to its own log files.
-
-1. Make the scratch copy: `git clone ~/src/revoly-review-repository /tmp/rrr-probe`. It has no `target` folder.
-2. Call 1: in `/tmp/rrr-probe`, run `mutator --mutate-all --max-workers 1 --lines <n>` on one file of `crates/rr-domain/src/`, with the test command `CARGO_TARGET_DIR=/tmp/mt-probe cargo test -p rr-domain >> /tmp/mt-probe-1.log 2>&1`. `<n>` is a line of that file with a mutation site.
-3. Call 2: the same on one file of `crates/rr-store/src/`, with the test command `CARGO_TARGET_DIR=/tmp/mt-probe cargo test -p rr-store >> /tmp/mt-probe-2.log 2>&1`. rr-store depends on rr-domain (`crates/rr-store/Cargo.toml` line 10).
-4. The probe passes when `/tmp/mt-probe-2.log` has a line `Compiling rr-domain` with a path that holds `worker-0`. If that line is missing, a mutant of call 1 can stay in the build of call 2, and the design is not safe as written.
-5. Record `du -sh /tmp/mt-probe` after each call. If the folder grows by the size of the workspace build on each call, MU-40 needs a rule that deletes the older builds.
-
-The reason for the probe: today the build output of a call is removed with its run folder, so each call starts clean. In a kept folder, the last mutant build of a call stays. In the next call, the earlier file is a link to the real file with an older time stamp (`link_children`, `workers.rs` line 202). Each call writes a new private copy of its own file (`workers.rs` line 417), so the crate of that file rebuilds, but a crate of an earlier call can look current to cargo. `review.ts` reuses results by head, argv and tool sha256 (`review.ts` lines 3092 to 3099), so a wrong result can be reused.
-
-Another option, with no mutator change: `RUSTC_WRAPPER=sccache` in the test command of the rule. Not checked: whether sccache is installed, and what it caches for this workspace. Measure it before MU-40.
-
-If the probe passes, these are the rules:
-
-1. For a Rust file, each worker runs the test command with `CARGO_TARGET_DIR=<root>/target/mutation-target/worker-<i>`, where `<i>` is the number of the worker. The folder stays after the call. The language does not reach `run_mutants` today, so it needs a new argument. The variable is set where the child process starts (`spawn`, `runner.rs` lines 181 to 195).
-2. When `CARGO_TARGET_DIR` is already set in the environment of mutator, the port leaves it alone. A script that reads `./target/debug/...` in the worker fails the baseline otherwise.
-3. A call takes a lock file for each kept folder for the whole call. When the lock is held, the port does not set the variable for that worker, and the worker builds inside its run folder, as today. Without the lock, a wait on the cargo lock counts in the mutant timeout and can give a false kill, and one call can rebuild a test binary while another call runs it.
-4. The port deletes a kept folder when `Cargo.lock` of the root changed since the folder was made.
-5. The worker path keeps its run number. A stable worker path breaks `is_worker_home` (`runner.rs` line 371), which needs a `run-` parent, so Python workers lose `PYTHONPATH`.
-6. An AC proves that a later call never runs a binary that holds a mutant of an earlier call.
-
-Facts for the rules:
-
-- The coverage command runs in the root, not in a worker, so `cargo llvm-cov` is not affected.
-- Different roots do not share a folder: the item gate worktree, the main checkout and each base worktree of `review.ts` have their own `<root>/target/mutation-target`. A base worktree below `$TMPDIR/omp-review/<slug>/` keeps its folders until `step-finish` removes the worktree.
-- The main `target/` of revoly-review-repository is 29 GB (`deep-MutantCost.md`). Each kept worker folder holds its own debug build.
-
-Saving: only the build of the dependencies. The crate of the file and the crates that depend on it rebuild in each call anyway. For a file in rr-server this is the cold build (48.9 to 59.4 s) minus the rebuild (35.3 to 48.2 s), less than 25 s for each call. Not measured. The first call, and each call after a change of `Cargo.lock`, still builds cold, so the memory peak of the cold build stays.
-
 ## Not needed
 
 - A change that skips the coverage command when no site is on a changed line. Plan 55 of `~/src/review-process-analysis` gives such a file the coverage report of crapper (a coverage group of one), so mutator only reads the report.
 - A cache of the root baseline across calls. MU-38 removes the root baseline where it costs the most.
+- A kept cargo build folder for each worker. A real cargo test showed that it reuses the mutant build of an earlier call. The note `docs/handoffs/mutator-kept-cargo-target.md` gives the proof and the rules for a later plan.
 
 ## After the release
 
@@ -163,6 +132,5 @@ Before and after each change, in a scratch copy of revoly-review-repository unde
    with `<test command>` = `date +%s >> /tmp/mt-times.log; HTTP_PROXY=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 cargo test -p rr-server`. mutator prints no times, so the gaps between the lines of `/tmp/mt-times.log` give the time of each run.
 4. For MU-39, add `--fast-test-command 'HTTP_PROXY=http://127.0.0.1:1 ALL_PROXY=http://127.0.0.1:1 cargo test -p rr-server --lib --test verdict_submit --test mcp'` (option A of `deep-MutantCost.md`).
 5. Record the wall time, the times of `/tmp/mt-times.log`, the number of mutants and the result of each mutant. The result of each mutant must be the same before and after.
-6. For MU-40, run two calls and record the second.
 
 Each run takes about 2,000 s. The baseline before the changes is 1,907 to 2,252 s for 3 mutants.
