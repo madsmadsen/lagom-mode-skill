@@ -1,0 +1,285 @@
+{
+  "schema": 3,
+  "plan": "plans/handoff-lagom-mutator-speed.md",
+  "requirements": [
+    {
+      "id": "R1",
+      "quote": "Each change needs a new MU requirement and an AC in `docs/prd/mutator.md`, an entry in `tools/mutator/parity/fixes.toml` with `approved = false`, and a test that fails on the behavior of the original.",
+      "section": "Rules of the repository",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R2",
+      "quote": "Do not approve an entry, and do not change the pin in `tools/mutator/parity/test_status.py`.",
+      "section": "Rules of the repository",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R3",
+      "quote": "Do not change the text of an approved `fixes.toml` entry.",
+      "section": "Rules of the repository",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R4",
+      "quote": "The new entry names the sentence that it replaces.",
+      "section": "Rules of the repository",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R5",
+      "quote": "Write the PRD text, the `fixes.toml` entry, the test and the code of one change in one commit, as commit `4023e5a` (MU-36) did.",
+      "section": "Rules of the repository",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R6",
+      "quote": "Name the MU id in each test and in each commit message.",
+      "section": "Rules of the repository",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R7",
+      "quote": "Add each action and its reason to `tools/mutator/LOG.md`.",
+      "section": "Rules of the repository",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R8",
+      "quote": "The new ids are MU-38 and MU-39, and AC-37 on.",
+      "section": "Rules of the repository",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R9",
+      "quote": "The port computes the number of workers of MU-17 before the baseline.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R10",
+      "quote": "When more than one worker runs, nothing changes: the root baseline of MU-14 runs, and the worker baselines of MU-27 run with the timeout of MU-15 and the second run of MU-21.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R11",
+      "quote": "When one worker runs, the port does not run the test command in the project root.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R12",
+      "quote": "The baseline of MU-27 in that worker runs with no timeout and with the memory limit of MU-25. It gets no second run of MU-21.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R13",
+      "quote": "In the case of rule 3, the timeout of MU-15 is the time of the worker baseline multiplied by `--timeout-factor`, with a minimum of 2 seconds.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R14",
+      "quote": "Change these texts in `docs/prd/mutator.md`: MU-14, MU-15, MU-25 (the sentence \"The baseline run in the project root has no memory limit\"), MU-27, MU-37 rule 8, AC-3, non-goal 2 (line 36), and the last row of the risk table in section 9.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R15",
+      "quote": "`tools/mutator/src/cli.rs` line 77: the help text \"The baseline run has no limit.\" is no longer true for one worker.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R16",
+      "quote": "Add the new fix id to both `fix` lists and to their comments.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R17",
+      "quote": "`tools/mutator/README.md`: add a numbered entry for the fix next to the entry of line 112",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R18",
+      "quote": "With one worker, a failing suite prints `Baseline failed for <file> in worker 0:` and no longer `Baseline failed for <file>:`.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R19",
+      "quote": "The `Baselines` cache of `engine.rs` stays, because rule 2 still uses it.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R20",
+      "quote": "Rename them to MU-38. The new test counts the runs of the test command with one worker and fails on a root run.",
+      "section": "MU-38: no root baseline when one worker runs",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R21",
+      "quote": "A new option `--fast-test-command <command>`.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R22",
+      "quote": "With one worker (MU-38 rule 3), the worker runs the full command first. When it passes, the worker runs the fast command. Both runs have no timeout and no second run of MU-21, and both have the memory limit of MU-25.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R23",
+      "quote": "With more than one worker (MU-38 rule 2), the root baseline runs the full command only. Each worker then runs the full command, and when the full command passed in every worker, each worker runs the fast command. These worker runs use the timeout of MU-15 and get the second run of MU-21.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R24",
+      "quote": "A failed baseline of either command gives exit 2. The message of MU-27 holds the command that failed. The run that checks whether the command passes alone uses the command that failed.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R25",
+      "quote": "Each mutant run of either command uses the timeout of MU-15, which comes from the full baseline only (the root baseline, or MU-38 rule 4). MU-21 applies to each mutant run.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R26",
+      "quote": "For each mutant the port runs the fast command first. An exit code that is not 0 of the fast command counts as killed. A timeout of the fast command after the second run of MU-21, and a memory kill of the fast command, count as killed, as MU-15 and MU-25 say. When the fast command passes, the port runs the full command, and its result decides.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R27",
+      "quote": "The snapshot keys and the exit codes 0, 2 and 3 do not change.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R28",
+      "quote": "An empty value, or a value that starts with `-`, gives exit 1 and `--fast-test-command requires a value` (`take`, `cli.rs` lines 345 to 349).",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R29",
+      "quote": "The option has no effect with `--scan` and with `--coverage-only`.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R30",
+      "quote": "`--fast-test-command` without `--test-command` uses the default test command of the language as the full command.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R31",
+      "quote": "PRD texts to change: MU-2 (its list of exceptions, line 44), AC-10 (line 200), non-goal 1 (line 35), MU-36 rule 5, AC-34 case 7, and the help text in `cli.rs`.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R32",
+      "quote": "the test `mu_ac_1_coverage_toml_covers_every_flag_and_table_row` fails until `PORT_ONLY_FLAGS` (line 210) holds `(\"--fast-test-command\", \"<fix id>\")`.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    },
+    {
+      "id": "R33",
+      "quote": "`tools/mutator/parity/coverage.toml` lines 27 and 36, and `tools/mutator/README.md`, as for MU-38.",
+      "section": "MU-39: a fast test command before the full one",
+      "kind": "judged",
+      "extracted_by": "judged: planner"
+    }
+  ],
+  "exit_criteria_commands": [
+    {
+      "id": "X1",
+      "command": "cd tools/mutator && cargo build --release",
+      "cwd": ".",
+      "source": "AGENTS.md: Run these commands in the crate directory before each commit",
+      "derived": true,
+      "expect_exit": 0,
+      "repeat": 1,
+      "blocked": null
+    },
+    {
+      "id": "X2",
+      "command": "cd tools/mutator && cargo test",
+      "cwd": ".",
+      "source": "AGENTS.md: Run these commands in the crate directory before each commit",
+      "derived": true,
+      "expect_exit": 0,
+      "repeat": 1,
+      "blocked": null
+    },
+    {
+      "id": "X3",
+      "command": "cd tools/mutator && cargo clippy --all-targets",
+      "cwd": ".",
+      "source": "AGENTS.md: Run these commands in the crate directory before each commit",
+      "derived": true,
+      "expect_exit": 0,
+      "repeat": 1,
+      "blocked": null
+    },
+    {
+      "id": "X4",
+      "command": "cd tools/mutator && cargo fmt --check",
+      "cwd": ".",
+      "source": "AGENTS.md: Run these commands in the crate directory before each commit",
+      "derived": true,
+      "expect_exit": 0,
+      "repeat": 1,
+      "blocked": null
+    }
+  ],
+  "rounds": [],
+  "verification": [],
+  "findings": [],
+  "fix_attempts": [],
+  "decisions": [],
+  "exceptions": []
+}

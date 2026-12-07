@@ -1,0 +1,371 @@
+{
+  "work_items": [
+    {
+      "key": "A",
+      "title": "Mutator speed: MU-38 (no root baseline with one worker), then MU-39 (--fast-test-command). One commit per MU change with its PRD text, AC, fixes.toml entry (approved = false), README entry, coverage.toml fix ids, test and code; LOG.md entries. Code of both may already exist on the branch (commits 180a31c..b08e6c2); verify against the plan and close gaps",
+      "requirements": [
+        "K1",
+        "K2",
+        "K3",
+        "K4",
+        "K5",
+        "K6",
+        "K7",
+        "K8",
+        "K10",
+        "K11",
+        "K12",
+        "K13",
+        "K14",
+        "K15",
+        "K16",
+        "K17",
+        "K18",
+        "K19",
+        "K20",
+        "K21",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K26",
+        "K27",
+        "K28",
+        "K29",
+        "K30",
+        "K31",
+        "K32",
+        "K33",
+        "K34"
+      ],
+      "criteria": [
+        "X1",
+        "X2",
+        "X3",
+        "X4"
+      ],
+      "test_command": "cd tools/mutator && cargo test",
+      "coverage_command": "cd tools/mutator && mkdir -p coverage && cargo llvm-cov --lcov --output-path coverage/lcov.info"
+    }
+  ],
+  "final_check": [],
+  "additions": [
+    {
+      "key": "K1",
+      "quote": "Each change needs a new MU requirement and an AC in `docs/prd/mutator.md`, an entry in `tools/mutator/parity/fixes.toml` with `approved = false`, and a test that fails on the behavior of the original."
+    },
+    {
+      "key": "K2",
+      "quote": "Do not approve an entry, and do not change the pin in `tools/mutator/parity/test_status.py`."
+    },
+    {
+      "key": "K3",
+      "quote": "Do not change the text of an approved `fixes.toml` entry."
+    },
+    {
+      "key": "K4",
+      "quote": "The new entry names the sentence that it replaces."
+    },
+    {
+      "key": "K5",
+      "quote": "Write the PRD text, the `fixes.toml` entry, the test and the code of one change in one commit, as commit `4023e5a` (MU-36) did."
+    },
+    {
+      "key": "K6",
+      "quote": "Name the MU id in each test and in each commit message."
+    },
+    {
+      "key": "K7",
+      "quote": "Add each action and its reason to `tools/mutator/LOG.md`."
+    },
+    {
+      "key": "K8",
+      "quote": "The new ids are MU-38 and MU-39, and AC-37 on."
+    },
+    {
+      "key": "K10",
+      "quote": "The port computes the number of workers of MU-17 before the baseline."
+    },
+    {
+      "key": "K11",
+      "quote": "When more than one worker runs, nothing changes: the root baseline of MU-14 runs, and the worker baselines of MU-27 run with the timeout of MU-15 and the second run of MU-21."
+    },
+    {
+      "key": "K12",
+      "quote": "When one worker runs, the port does not run the test command in the project root."
+    },
+    {
+      "key": "K13",
+      "quote": "The baseline of MU-27 in that worker runs with no timeout and with the memory limit of MU-25. It gets no second run of MU-21."
+    },
+    {
+      "key": "K14",
+      "quote": "In the case of rule 3, the timeout of MU-15 is the time of the worker baseline multiplied by `--timeout-factor`, with a minimum of 2 seconds."
+    },
+    {
+      "key": "K15",
+      "quote": "Change these texts in `docs/prd/mutator.md`: MU-14, MU-15, MU-25 (the sentence \"The baseline run in the project root has no memory limit\"), MU-27, MU-37 rule 8, AC-3, non-goal 2 (line 36), and the last row of the risk table in section 9."
+    },
+    {
+      "key": "K16",
+      "quote": "`tools/mutator/src/cli.rs` line 77: the help text \"The baseline run has no limit.\" is no longer true for one worker."
+    },
+    {
+      "key": "K17",
+      "quote": "Add the new fix id to both `fix` lists and to their comments."
+    },
+    {
+      "key": "K18",
+      "quote": "`tools/mutator/README.md`: add a numbered entry for the fix next to the entry of line 112"
+    },
+    {
+      "key": "K19",
+      "quote": "With one worker, a failing suite prints `Baseline failed for <file> in worker 0:` and no longer `Baseline failed for <file>:`."
+    },
+    {
+      "key": "K20",
+      "quote": "The `Baselines` cache of `engine.rs` stays, because rule 2 still uses it."
+    },
+    {
+      "key": "K21",
+      "quote": "Rename them to MU-38. The new test counts the runs of the test command with one worker and fails on a root run."
+    },
+    {
+      "key": "K22",
+      "quote": "A new option `--fast-test-command <command>`."
+    },
+    {
+      "key": "K23",
+      "quote": "With one worker (MU-38 rule 3), the worker runs the full command first. When it passes, the worker runs the fast command. Both runs have no timeout and no second run of MU-21, and both have the memory limit of MU-25."
+    },
+    {
+      "key": "K24",
+      "quote": "With more than one worker (MU-38 rule 2), the root baseline runs the full command only. Each worker then runs the full command, and when the full command passed in every worker, each worker runs the fast command. These worker runs use the timeout of MU-15 and get the second run of MU-21."
+    },
+    {
+      "key": "K25",
+      "quote": "A failed baseline of either command gives exit 2. The message of MU-27 holds the command that failed. The run that checks whether the command passes alone uses the command that failed."
+    },
+    {
+      "key": "K26",
+      "quote": "Each mutant run of either command uses the timeout of MU-15, which comes from the full baseline only (the root baseline, or MU-38 rule 4). MU-21 applies to each mutant run."
+    },
+    {
+      "key": "K27",
+      "quote": "For each mutant the port runs the fast command first. An exit code that is not 0 of the fast command counts as killed. A timeout of the fast command after the second run of MU-21, and a memory kill of the fast command, count as killed, as MU-15 and MU-25 say. When the fast command passes, the port runs the full command, and its result decides."
+    },
+    {
+      "key": "K28",
+      "quote": "The snapshot keys and the exit codes 0, 2 and 3 do not change."
+    },
+    {
+      "key": "K29",
+      "quote": "An empty value, or a value that starts with `-`, gives exit 1 and `--fast-test-command requires a value` (`take`, `cli.rs` lines 345 to 349)."
+    },
+    {
+      "key": "K30",
+      "quote": "The option has no effect with `--scan` and with `--coverage-only`."
+    },
+    {
+      "key": "K31",
+      "quote": "`--fast-test-command` without `--test-command` uses the default test command of the language as the full command."
+    },
+    {
+      "key": "K32",
+      "quote": "PRD texts to change: MU-2 (its list of exceptions, line 44), AC-10 (line 200), non-goal 1 (line 35), MU-36 rule 5, AC-34 case 7, and the help text in `cli.rs`."
+    },
+    {
+      "key": "K33",
+      "quote": "the test `mu_ac_1_coverage_toml_covers_every_flag_and_table_row` fails until `PORT_ONLY_FLAGS` (line 210) holds `(\"--fast-test-command\", \"<fix id>\")`."
+    },
+    {
+      "key": "K34",
+      "quote": "`tools/mutator/parity/coverage.toml` lines 27 and 36, and `tools/mutator/README.md`, as for MU-38."
+    }
+  ],
+  "retirements": [],
+  "evidence_map": [
+    {
+      "id": "K1",
+      "runtime": false
+    },
+    {
+      "id": "K2",
+      "runtime": false
+    },
+    {
+      "id": "K3",
+      "runtime": false
+    },
+    {
+      "id": "K4",
+      "runtime": false
+    },
+    {
+      "id": "K5",
+      "runtime": false
+    },
+    {
+      "id": "K6",
+      "runtime": false
+    },
+    {
+      "id": "K7",
+      "runtime": false
+    },
+    {
+      "id": "K8",
+      "runtime": false
+    },
+    {
+      "id": "K10",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, on a temporary fixture project with a shell test command",
+      "scenario_description": "Worker count before baseline: case 'max-workers-1' runs the test command zero times in the project root before the worker baseline; case 'max-workers-2' still runs the root baseline first.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K11",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "More than one worker: case 'root-baseline-runs' counts one root run plus one run per worker; case 'worker-timeout-from-root' a worker baseline that sleeps beyond factor x root time times out after the MU-21 second run and gives exit 2 with the --max-workers 1 hint.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K12",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker: case 'no-root-run' a test command that appends its cwd to a log file shows no entry for the project root, only the worker run folder; the test fails on the original behavior (root run).",
+      "criterion": "X2"
+    },
+    {
+      "id": "K13",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker baseline: case 'no-timeout' a slow baseline completes and is not killed; case 'memory-limit' a baseline over --max-memory-mb is killed with the MU-25 message; case 'no-second-run' a failing baseline runs once only.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K14",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker mutant timeout: case 'factor-of-worker-baseline' a mutant that sleeps longer than factor x worker baseline time counts as timed out; case 'minimum-2s' a near-instant baseline gives a 2 second floor.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K15",
+      "runtime": false
+    },
+    {
+      "id": "K16",
+      "runtime": false
+    },
+    {
+      "id": "K17",
+      "runtime": false
+    },
+    {
+      "id": "K18",
+      "runtime": false
+    },
+    {
+      "id": "K19",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker failing suite: case 'worker-0-message' stderr starts with 'Baseline failed for <file> in worker 0:' and exit is 2; existing engine.rs tests renamed to MU-38 still assert starts_with/contains/ends_with.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K20",
+      "runtime": false
+    },
+    {
+      "id": "K21",
+      "runtime": false
+    },
+    {
+      "id": "K22",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host",
+      "scenario_description": "CLI accepts --fast-test-command: case 'help-lists-flag' --help lists the option; case 'accepted' a run with the option parses and runs.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K23",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "One worker with fast command: case 'order' log shows full then fast baseline in worker 0, no root run; case 'full-fails' fast baseline does not run; case 'no-timeout-no-second-run' slow fast baseline completes, failing one runs once.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K24",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Two workers with fast command: case 'root-full-only' root runs only the full command; case 'fast-after-all-full' each worker runs fast only after the full command passed in every worker; case 'timeout-and-second-run' a hanging fast baseline in a worker times out after the MU-21 second run.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K25",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Fast baseline failure: case 'fast-fails' exit 2 and the MU-27 message names the fast command; case 'alone-check' the passes-alone check reruns the failed (fast) command.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K26",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Mutant timeout source: case 'fast-not-timed-from-fast-baseline' a fast mutant run longer than 10x a short fast baseline but under 10x the full baseline is not killed; case 'second-run' a timing-out mutant run gets the MU-21 second run.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K27",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Per-mutant order: case 'fast-kills' a non-zero fast exit counts killed and the full command does not run; case 'fast-timeout' and 'fast-memory' count killed; case 'fast-passes-full-decides' full command result decides survived or killed.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K28",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Stability: case 'snapshot-keys' the .metrics/mutate snapshot with and without the option has the same keys; case 'exit-codes' all killed gives 0, failed baseline gives 2, survivors give 3.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K29",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host",
+      "scenario_description": "CLI value check: case 'empty' and case 'dash-value' exit 1 with '--fast-test-command requires a value'.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K30",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "No effect: case 'scan' and case 'coverage-only' give the same output and exit with and without the option and never run the fast command.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K31",
+      "runtime": true,
+      "environment": "mutator binary run by the crate's integration tests on the host, temporary fixture project",
+      "scenario_description": "Default full command: case 'no-test-command' the language default test command runs as the full command alongside the fast command.",
+      "criterion": "X2"
+    },
+    {
+      "id": "K32",
+      "runtime": false
+    },
+    {
+      "id": "K33",
+      "runtime": false
+    },
+    {
+      "id": "K34",
+      "runtime": false
+    }
+  ],
+  "bad_criteria": [],
+  "criterion_runtimes": []
+}
