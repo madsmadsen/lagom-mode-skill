@@ -48,8 +48,17 @@ pub fn coverage_percent(covered: i64, total: i64) -> f64 {
     100.0 * covered as f64 / total as f64
 }
 
-fn span_totals(hits: &LineHits, start: u32, end: u32) -> (i64, i64) {
+/// Whether `line` lies in a `(start, end)` span, ends included.
+fn in_any_span(line: i64, nested: &[(u32, u32)]) -> bool {
+    nested
+        .iter()
+        .any(|(start, end)| i64::from(*start) <= line && line <= i64::from(*end))
+}
+
+/// CR-39: lines that lie in the span of a nested function are left out.
+fn span_totals(hits: &LineHits, start: u32, end: u32, nested: &[(u32, u32)]) -> (i64, i64) {
     (i64::from(start)..=i64::from(end))
+        .filter(|line| !in_any_span(*line, nested))
         .filter_map(|line| hits.get(&line))
         .fold((0_i64, 0_i64), |(covered, total), (hit, count)| {
             (covered.saturating_add(*hit), total.saturating_add(*count))
@@ -57,14 +66,21 @@ fn span_totals(hits: &LineHits, start: u32, end: u32) -> (i64, i64) {
 }
 
 /// Python `_percent_for_range`: line coverage across a function's span.
-pub fn percent_for_range(lines: &LineHits, start: u32, end: u32) -> f64 {
-    let (covered, total) = span_totals(lines, start, end);
+/// CR-39: lines in the span of a nested function are left out.
+pub fn percent_for_range(lines: &LineHits, start: u32, end: u32, nested: &[(u32, u32)]) -> f64 {
+    let (covered, total) = span_totals(lines, start, end, nested);
     coverage_percent(covered, total)
 }
 
 /// Python `_branch_percent`: branch coverage across a span, or None when the span has no branches.
-pub fn branch_percent(record: &FileCoverage, start: u32, end: u32) -> Option<f64> {
-    let (covered, total) = span_totals(&record.branches, start, end);
+/// CR-39: lines in the span of a nested function are left out.
+pub fn branch_percent(
+    record: &FileCoverage,
+    start: u32,
+    end: u32,
+    nested: &[(u32, u32)],
+) -> Option<f64> {
+    let (covered, total) = span_totals(&record.branches, start, end, nested);
     (total != 0).then(|| coverage_percent(covered, total))
 }
 
@@ -354,8 +370,8 @@ mod tests {
     #[test]
     fn cr_10_coverage_percent_is_zero_when_there_is_nothing_to_count() {
         assert_eq!(coverage_percent(0, 0), 0.0);
-        assert_eq!(percent_for_range(&LineHits::new(), 1, 3), 0.0);
-        assert_eq!(branch_percent(&FileCoverage::default(), 1, 3), None);
+        assert_eq!(percent_for_range(&LineHits::new(), 1, 3, &[]), 0.0);
+        assert_eq!(branch_percent(&FileCoverage::default(), 1, 3, &[]), None);
     }
 
     // CR-12: Go profile blocks score statement ranges: the first block is covered, the second is not.
@@ -634,7 +650,10 @@ mod tests {
     #[test]
     fn cr_3_clamped_form_counts_do_not_overflow() {
         let html = r#"<span class="pc" title="99999999999999999999 out of 99999999999999999999 forms covered">   1&nbsp;&nbsp;(if x 1)</span><span class="pc" title="99999999999999999999 out of 99999999999999999999 forms covered">   2&nbsp;&nbsp;(if x 1)</span>"#;
-        assert_eq!(percent_for_range(&parse_form_coverage(html), 1, 2), 100.0);
+        assert_eq!(
+            percent_for_range(&parse_form_coverage(html), 1, 2, &[]),
+            100.0
+        );
     }
 
     // CR-3

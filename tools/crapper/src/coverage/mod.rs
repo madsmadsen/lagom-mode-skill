@@ -38,6 +38,12 @@ impl CoverageBundle {
 
     /// Python `percent_for`: the coverage percent for a function, or None when no report covers it.
     pub fn percent_for(&self, function: &Function) -> Option<f64> {
+        self.percent_for_excluding(function, &[])
+    }
+
+    /// CR-39: the coverage percent for a function, leaving out the lines in the spans of the
+    /// functions nested in it, or None when no report covers it.
+    pub fn percent_for_excluding(&self, function: &Function, nested: &[(u32, u32)]) -> Option<f64> {
         match function.language.as_str() {
             "java" => self.java_percent(function),
             "go" => go_percent(
@@ -47,7 +53,7 @@ impl CoverageBundle {
                 function.end_line,
                 &self.source_parts,
             ),
-            _ => self.line_percent(function),
+            _ => self.line_percent(function, nested),
         }
     }
 
@@ -57,14 +63,14 @@ impl CoverageBundle {
         jacoco_percent(&self.jacoco, &names, method, function.start_line)
     }
 
-    fn line_percent(&self, function: &Function) -> Option<f64> {
+    fn line_percent(&self, function: &Function, nested: &[(u32, u32)]) -> Option<f64> {
         let (start, end) = (function.start_line, function.end_line);
         if let Some(hits) = lookup(&self.form_html, &function.path, &self.source_parts) {
-            return Some(percent_for_range(hits, start, end));
+            return Some(percent_for_range(hits, start, end, nested));
         }
         let record = lookup(&self.lcov, &function.path, &self.source_parts)?;
-        branch_percent(record, start, end)
-            .or_else(|| Some(percent_for_range(&record.lines, start, end)))
+        branch_percent(record, start, end, nested)
+            .or_else(|| Some(percent_for_range(&record.lines, start, end, nested)))
     }
 }
 
