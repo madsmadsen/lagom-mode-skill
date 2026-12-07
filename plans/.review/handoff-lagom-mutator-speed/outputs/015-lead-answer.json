@@ -1,0 +1,6 @@
+{
+  "mode": "answer",
+  "answered": false,
+  "choice": null,
+  "reason": "The question goes to the user. I confirmed that the diff from the plan base e9f97b5 to the code head 094571f changes only files below plans/.review, so no runtime anchor of R9 to R13, R18 and R21 to R30 can cover a changed line. The only option that resolves this is the precheck exception, which has `precheck_exception` and `user_action: true`; I may not choose it. The other option, 'Run the precheck without an exception', is one I may choose, but the plan, the convention files and the code do not give it as the answer: by its own description the precheck fails on the 16 rows, the round is recorded as failed, and the same question comes back one round later. The plan text has no rule on precheck anchors or exceptions."
+}

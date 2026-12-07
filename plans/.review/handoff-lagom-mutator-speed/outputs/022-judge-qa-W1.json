@@ -1,0 +1,30 @@
+{
+  "item": "W1",
+  "pass": "qa",
+  "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+  "graded": [
+    {
+      "id": "F1",
+      "severity": "P3",
+      "grade_source": "model",
+      "grade_reason": "model",
+      "grade_confidence": 0.6683612273041379,
+      "proposed_grade": "P3",
+      "model_grade": "P3",
+      "log_id": "d2447db7-f41e-4194-91e4-f69230e66251"
+    },
+    {
+      "id": "F2",
+      "severity": "P3",
+      "grade_source": "finder",
+      "grade_reason": "below_min_confidence",
+      "grade_confidence": 0.3434992036545238,
+      "proposed_grade": "P3",
+      "model_grade": "P2",
+      "log_id": "306826a1-a7d6-43ac-a1c9-a66456b98e2d"
+    }
+  ],
+  "kept": [],
+  "requests": 2,
+  "blocking": []
+}

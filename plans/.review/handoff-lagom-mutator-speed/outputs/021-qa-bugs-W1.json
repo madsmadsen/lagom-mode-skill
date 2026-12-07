@@ -1,0 +1,22 @@
+{
+  "pass": "bugs",
+  "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+  "findings": [
+    {
+      "requirement": {
+        "id": "R30",
+        "quote": "`--fast-test-command` without `--test-command` uses the default test command of the language as the full command."
+      },
+      "intent": "When only the fast command is given, the full command is the default test command of the language. The plan does not say where the fast command runs.",
+      "behavior": "The fast command runs in the same directory as the full command. With a test command given, that is the project root. Without one, it is the nearest marker directory of the language (for example the directory of the nearest package or crate file), not the project root. The help text of the fast option does not name a directory, and the help text of the test command option says the project root.",
+      "impact": "Only an edge case is affected: a nested project with a fast command that uses paths relative to the project root and no test command. The fast baseline then fails and the run exits 2 with a message that names the fast command, so the user can see the cause and recover.",
+      "evidence_kind": "read",
+      "anchor": "tools/mutator/src/engine.rs:361",
+      "evidence": "`let (command, cwd) = runner::test_plan(target.root, target.path, target.language, opts.test_command);` and `RunSpec { command: &command, fast: fast.as_ref(), cwd: &cwd, .. }`. runner.rs `plan` returns `nearest_marker(source, root, ...)` as the directory. The help in cli.rs for `--fast-test-command` names no working directory. The case mu_39_ac_38_without_test_command_the_default_command_is_the_full_one uses a fast command that does not depend on the directory.",
+      "proposed_grade": "P3",
+      "proposed_reason": "The plan does not specify the directory, and the behavior matches the full command, so this is only a documentation suggestion for a risk that no run shows."
+    }
+  ],
+  "closures": [],
+  "checked": []
+}

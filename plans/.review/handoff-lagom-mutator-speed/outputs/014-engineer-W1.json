@@ -1,0 +1,274 @@
+{
+  "status": "question",
+  "stop_reason": null,
+  "lagom_log": "# W1, round 1: mutator speed, MU-38 and MU-39\n\n- Work item: W1\n- Round: 1\n- Requirement ids: R1 to R33. The runtime rows are R9, R10, R11, R12, R13, R18, R21, R22, R23, R24, R25, R26, R27, R28, R29 and R30.\n- Worktree: /Users/mm/src/lagom-mode-skill/.git/lagom/handoff-lagom-mutator-speed-W1-r1\n- Loop branch: lagom-mode/handoff-lagom-mutator-speed-W1-r1\n- Source branch: impl/handoff-lagom-mutator-speed-2\n- Base commit (round head): bf0532e330cf22609f942067bdc813cbda92a404\n- ITEM_COMMITS: none\n\n## Why this round makes no commit\n\nThe plan says the MU-38 and MU-39 code may already be on the branch. Commits 180a31c (MU-38), d13ab17 (MU-39), d3c37a6, 6c8190f, 1b834cf and b08e6c2 are on the parent branch `impl/handoff-lagom-mutator-speed` at e9f97b5, and the round head bf0532e sits on top of them. The item gate has no file of this work item. So this round verifies the existing work and closes no gap.\n\n## What I verified, and why\n\nI read the plan, AGENTS.md and the lagom-mode skill, then the code, the PRD, `parity/fixes.toml`, `parity/coverage.toml`, the README, `LOG.md` and both integration test files.\n\n- R1 to R8, the shape of each change. MU-38 and MU-39 are in section 5.3 of `docs/prd/mutator.md`, AC-37 and AC-38 are at the end of section 8, `sole-worker-baseline` and `fast-test-command` are appended to `parity/fixes.toml`, each names the sentence that it replaces (MU-14 and MU-27), and each has `approved = false`. Commit 180a31c holds the MU-38 PRD text, entry, coverage ids, test and code; d13ab17 does the same for MU-39. Test names and commit subjects name the MU id. `LOG.md` records each action and its reason. `parity/test_status.py` is unchanged.\n- R9 to R13, the one-worker baseline. `engine::apply_selected` computes `workers::worker_count` before the baseline. A count of 1 gives `Baseline::Worker(factor)` and no root run. `workers::sole_baseline` runs the full command and then the fast command in the worker with no timeout, with the memory limit, and without `run_checked`, so no MU-21 second run. `timeout_for` clamps the mutant timeout to the 2 second minimum. A count above 1 keeps the cached root baseline of MU-14, and `check_workers` runs each command in every worker with the timeout and the MU-21 second run. Tests: `mu38_sole_worker_baseline.rs` at lines 25-58, 63-102, 107-141, 146-188, 194-228, 233-267 and 273-334.\n- R14 and R15, the texts. MU-14, MU-15, MU-25, MU-27, MU-37 rule 8, AC-3, non-goal 2 and the last risk-table row now describe the one-worker rule. The `--max-memory-mb` help text and the worker paragraph in `cli.rs` say that the project-root baseline has no memory limit, the worker baseline has it, and a one-worker run uses that worker.\n- R16 and R17, the parity lists and the README. The `flag-help-short` and `flag-help-long` runs of `coverage.toml` name both new ids in `fix` and in their comments. README entries 17 and 18 describe the fixes next to the other numbered entries.\n- R18, the one-worker message. `worker_baseline_failure` prints `Baseline failed for <file> in worker 0: <command>` and no root message. Test `mu_38_ac_37_a_failing_sole_worker_baseline_names_worker_zero` checks the start, exit 2 and one run, and the four baseline tests of `engine.rs` were renamed to MU-38 and still assert `starts_with`, `contains` and `ends_with`.\n- R19 and R20, the cache and the renamed tests. The `Baselines` map stays and `apply_selected` uses it when more than one worker runs. The new one-worker test counts the runs of the test command and fails on a root run.\n- R21 to R30, MU-39. `cli.rs` parses `--fast-test-command` with `take`, so an empty value or a value that starts with `-` gives exit 1 and `--fast-test-command requires a value`; `--scan` and `--coverage-only` never read it; the help lists it; without `--test-command` the language default is the full command. `sole_baseline` runs the full command first and the fast command second. With more than one worker the root baseline runs the full command only, then `check_workers` runs the full command in every worker and the fast command in every worker. `WorkerFailure` carries the failed command, and the passes-alone check reruns that command. `mutant_result` runs the fast command first under the full-baseline timeout, a kill ends the mutant, and a pass hands it to the full command. The snapshot keys and the exit codes are untouched. Tests: `mu39_fast_test_command.rs` at lines 25-34, 39-69, 74-115, 120-152, 158-210, 215-255, 259-305, 310-347, 352-391, 397-438, 443-489, 493-529, 533-569, 574-617, 622-655 and 660-676.\n- R31 to R33, the PRD texts and the parity map. MU-2, AC-10, non-goal 1, MU-36 rule 5, AC-34 case 7 and the help text are changed. `PORT_ONLY_FLAGS` holds `(\"--fast-test-command\", \"fast-test-command\")`, and `coverage.toml` and the README name the id as for MU-38.\n\nNo gap remains. I changed nothing.\n\n## Test runs (the criteria of the work item)\n\n- X1 `cd tools/mutator && cargo build --release`: exit 0.\n- X2 `cd tools/mutator && cargo test`: exit 0, 713 tests passed in 31 suites.\n- X3 `cd tools/mutator && cargo clippy --all-targets`: exit 0, no issues.\n- X4 `cd tools/mutator && cargo fmt --check`: exit 0.\n\nlinter gate not configured\n\n## Gates\n\nNo commit was made, so the item gate did not run. The branch diff from the plan base e9f97b5 to the code head 094571f changes only `plans/.review/handoff-lagom-mutator-speed.json` and `plans/.review/handoff-lagom-mutator-speed/work-items.json`, so no file of this work item has a changed line for crapper, dryer, mutator or the linter.\n\nno commit in this round: the item gate did not run\n\n## The precheck anchor problem\n\nThe 16 runtime rows name real tests that X2 runs, but the precheck requires each scenario and each case anchor to cover a changed line of the branch diff. Because the code is already in the plan base, no test or source line changed and no anchor can satisfy that check. I asked for a precheck exception for R9 to R13, R18 and R21 to R30. The exception skips only the anchor check; the X2 batch and the case names stay checked.\n\n## Result\n\nStatus: question. The code needs no change. The work item waits for the user's answer on the precheck anchors.\n",
+  "evidence_rows": [
+    {
+      "id": "R9",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:25-58",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_one_worker_runs_no_baseline_in_the_project_root",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:25-58"
+        },
+        {
+          "case": "mu_38_ac_37_two_workers_keep_the_root_baseline_and_its_timeout",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:273-334"
+        }
+      ]
+    },
+    {
+      "id": "R10",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:273-334",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_two_workers_keep_the_root_baseline_and_its_timeout",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:273-334"
+        }
+      ]
+    },
+    {
+      "id": "R11",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:25-58",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_one_worker_runs_no_baseline_in_the_project_root",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:25-58"
+        }
+      ]
+    },
+    {
+      "id": "R12",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:63-102",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_the_sole_worker_baseline_has_no_timeout_and_no_second_run",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:63-102"
+        },
+        {
+          "case": "mu_38_ac_37_the_sole_worker_baseline_has_the_memory_limit_of_mu_25",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:146-188"
+        },
+        {
+          "case": "mu_38_ac_37_a_failing_sole_worker_baseline_names_worker_zero",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:107-141"
+        }
+      ]
+    },
+    {
+      "id": "R13",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:194-228",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_the_mutant_timeout_is_the_worker_baseline_times_the_factor",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:194-228"
+        },
+        {
+          "case": "mu_38_ac_37_the_mutant_timeout_has_the_two_second_minimum",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:233-267"
+        }
+      ]
+    },
+    {
+      "id": "R18",
+      "scenario": "tools/mutator/tests/mu38_sole_worker_baseline.rs:107-141",
+      "cases": [
+        {
+          "case": "mu_38_ac_37_a_failing_sole_worker_baseline_names_worker_zero",
+          "anchor": "tools/mutator/tests/mu38_sole_worker_baseline.rs:107-141"
+        },
+        {
+          "case": "mu_38_failed_baseline_is_flagged_for_exit_two",
+          "anchor": "tools/mutator/src/engine.rs:669-678"
+        }
+      ]
+    },
+    {
+      "id": "R21",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:25-34",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_help_lists_the_fast_test_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:25-34"
+        },
+        {
+          "case": "mu_39_ac_38_one_worker_runs_the_full_baseline_then_the_fast_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:39-69"
+        }
+      ]
+    },
+    {
+      "id": "R22",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:39-69",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_one_worker_runs_the_full_baseline_then_the_fast_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:39-69"
+        },
+        {
+          "case": "mu_39_ac_38_a_failed_full_baseline_runs_no_fast_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:74-115"
+        },
+        {
+          "case": "mu_39_ac_38_a_slow_fast_baseline_has_no_timeout_and_no_second_run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:493-529"
+        }
+      ]
+    },
+    {
+      "id": "R23",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:158-210",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_two_workers_run_the_fast_baseline_after_every_full_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:158-210"
+        },
+        {
+          "case": "mu_39_ac_38_a_hanging_fast_baseline_times_out_after_the_second_run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:443-489"
+        }
+      ]
+    },
+    {
+      "id": "R24",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:120-152",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_a_failed_fast_baseline_names_the_fast_command_and_runs_once",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:120-152"
+        },
+        {
+          "case": "mu_39_ac_38_two_workers_run_the_fast_baseline_after_every_full_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:158-210"
+        }
+      ]
+    },
+    {
+      "id": "R25",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:397-438",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_the_mutant_timeout_comes_from_the_full_baseline_only",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:397-438"
+        },
+        {
+          "case": "mu_39_ac_38_a_timeout_of_the_fast_command_is_a_kill_after_the_second_run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:310-347"
+        }
+      ]
+    },
+    {
+      "id": "R26",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:215-255",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_a_failed_fast_mutant_run_kills_before_the_full_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:215-255"
+        },
+        {
+          "case": "mu_39_ac_38_a_timeout_of_the_fast_command_is_a_kill_after_the_second_run",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:310-347"
+        },
+        {
+          "case": "mu_39_ac_38_a_memory_kill_of_the_fast_command_is_a_kill",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:352-391"
+        },
+        {
+          "case": "mu_39_ac_38_the_full_command_decides_a_mutant_that_passes_the_fast_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:259-305"
+        }
+      ]
+    },
+    {
+      "id": "R27",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:622-655",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_the_snapshot_keys_and_exit_codes_do_not_change",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:622-655"
+        },
+        {
+          "case": "mu_39_ac_38_a_failed_full_baseline_runs_no_fast_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:74-115"
+        },
+        {
+          "case": "mu_39_ac_38_the_full_command_decides_a_mutant_that_passes_the_fast_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:259-305"
+        }
+      ]
+    },
+    {
+      "id": "R28",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:660-676",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_an_empty_or_dash_value_exits_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:660-676"
+        }
+      ]
+    },
+    {
+      "id": "R29",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:533-569",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_scan_and_coverage_only_ignore_the_fast_command",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:533-569"
+        }
+      ]
+    },
+    {
+      "id": "R30",
+      "scenario": "tools/mutator/tests/mu39_fast_test_command.rs:574-617",
+      "cases": [
+        {
+          "case": "mu_39_ac_38_without_test_command_the_default_command_is_the_full_one",
+          "anchor": "tools/mutator/tests/mu39_fast_test_command.rs:574-617"
+        }
+      ]
+    }
+  ],
+  "questions": [
+    {
+      "id": "W1-precheck-anchors",
+      "question": "May the precheck skip the anchor check of the 16 runtime rows R9 to R13, R18 and R21 to R30? The code needs no change, and each case names a test that X2 runs at the code head.",
+      "context": "The code, tests and documents of MU-38 and MU-39 are already on the plan branch in commits 180a31c..b08e6c2, before this round head bf0532e, so they belong to the parent branch and this work item has no commit. I checked all 33 requirements against the plan and ran X1 to X4; no gap remains. The precheck requires each runtime evidence anchor to cover a changed line of the branch diff from the plan base e9f97b5 to the code head 094571f. That diff changes only files below plans/.review, so no test or source line changed and the anchors of the 16 runtime rows cannot cover a changed line. The X2 run and the test names of each row are still checked at the code head.",
+      "options": [
+        {
+          "label": "Skip the anchor check of the 16 runtime rows",
+          "description": "Record a precheck exception for R9 to R13, R18 and R21 to R30. X2 still runs at the code head, and each case name must appear in its log; only the changed-line anchor check is skipped. The verified code stays as it is.",
+          "user_action": true,
+          "precheck_exception": {
+            "requirements": [
+              "R9",
+              "R10",
+              "R11",
+              "R12",
+              "R13",
+              "R18",
+              "R21",
+              "R22",
+              "R23",
+              "R24",
+              "R25",
+              "R26",
+              "R27",
+              "R28",
+              "R29",
+              "R30"
+            ]
+          }
+        },
+        {
+          "label": "Run the precheck without an exception",
+          "description": "Merge the verified code with no exception. The precheck fails on the anchor check of the 16 rows, the round is recorded as failed, and a later round asks this question again at the cost of one round.",
+          "user_action": false,
+          "instruct": true
+        }
+      ],
+      "recommended": 0,
+      "multi": false,
+      "class": "exception"
+    }
+  ]
+}

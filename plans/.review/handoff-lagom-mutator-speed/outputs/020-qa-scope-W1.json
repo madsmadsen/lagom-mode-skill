@@ -1,0 +1,56 @@
+{
+  "pass": "scope",
+  "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+  "findings": [
+    {
+      "requirement": {
+        "id": "R5",
+        "quote": "Write the PRD text, the `fixes.toml` entry, the test and the code of one change in one commit, as commit `4023e5a` (MU-36) did."
+      },
+      "intent": "Each change, MU-38 and then MU-39, has its PRD text, fix entry, test and code in its own commit.",
+      "behavior": "The MU-38 commit already holds parts that belong to MU-39. Its code comments name MU-39 rules before MU-39 exists in the PRD. It also changes the worker check to take a list of commands, which only the fast command needs. Each change still has its full PRD text, fix entry, test and behavior in its own commit.",
+      "impact": "Only the history is less clean. A reader of the MU-38 commit sees links to a requirement that is not defined yet. Behavior is not affected.",
+      "evidence_kind": "read",
+      "anchor": "tools/mutator/src/workers.rs:676",
+      "evidence": "git show 180a31c adds `/// The command that failed, as the message shows it (MU-39 rule 1).` and `/// The commands and limits of one file's mutants (MU-27, MU-39).` and changes `check_workers(..., commands: &[&Command], ...)`. At 180a31c, docs/prd/mutator.md has no MU-39.",
+      "proposed_grade": "P3",
+      "proposed_reason": "Each change does have its own complete commit. The leak is only forward-reference comments and a small generalization, so this is a style issue with no effect on behavior."
+    }
+  ],
+  "closures": [],
+  "checked": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R16",
+    "R17",
+    "R18",
+    "R19",
+    "R20",
+    "R21",
+    "R22",
+    "R23",
+    "R24",
+    "R25",
+    "R26",
+    "R27",
+    "R28",
+    "R29",
+    "R30",
+    "R31",
+    "R32",
+    "R33"
+  ]
+}

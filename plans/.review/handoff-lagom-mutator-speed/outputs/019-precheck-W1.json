@@ -1,0 +1,24 @@
+{
+  "head": "094571f5513b9c68e60b167c3ca89fde6baa6b55",
+  "rows": 33,
+  "problems": [],
+  "rows_without_criterion": [],
+  "excepted": [
+    "R9",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R18",
+    "R21",
+    "R22",
+    "R23",
+    "R24",
+    "R25",
+    "R26",
+    "R27",
+    "R28",
+    "R29",
+    "R30"
+  ]
+}
