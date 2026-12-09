@@ -470,6 +470,7 @@ mod tests {
         for name in [
             "src/Demo/BoardTests.cs",
             "src/Demo/BoardTest.cs",
+            "tests/Board.cs",
             "tests/Demo.Tests/Board.cs",
             "src/Demo.Tests/Board.cs",
             "src/Demo.Test/Board.cs",
