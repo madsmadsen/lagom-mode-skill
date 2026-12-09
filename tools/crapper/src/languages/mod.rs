@@ -48,4 +48,27 @@ mod tests {
         assert_eq!(found[0].language, "java");
         assert!(functions_in_file("ruby", "def x\nend\n", "a.rb", "/proj").is_empty());
     }
+
+    // CR-40, CR-9
+    #[test]
+    fn cr_40_csharp_dispatch_reads_every_language() {
+        let cases = [
+            ("clojure", "(defn f [x] (if x 1 0))\n", "a.clj"),
+            ("java", "class A { void f() { if (true) { } } }\n", "A.java"),
+            ("go", "package a\nfunc F() { if true { } }\n", "a.go"),
+            ("typescript", "function f() { if (true) { } }\n", "a.ts"),
+            (
+                "python",
+                "def f():\n    if True:\n        return 1\n",
+                "a.py",
+            ),
+            ("rust", "fn f() { if true { } }\n", "a.rs"),
+            ("csharp", "class A { void F() { if (true) { } } }\n", "A.cs"),
+        ];
+        for (language, source, path) in cases {
+            let found = functions_in_file(language, source, path, "/proj");
+            assert!(!found.is_empty(), "{language} has no function");
+            assert_eq!(found[0].language, language);
+        }
+    }
 }
