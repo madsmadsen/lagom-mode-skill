@@ -234,7 +234,7 @@ fn field_holds_lambda(node: Node<'_>) -> bool {
     child_of_type(node, &["variable_declaration"]).is_some_and(|declaration| {
         children(declaration)
             .into_iter()
-            .any(|child| child.kind() == "variable_declarator" && bound_lambda(child).is_some())
+            .any(|child| bound_lambda(child).is_some())
     })
 }
 
@@ -1396,6 +1396,9 @@ class C
     int Outer(int a)
     {
         var values = new[] { 1, 2 }.Select(n => n > 0 ? 1 : 0);
+        var table = new System.Func<int>[] { () => a > 0 ? 1 : 0 };
+        var indexed = values[() => a > 0 ? 1 : 0];
+        var made = new Widget(() => a > 0 ? 1 : 0);
         return a;
     }
     void Routes(WebApplication app)
@@ -1407,7 +1410,27 @@ class C
         let functions = functions_in_source(source, "src/C.cs", "/proj");
         assert_eq!(
             located(&functions),
-            vec![("C", "Outer", 2), ("C", "Routes", 1), ("", "GET /x", 2),]
+            vec![("C", "Outer", 5), ("C", "Routes", 1), ("", "GET /x", 2),]
+        );
+    }
+
+    // CR-41, R98, R99
+    #[test]
+    fn cr_41_csharp_local_function_in_a_field_lambda() {
+        let source = r#"
+class Board
+{
+    private System.Func<int, int> pick = x =>
+    {
+        int bump(int n) => n + 1;
+        return bump(x);
+    };
+}
+"#;
+        let functions = functions_in_source(source, "src/Board.cs", "/proj");
+        assert_eq!(
+            located(&functions),
+            vec![("Board", "pick", 1), ("", "Board.pick.bump", 1),]
         );
     }
 
