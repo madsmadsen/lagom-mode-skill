@@ -6,23 +6,32 @@
 
 //! C# coverage: run `dotnet test` with the coverlet collector for each solution,
 //! then merge the LCOV report of each test project into one `lcov.info` (CR-42).
+//! A test project without the collector gets it for one short window: the files
+//! are copied to a snapshot, restored from a drop guard, and recovered by the
+//! next run after a kill (CR-43).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{attempt, clean_dir, coverage_report, exit_warning, run_shell, warn, Cmd};
-use crate::discover::{language_of, resolve};
+use crate::discover::{language_of, resolve, SKIP_DIRS};
 
 const COLLECTOR: &str = "XPlat Code Coverage";
 const LCOV_FORMAT: &str =
     "DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov";
 const COVERAGE_INFO: &str = "coverage.info";
+const RESTORE: &str = ".crapper-csharp-restore";
+const MUTATOR_RESTORE: &str = ".mutator-csharp-restore";
+const PID_FILE: &str = "pid.txt";
+const ABSENT_FILE: &str = "absent.txt";
 
 pub(crate) fn cover_csharp(root: &Path, files: &[PathBuf]) -> Result<(), String> {
-    cover_csharp_with(root, files, &mut run_shell, &mut warn)
+    cover_csharp_with(root, files, &mut run_shell, &mut warn, &mut live_process)
 }
 
 fn cover_csharp_with(
@@ -30,6 +39,7 @@ fn cover_csharp_with(
     files: &[PathBuf],
     exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
     notify: &mut dyn FnMut(&str),
+    check: &mut dyn FnMut(libc::pid_t) -> bool,
 ) -> Result<(), String> {
     let root = resolve(root);
     clean_csharp_reports(&root);
@@ -39,9 +49,14 @@ fn cover_csharp_with(
         return Ok(());
     }
     for unit in &units {
-        cover_unit_with(&root, unit, exec, notify)?;
+        cover_unit_with(&root, unit, exec, notify, check)?;
     }
     Ok(())
+}
+
+/// Recover the snapshot folder of a killed crapper run at the start of every run.
+pub(crate) fn recover_csharp(root: &Path) {
+    recover_with(root, &mut live_process, &mut warn);
 }
 
 /// Remove every C# report of an earlier run, so that no unit of this run, and no unit that
@@ -102,6 +117,7 @@ fn cover_unit_with(
     unit: &Path,
     exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
     notify: &mut dyn FnMut(&str),
+    check: &mut dyn FnMut(libc::pid_t) -> bool,
 ) -> Result<(), String> {
     let report = coverage_report(root, unit, "csharp")?;
     let Some(report_dir) = report.parent().map(Path::to_path_buf) else {
@@ -123,7 +139,15 @@ fn cover_unit_with(
         return Ok(());
     }
     let raw = report_dir.join("raw");
-    let code = exec(&dotnet_test_command(solution, &raw), unit);
+    let no_restore = match install_collector(root, unit, solution, exec, notify, check) {
+        Install::None => false,
+        Install::Skipped => return Ok(()),
+        Install::Ready(mut guard) => {
+            guard.restore();
+            true
+        }
+    };
+    let code = exec(&dotnet_test_command(solution, &raw, no_restore), unit);
     if let Some(message) = exit_warning("C#", code, Some(unit)) {
         notify(&message);
     }
@@ -140,18 +164,24 @@ fn cover_unit_with(
     Ok(())
 }
 
-fn dotnet_test_command(solution: &Path, raw: &Path) -> Cmd {
-    Cmd::Argv(vec![
+fn dotnet_test_command(solution: &Path, raw: &Path, no_restore: bool) -> Cmd {
+    let mut parts = vec![
         "dotnet".to_string(),
         "test".to_string(),
         solution.display().to_string(),
+    ];
+    if no_restore {
+        parts.push("--no-restore".to_string());
+    }
+    parts.extend([
         "--collect".to_string(),
         COLLECTOR.to_string(),
         "--results-directory".to_string(),
         raw.display().to_string(),
         "--".to_string(),
         LCOV_FORMAT.to_string(),
-    ])
+    ]);
+    Cmd::Argv(parts)
 }
 
 /// Each `coverage.info` in the folder of one test project directly under `raw`.
@@ -255,6 +285,619 @@ fn render_merged(merged: &BTreeMap<String, Merged>) -> String {
     text
 }
 
+/// The outcome of the collector install of one unit.
+enum Install {
+    /// No test project lacks the collector; the test run does the implicit restore.
+    None,
+    /// The collector is installed and the project files are back; the guard is ready to drop.
+    Ready(Guard),
+    /// The unit is skipped with a warning.
+    Skipped,
+}
+
+/// A file of the snapshot, with the bytes from before the adds.
+struct SnapshotFile {
+    relative: PathBuf,
+    before: Option<Vec<u8>>,
+}
+
+/// Puts each snapshot file back, deletes each file that was absent, and deletes the
+/// snapshot folder. It runs on a normal end, on an early return, and on a panic (CR-43).
+struct Guard {
+    root: PathBuf,
+    files: Vec<SnapshotFile>,
+    done: bool,
+}
+
+impl Guard {
+    fn restore(&mut self) {
+        if self.done {
+            return;
+        }
+        self.done = true;
+        for file in &self.files {
+            restore_snapshot_file(&self.root, file);
+        }
+        delete_snapshot(&self.root);
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+fn install_collector(
+    root: &Path,
+    unit: &Path,
+    solution: &Path,
+    exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
+    notify: &mut dyn FnMut(&str),
+    check: &mut dyn FnMut(libc::pid_t) -> bool,
+) -> Install {
+    let projects = projects_without_collector(root, unit);
+    if projects.is_empty() {
+        return Install::None;
+    }
+    let files = snapshot_files(root, &projects);
+    if !claim(root, unit, notify) {
+        return Install::Skipped;
+    }
+    if let Some(pid) = live_pid(&mutator_restore(root), check) {
+        notify(&mutator_busy_warning(root, unit, pid));
+        delete_snapshot(root);
+        return Install::Skipped;
+    }
+    let mut guard = Guard {
+        root: root.to_path_buf(),
+        files,
+        done: false,
+    };
+    write_before(&guard);
+    for project in &projects {
+        notify(&install_notice(project));
+        let code = exec(&add_command(project), unit);
+        if code != 0 {
+            write_after(root, &guard);
+            notify(&add_warning(project, code));
+            guard.restore();
+            return Install::Skipped;
+        }
+    }
+    write_after(root, &guard);
+    let code = exec(&restore_command(solution), unit);
+    if code != 0 {
+        guard.restore();
+        if let Some(message) = exit_warning("C#", code, Some(unit)) {
+            notify(&message);
+        }
+        return Install::Skipped;
+    }
+    Install::Ready(guard)
+}
+
+/// The test projects below the unit that do not name the collector, directly or in
+/// a `Directory.Build.props` up to the project root (CR-43).
+fn projects_without_collector(root: &Path, unit: &Path) -> Vec<PathBuf> {
+    let mut projects = Vec::new();
+    collect_projects(unit, &mut projects);
+    projects.sort();
+    projects.retain(|project| !collector_present(root, project));
+    projects
+}
+
+fn collect_projects(dir: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if !skip_project_dir(&path) {
+                collect_projects(&path, found);
+            }
+        } else if is_project_file(&path) && is_test_project(&path) {
+            found.push(path);
+        }
+    }
+}
+
+fn skip_project_dir(path: &Path) -> bool {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| SKIP_DIRS.contains(&name) || name == "bin" || name == "obj")
+}
+
+fn is_project_file(path: &Path) -> bool {
+    matches!(path.extension().and_then(OsStr::to_str), Some("csproj"))
+}
+
+fn is_test_project(path: &Path) -> bool {
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    text.contains("Microsoft.NET.Test.Sdk") || mstest_sdk(&text)
+}
+
+fn mstest_sdk(text: &str) -> bool {
+    project_tag(text).contains("Sdk=\"MSTest.Sdk")
+}
+
+/// The attributes of the `<Project>` element, or the empty string when there is none.
+fn project_tag(text: &str) -> &str {
+    text.split_once("<Project")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .map_or("", |(head, _)| head)
+}
+
+fn collector_present(root: &Path, project: &Path) -> bool {
+    names_collector(project)
+        || build_props(project, root)
+            .iter()
+            .any(|props| names_collector(props))
+}
+
+fn names_collector(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| text.contains("coverlet.collector"))
+}
+
+fn build_props(project: &Path, root: &Path) -> Vec<PathBuf> {
+    let start = project.parent().unwrap_or(root);
+    ancestor_dirs(start, root)
+        .into_iter()
+        .map(|folder| folder.join("Directory.Build.props"))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+/// The folder and each folder above it up to the project root.
+fn ancestor_dirs(start: &Path, root: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut current = start.to_path_buf();
+    loop {
+        dirs.push(current.clone());
+        if current == *root {
+            break;
+        }
+        let Some(parent) = current.parent() else {
+            break;
+        };
+        current = parent.to_path_buf();
+    }
+    dirs
+}
+
+/// The files that the adds can change: the project file, the lock file beside it, and
+/// each central package file up to the project root (CR-43).
+fn snapshot_paths(root: &Path, project: &Path) -> Vec<PathBuf> {
+    let mut paths = vec![project.to_path_buf()];
+    let folder = project.parent().unwrap_or(root);
+    paths.push(folder.join("packages.lock.json"));
+    for dir in ancestor_dirs(folder, root) {
+        paths.push(dir.join("Directory.Packages.props"));
+    }
+    paths
+}
+
+fn snapshot_files(root: &Path, projects: &[PathBuf]) -> Vec<SnapshotFile> {
+    let mut paths: Vec<PathBuf> = projects
+        .iter()
+        .flat_map(|project| snapshot_paths(root, project))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+        .into_iter()
+        .filter_map(|path| snapshot_file(root, path))
+        .collect()
+}
+
+fn snapshot_file(root: &Path, path: PathBuf) -> Option<SnapshotFile> {
+    let relative = path.strip_prefix(root).ok()?.to_path_buf();
+    let before = fs::read(&path).ok();
+    Some(SnapshotFile { relative, before })
+}
+
+/// Claim the own snapshot folder with one rename, so that no run ever sees it without its
+/// `pid.txt`. A folder that already exists belongs to another crapper run (CR-43).
+fn claim(root: &Path, unit: &Path, notify: &mut dyn FnMut(&str)) -> bool {
+    let target = root.join("target");
+    let _ = fs::create_dir_all(&target);
+    let pid = own_pid();
+    let tmp = tmp_restore(root, pid);
+    let _ = fs::remove_dir_all(old_restore(root, pid));
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::create_dir(&tmp);
+    let _ = fs::write(tmp.join(PID_FILE), pid.to_string());
+    if fs::rename(&tmp, restore_dir(root)).is_ok() {
+        return true;
+    }
+    let _ = fs::remove_dir_all(&tmp);
+    let holder = read_pid(&restore_dir(root).join(PID_FILE));
+    notify(&crapper_busy_warning(root, unit, holder));
+    false
+}
+
+fn write_before(guard: &Guard) {
+    let entries: Vec<(&PathBuf, Option<&[u8]>)> = guard
+        .files
+        .iter()
+        .map(|file| (&file.relative, file.before.as_deref()))
+        .collect();
+    let restore = restore_dir(&guard.root);
+    write_copies(
+        &restore.join("before.tmp"),
+        &restore.join("before"),
+        &entries,
+    );
+}
+
+fn write_after(root: &Path, guard: &Guard) {
+    let entries: Vec<(PathBuf, Option<Vec<u8>>)> = guard
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.relative.clone(),
+                fs::read(root.join(&file.relative)).ok(),
+            )
+        })
+        .collect();
+    let refs: Vec<(&PathBuf, Option<&[u8]>)> = entries
+        .iter()
+        .map(|(relative, bytes)| (relative, bytes.as_deref()))
+        .collect();
+    let restore = restore_dir(root);
+    write_copies(&restore.join("after.tmp"), &restore.join("after"), &refs);
+}
+
+fn write_copies(tmp: &Path, folder: &Path, entries: &[(&PathBuf, Option<&[u8]>)]) {
+    let _ = fs::remove_dir_all(tmp);
+    let _ = fs::remove_dir_all(folder);
+    let _ = fs::create_dir_all(tmp);
+    let mut absent = Vec::new();
+    for (relative, bytes) in entries {
+        match bytes {
+            Some(bytes) => {
+                let path = tmp.join(relative);
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                attempt(
+                    &format!("Could not copy {}", path.display()),
+                    fs::write(&path, bytes),
+                );
+            }
+            None => absent.push(relative.to_string_lossy().into_owned()),
+        }
+    }
+    attempt(
+        &format!("Could not write {}", tmp.join(ABSENT_FILE).display()),
+        fs::write(tmp.join(ABSENT_FILE), absent.join("\n")),
+    );
+    attempt(
+        &format!("Could not store {}", folder.display()),
+        fs::rename(tmp, folder),
+    );
+}
+
+fn add_command(project: &Path) -> Cmd {
+    Cmd::Argv(vec![
+        "dotnet".to_string(),
+        "add".to_string(),
+        project.display().to_string(),
+        "package".to_string(),
+        "coverlet.collector".to_string(),
+    ])
+}
+
+fn restore_command(solution: &Path) -> Cmd {
+    Cmd::Argv(vec![
+        "dotnet".to_string(),
+        "restore".to_string(),
+        solution.display().to_string(),
+    ])
+}
+
+fn install_notice(project: &Path) -> String {
+    format!(
+        "Installing coverlet.collector in {} so dotnet test can write LCOV. The project files are restored before the test run.",
+        project.display()
+    )
+}
+
+fn add_warning(project: &Path, code: i32) -> String {
+    format!(
+        "coverlet.collector could not be added to {} (dotnet add package exit {code}). C# coverage will score 0%.",
+        project.display()
+    )
+}
+
+fn crapper_busy_warning(root: &Path, unit: &Path, pid: Option<libc::pid_t>) -> String {
+    format!(
+        "Another crapper run (process {}) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}.",
+        process_name(pid),
+        root.display(),
+        unit.display(),
+        restore_dir(root).display()
+    )
+}
+
+fn mutator_busy_warning(root: &Path, unit: &Path, pid: libc::pid_t) -> String {
+    format!(
+        "A mutator run (process {}) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}.",
+        pid,
+        root.display(),
+        unit.display(),
+        mutator_restore(root).display()
+    )
+}
+
+fn process_name(pid: Option<libc::pid_t>) -> String {
+    pid.map_or_else(|| "unknown".to_string(), |pid| pid.to_string())
+}
+
+fn restore_dir(root: &Path) -> PathBuf {
+    root.join("target").join(RESTORE)
+}
+
+fn mutator_restore(root: &Path) -> PathBuf {
+    root.join("target").join(MUTATOR_RESTORE)
+}
+
+fn tmp_restore(root: &Path, pid: libc::pid_t) -> PathBuf {
+    root.join("target").join(format!("{RESTORE}.tmp-{pid}"))
+}
+
+fn old_restore(root: &Path, pid: libc::pid_t) -> PathBuf {
+    root.join("target").join(format!("{RESTORE}.old-{pid}"))
+}
+
+fn kept_restore(root: &Path) -> PathBuf {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|span| span.as_secs())
+        .unwrap_or_default();
+    root.join("target")
+        .join(format!("{RESTORE}-kept-{seconds}"))
+}
+
+fn own_pid() -> libc::pid_t {
+    std::process::id() as libc::pid_t
+}
+
+/// The null signal 0 written without a literal: a `0` written here would give the
+/// mutation gate a `1` mutant, and `1` is SIGHUP (CR-43, EVIDENCE §45).
+fn live_process(pid: libc::pid_t) -> bool {
+    let result = unsafe { libc::kill(pid, libc::c_int::default()) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+fn read_pid(path: &Path) -> Option<libc::pid_t> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| parse_pid(&text))
+}
+
+/// A whole number above 0 that fits `libc::pid_t`; anything else counts as dead.
+fn parse_pid(text: &str) -> Option<libc::pid_t> {
+    let pid = text.trim().parse::<libc::pid_t>().ok()?;
+    (pid > 0).then_some(pid)
+}
+
+fn live_pid(folder: &Path, check: &mut dyn FnMut(libc::pid_t) -> bool) -> Option<libc::pid_t> {
+    let pid = read_pid(&folder.join(PID_FILE))?;
+    check(pid).then_some(pid)
+}
+
+fn recover_with(
+    root: &Path,
+    check: &mut dyn FnMut(libc::pid_t) -> bool,
+    notify: &mut dyn FnMut(&str),
+) {
+    let root = resolve(root);
+    let restore = restore_dir(&root);
+    if live_pid(&restore, check).is_some() {
+        delete_leftovers(&root, check);
+        return;
+    }
+    let before = restore.join("before");
+    if before.is_dir() {
+        recover_snapshot(&root, &restore, &before, notify);
+    } else {
+        delete_snapshot(&root);
+    }
+    delete_leftovers(&root, check);
+}
+
+fn recover_snapshot(root: &Path, restore: &Path, before: &Path, notify: &mut dyn FnMut(&str)) {
+    let after = restore.join("after");
+    let before_absent = absent_set(before);
+    let after_absent = absent_set(&after);
+    let after_present = after.is_dir();
+    let mut kept = Vec::new();
+    for relative in snapshot_names(before, &before_absent) {
+        let before_bytes = copy_at(before, &relative, &before_absent);
+        let current = fs::read(root.join(&relative)).ok();
+        if current == before_bytes {
+            continue;
+        }
+        if !after_present || current == copy_at(&after, &relative, &after_absent) {
+            restore_snapshot(root, &relative, before_bytes.as_deref(), notify);
+        } else {
+            kept.push(relative);
+        }
+    }
+    finish_recovery(root, restore, &kept, notify);
+}
+
+/// The copy of a snapshot file, or `None` when the folder records it as absent.
+fn copy_at(folder: &Path, relative: &Path, absent: &BTreeSet<PathBuf>) -> Option<Vec<u8>> {
+    if absent.contains(relative) {
+        return None;
+    }
+    fs::read(folder.join(relative)).ok()
+}
+
+fn snapshot_names(before: &Path, absent: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+    let mut names = absent.clone();
+    walk_files(before, before, &mut names);
+    names
+}
+
+fn walk_files(base: &Path, dir: &Path, found: &mut BTreeSet<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            walk_files(base, &path, found);
+        } else if path.file_name().and_then(OsStr::to_str) == Some(ABSENT_FILE) {
+            continue;
+        } else if let Ok(relative) = path.strip_prefix(base) {
+            found.insert(relative.to_path_buf());
+        }
+    }
+}
+
+fn absent_set(folder: &Path) -> BTreeSet<PathBuf> {
+    fs::read_to_string(folder.join(ABSENT_FILE))
+        .map(|text| {
+            text.lines()
+                .filter(|line| !line.is_empty())
+                .map(PathBuf::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn restore_snapshot(
+    root: &Path,
+    relative: &Path,
+    bytes: Option<&[u8]>,
+    notify: &mut dyn FnMut(&str),
+) {
+    let path = root.join(relative);
+    put_bytes(&path, bytes);
+    notify(&format!(
+        "Restored {} from an interrupted C# coverage run.",
+        path.display()
+    ));
+}
+
+fn restore_snapshot_file(root: &Path, file: &SnapshotFile) {
+    put_bytes(&root.join(&file.relative), file.before.as_deref());
+}
+
+fn put_bytes(path: &Path, bytes: Option<&[u8]>) {
+    match bytes {
+        Some(bytes) => {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            attempt(
+                &format!("Could not restore {}", path.display()),
+                fs::write(path, bytes),
+            );
+        }
+        None => remove_if_present(path),
+    }
+}
+
+fn remove_if_present(path: &Path) {
+    if path.is_file() {
+        attempt(
+            &format!("Could not remove {}", path.display()),
+            fs::remove_file(path),
+        );
+    }
+}
+
+fn finish_recovery(root: &Path, restore: &Path, kept: &[PathBuf], notify: &mut dyn FnMut(&str)) {
+    if kept.is_empty() {
+        delete_snapshot(root);
+        return;
+    }
+    let folder = kept_restore(root);
+    attempt(
+        &format!("Could not keep {}", folder.display()),
+        fs::rename(restore, &folder),
+    );
+    for relative in kept {
+        notify(&format!(
+            "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
+            root.join(relative).display(),
+            folder.display()
+        ));
+    }
+}
+
+/// Delete the snapshot folder through a `.old-<pid>` name, so that the snapshot name never
+/// names a half-deleted folder (CR-43).
+fn delete_snapshot(root: &Path) {
+    delete_snapshot_with(root, own_pid());
+}
+
+fn delete_snapshot_with(root: &Path, pid: libc::pid_t) {
+    let restore = restore_dir(root);
+    if !restore.exists() {
+        return;
+    }
+    let old = old_restore(root, pid);
+    delete_dir(&old);
+    if let Err(err) = fs::rename(&restore, &old) {
+        if err.kind() != io::ErrorKind::NotFound {
+            warn(&format!("Could not remove {}: {err}", restore.display()));
+        }
+        return;
+    }
+    delete_dir(&old);
+}
+
+fn delete_dir(path: &Path) {
+    if let Err(err) = fs::remove_dir_all(path) {
+        if err.kind() != io::ErrorKind::NotFound {
+            warn(&format!("Could not delete {}: {err}", path.display()));
+        }
+    }
+}
+
+/// The `.tmp-<n>` and `.old-<n>` folders of runs that are gone (CR-43).
+fn delete_leftovers(root: &Path, check: &mut dyn FnMut(libc::pid_t) -> bool) {
+    let Ok(entries) = fs::read_dir(root.join("target")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        match leftover_pid(&entry.file_name().to_string_lossy()) {
+            Leftover::Pid(pid) => {
+                if !check(pid) {
+                    delete_dir(&entry.path());
+                }
+            }
+            Leftover::Dead => delete_dir(&entry.path()),
+            Leftover::None => {}
+        }
+    }
+}
+
+enum Leftover {
+    None,
+    Dead,
+    Pid(libc::pid_t),
+}
+
+fn leftover_pid(name: &str) -> Leftover {
+    let rest = name
+        .strip_prefix(&format!("{RESTORE}.tmp-"))
+        .or_else(|| name.strip_prefix(&format!("{RESTORE}.old-")));
+    match rest {
+        Some(text) => parse_pid(text).map_or(Leftover::Dead, Leftover::Pid),
+        None => Leftover::None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,11 +938,106 @@ mod tests {
         files: &[PathBuf],
         exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
     ) -> (Result<(), String>, Vec<String>) {
+        cover_with_check(root, files, exec, &mut |_pid| false)
+    }
+
+    fn cover_with_check(
+        root: &Path,
+        files: &[PathBuf],
+        exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
+        check: &mut dyn FnMut(libc::pid_t) -> bool,
+    ) -> (Result<(), String>, Vec<String>) {
         let mut warnings = Vec::new();
-        let result = cover_csharp_with(root, files, exec, &mut |message| {
-            warnings.push(message.to_string());
-        });
+        let result = cover_csharp_with(
+            root,
+            files,
+            exec,
+            &mut |message| {
+                warnings.push(message.to_string());
+            },
+            check,
+        );
         (result, warnings)
+    }
+
+    fn recover_messages(root: &Path, check: &mut dyn FnMut(libc::pid_t) -> bool) -> Vec<String> {
+        let mut messages = Vec::new();
+        recover_with(root, check, &mut |message| {
+            messages.push(message.to_string())
+        });
+        messages
+    }
+
+    fn argv_of(cmd: &Cmd) -> Vec<String> {
+        match cmd {
+            Cmd::Argv(parts) => parts.clone(),
+            Cmd::Shell(text) => vec![text.clone()],
+        }
+    }
+
+    fn is_add(cmd: &Cmd) -> bool {
+        argv_of(cmd).get(1).map(String::as_str) == Some("add")
+    }
+
+    fn is_restore(cmd: &Cmd) -> bool {
+        argv_of(cmd).get(1).map(String::as_str) == Some("restore")
+    }
+
+    fn is_test(cmd: &Cmd) -> bool {
+        argv_of(cmd).get(1).map(String::as_str) == Some("test")
+    }
+
+    fn add_argv(project: &Path) -> Vec<String> {
+        [
+            "dotnet",
+            "add",
+            &project.display().to_string(),
+            "package",
+            "coverlet.collector",
+        ]
+        .iter()
+        .map(|part| (*part).to_string())
+        .collect()
+    }
+
+    fn test_project(root: &Path, relative: &str) -> PathBuf {
+        write(
+            root,
+            relative,
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.14.2\" />\n  </ItemGroup>\n</Project>\n",
+        )
+    }
+
+    fn mstest_project(root: &Path, relative: &str, sdk: &str) -> PathBuf {
+        write(
+            root,
+            relative,
+            &format!("<Project Sdk=\"{sdk}\">\n</Project>\n"),
+        )
+    }
+
+    fn append(path: &Path, extra: &str) {
+        let text = fs::read_to_string(path).unwrap();
+        fs::write(path, format!("{text}{extra}")).unwrap();
+    }
+
+    fn drop_final_newline(path: &Path) {
+        let text = fs::read_to_string(path).unwrap();
+        fs::write(path, text.trim_end_matches('\n')).unwrap();
+    }
+
+    fn dead(_pid: libc::pid_t) -> bool {
+        false
+    }
+
+    /// A left snapshot folder, with `before/`, as a killed run leaves it.
+    fn left_snapshot(root: &Path, pid: Option<&str>) -> PathBuf {
+        let folder = restore_dir(root);
+        fs::create_dir_all(folder.join("before")).unwrap();
+        if let Some(pid) = pid {
+            fs::write(folder.join(PID_FILE), pid).unwrap();
+        }
+        folder
     }
 
     // CR-42: a project with no solution has no unit, so nothing runs and the warning names
@@ -633,5 +1371,919 @@ mod tests {
         );
         assert!(!lcov(&root).exists());
         assert!(root.join("target/coverage/csharp").is_dir());
+    }
+
+    // CR-43: a project that names the collector in its file or in a
+    // Directory.Build.props gets no install, and the test run does not say --no-restore.
+    #[test]
+    fn cr_43_csharp_no_install_when_the_collector_is_present() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        write(
+            &root,
+            "tests/Demo.Tests/Demo.Tests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.14.2\" />\n    <PackageReference Include=\"coverlet.collector\" Version=\"10.1.1\" />\n  </ItemGroup>\n</Project>\n",
+        );
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, cwd| {
+            calls.push((cmd.clone(), cwd.to_path_buf()));
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert!(warnings.is_empty());
+        assert_eq!(calls.len(), 1);
+        assert!(is_test(&calls[0].0));
+        let argv = argv_of(&calls[0].0);
+        assert_eq!(argv[3], "--collect");
+        assert!(!argv.contains(&"--no-restore".to_string()));
+        assert!(!restore_dir(&root).exists());
+
+        fs::write(
+            root.join("tests/Demo.Tests/Demo.Tests.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.14.2\" />\n  </ItemGroup>\n</Project>\n",
+        )
+        .unwrap();
+        write(
+            &root,
+            "Directory.Build.props",
+            "<Project>\n  <ItemGroup>\n    <PackageReference Include=\"coverlet.collector\" Version=\"10.1.1\" />\n  </ItemGroup>\n</Project>\n",
+        );
+        let mut calls = Calls::new();
+        let (done, warnings) =
+            cover_with(&root, &[root.join("src/Demo/Board.cs")], &mut |cmd, cwd| {
+                calls.push((cmd.clone(), cwd.to_path_buf()));
+                write_report(
+                    &raw_of(cmd),
+                    "two",
+                    "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+                );
+                0
+            });
+        assert_eq!(done, Ok(()));
+        assert!(warnings.is_empty());
+        assert_eq!(calls.len(), 1);
+        assert!(is_test(&calls[0].0));
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: an MSTest.Sdk project is a test project with and without a version, so both
+    // get the add; a class library without a test marker gets none.
+    #[test]
+    fn cr_43_csharp_mstest_sdk_project_is_a_test_project() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let versioned = mstest_project(&root, "a/Versioned/Versioned.csproj", "MSTest.Sdk/3.6.4");
+        let plain = mstest_project(&root, "b/Plain/Plain.csproj", "MSTest.Sdk");
+        write(
+            &root,
+            "lib/Lib/Lib.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n",
+        );
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            calls.push((cmd.clone(), root.clone()));
+            if is_add(cmd) {
+                append(&PathBuf::from(&argv_of(cmd)[2]), "<!-- added -->\n");
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(argv_of(&calls[0].0), add_argv(&versioned));
+        assert_eq!(argv_of(&calls[1].0), add_argv(&plain));
+        assert!(calls
+            .iter()
+            .all(|(cmd, _)| !is_add(cmd)
+                || argv_of(cmd) != add_argv(&root.join("lib/Lib/Lib.csproj"))));
+    }
+
+    // CR-43: the add is announced, it takes no version, the project file is back before
+    // the test run, and the test run says --no-restore.
+    #[test]
+    fn cr_43_csharp_installs_the_collector_and_announces_it() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let original = fs::read(&project).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let raw = root.join("target/coverage/csharp/raw");
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            calls.push((cmd.clone(), root.clone()));
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            assert_eq!(fs::read(&project).unwrap(), original);
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            1
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(
+            warnings,
+            vec![
+                install_notice(&project),
+                format!(
+                    "C# coverage exited 1 in {}. C# coverage will score 0%.",
+                    root.display()
+                )
+            ]
+        );
+        assert_eq!(calls.len(), 3);
+        assert_eq!(argv_of(&calls[0].0), add_argv(&project));
+        assert_eq!(
+            argv_of(&calls[2].0),
+            vec![
+                "dotnet".to_string(),
+                "test".to_string(),
+                root.join("Demo.sln").display().to_string(),
+                "--no-restore".to_string(),
+                "--collect".to_string(),
+                "XPlat Code Coverage".to_string(),
+                "--results-directory".to_string(),
+                raw.display().to_string(),
+                "--".to_string(),
+                "DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov"
+                    .to_string(),
+            ]
+        );
+        assert_eq!(fs::read(&project).unwrap(), original);
+        assert!(!restore_dir(&root).exists());
+        assert!(root.join("target").is_dir());
+    }
+
+    // CR-43: the add, the restore, and the test run go in that order, and the file holds
+    // its first bytes when the test run starts.
+    #[test]
+    fn cr_43_csharp_runs_add_restore_put_back_then_test_without_restore() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let original = fs::read(&project).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut seen = Vec::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            let argv = argv_of(cmd);
+            seen.push(argv[1].clone());
+            match argv[1].as_str() {
+                "add" => {
+                    append(&project, "<!-- coverlet.collector -->\n");
+                    0
+                }
+                "restore" => 0,
+                _ => {
+                    assert_eq!(fs::read(&project).unwrap(), original);
+                    assert!(argv.contains(&"--no-restore".to_string()));
+                    write_report(
+                        &raw_of(cmd),
+                        "one",
+                        "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+                    );
+                    0
+                }
+            }
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert_eq!(seen, vec!["add", "restore", "test"]);
+        assert_eq!(fs::read(&project).unwrap(), original);
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: two test projects of one solution share one snapshot, which is written once
+    // before the first add and once after the second, and both files are back at the test.
+    #[test]
+    fn cr_43_csharp_two_test_projects_share_one_snapshot() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let first = test_project(&root, "a/ATests/ATests.csproj");
+        let second = test_project(&root, "b/BTests/BTests.csproj");
+        let props = write(
+            &root,
+            "Directory.Packages.props",
+            "<Project>\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n",
+        );
+        let first_original = fs::read(&first).unwrap();
+        let second_original = fs::read(&second).unwrap();
+        let props_original = fs::read(&props).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut adds = 0;
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                adds += 1;
+                let before = restore_dir(&root).join("before");
+                assert!(before.is_dir());
+                assert!(!restore_dir(&root).join("after").is_dir());
+                let snapshot = before.join("a/ATests/ATests.csproj");
+                assert_eq!(fs::read(&snapshot).unwrap(), first_original);
+                append(&first, "<!-- coverlet.collector -->\n");
+                append(&second, "<!-- coverlet.collector -->\n");
+                append(
+                    &props,
+                    "<PackageVersion Include=\"coverlet.collector\" />\n",
+                );
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            assert_eq!(fs::read(&first).unwrap(), first_original);
+            assert_eq!(fs::read(&second).unwrap(), second_original);
+            assert_eq!(fs::read(&props).unwrap(), props_original);
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings.len(), 2);
+        assert_eq!(adds, 2);
+        assert_eq!(fs::read(&first).unwrap(), first_original);
+        assert_eq!(fs::read(&second).unwrap(), second_original);
+        assert_eq!(fs::read(&props).unwrap(), props_original);
+    }
+
+    // CR-43: the snapshot reaches each Directory.Packages.props from the project folder up
+    // to the project root, and each one comes back.
+    #[test]
+    fn cr_43_csharp_snapshot_reaches_the_project_root() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "app/tests/Tests/Tests.csproj");
+        let upper = write(
+            &root,
+            "app/Directory.Packages.props",
+            "<Project>\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n",
+        );
+        let top = write(
+            &root,
+            "Directory.Packages.props",
+            "<Project>\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n",
+        );
+        let upper_original = fs::read(&upper).unwrap();
+        let top_original = fs::read(&top).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+                append(
+                    &upper,
+                    "<PackageVersion Include=\"coverlet.collector\" />\n",
+                );
+                append(&top, "<PackageVersion Include=\"coverlet.collector\" />\n");
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            assert_eq!(fs::read(&upper).unwrap(), upper_original);
+            assert_eq!(fs::read(&top).unwrap(), top_original);
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert_eq!(fs::read(&upper).unwrap(), upper_original);
+        assert_eq!(fs::read(&top).unwrap(), top_original);
+    }
+
+    // CR-43: the lock file beside the project file joins the snapshot, because the add
+    // rewrites it (EVIDENCE §14), and it comes back.
+    #[test]
+    fn cr_43_csharp_snapshot_holds_the_lock_file() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let lock = write(
+            &root,
+            "tests/Demo.Tests/packages.lock.json",
+            "{\"version\": 1}\n",
+        );
+        let original = fs::read(&lock).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+                fs::write(&lock, "{\"version\": 1, \"coverlet.collector\": {}}\n").unwrap();
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            assert_eq!(fs::read(&lock).unwrap(), original);
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert_eq!(fs::read(&lock).unwrap(), original);
+    }
+
+    // CR-43: the restore writes bytes, not XML, so it puts back the final newline that the
+    // add strips from Directory.Packages.props (EVIDENCE §4).
+    #[test]
+    fn cr_43_csharp_restore_keeps_the_final_newline() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let props = write(
+            &root,
+            "Directory.Packages.props",
+            "<Project>\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n",
+        );
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+                drop_final_newline(&props);
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            assert!(fs::read_to_string(&props)
+                .unwrap()
+                .ends_with("</Project>\n"));
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert!(fs::read_to_string(&props)
+            .unwrap()
+            .ends_with("</Project>\n"));
+    }
+
+    // CR-43: a failed add warns with the project and the exit code, restores the files, and
+    // runs no dotnet restore and no dotnet test.
+    #[test]
+    fn cr_43_csharp_failed_add_warns_and_skips() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let original = fs::read(&project).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            calls.push((cmd.clone(), root.clone()));
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+                return 1;
+            }
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(
+            warnings,
+            vec![
+                install_notice(&project),
+                format!(
+                    "coverlet.collector could not be added to {} (dotnet add package exit 1). C# coverage will score 0%.",
+                    project.display()
+                )
+            ]
+        );
+        assert_eq!(fs::read(&project).unwrap(), original);
+        assert_eq!(calls.len(), 1);
+        assert!(calls
+            .iter()
+            .all(|(cmd, _)| !is_restore(cmd) && !is_test(cmd)));
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: a failed dotnet restore puts the files back, gives the shared exit warning, and
+    // runs no dotnet test.
+    #[test]
+    fn cr_43_csharp_failed_restore_puts_back_and_warns() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let original = fs::read(&project).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            calls.push((cmd.clone(), root.clone()));
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+                return 0;
+            }
+            4
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(
+            warnings,
+            vec![
+                install_notice(&project),
+                format!(
+                    "C# coverage exited 4 in {}. C# coverage will score 0%.",
+                    root.display()
+                )
+            ]
+        );
+        assert_eq!(fs::read(&project).unwrap(), original);
+        assert!(calls.iter().all(|(cmd, _)| !is_test(cmd)));
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: a panic in the injected exec still runs the drop guard and puts the files back.
+    #[test]
+    fn cr_43_csharp_restores_on_a_panic() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let original = fs::read(&project).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            cover_with(&root, &[board], &mut |cmd, _: &Path| {
+                if is_add(cmd) {
+                    append(&project, "<!-- coverlet.collector -->\n");
+                    panic!("the add died");
+                }
+                0
+            })
+        }));
+        assert!(outcome.is_err());
+        assert_eq!(fs::read(&project).unwrap(), original);
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: another crapper run holds the own snapshot folder, so the claim fails, the temp
+    // folder goes, and the warning names the process and the folder.
+    #[test]
+    fn cr_43_csharp_install_skips_while_another_run_holds_the_snapshot() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let holder = restore_dir(&root);
+        fs::create_dir_all(&holder).unwrap();
+        fs::write(holder.join(PID_FILE), "1").unwrap();
+        let mut calls = Calls::new();
+        let mut checked = false;
+        let (done, warnings) = cover_with_check(
+            &root,
+            &[board],
+            &mut |cmd, _: &Path| {
+                calls.push((cmd.clone(), root.clone()));
+                0
+            },
+            &mut |_pid| {
+                checked = true;
+                true
+            },
+        );
+        assert_eq!(done, Ok(()));
+        assert!(calls.is_empty());
+        assert!(!checked);
+        assert_eq!(warnings, vec![crapper_busy_warning(&root, &root, Some(1))]);
+        assert_eq!(fs::read_to_string(holder.join(PID_FILE)).unwrap(), "1");
+        assert!(!tmp_restore(&root, own_pid()).exists());
+    }
+
+    // CR-43: a live mutator run holds its snapshot folder, so the own folder goes in the
+    // delete order, no add runs, and the warning names the mutator folder and its process.
+    // The check sees the own pid.txt first, which pins the order that keeps both tools safe.
+    #[test]
+    fn cr_43_csharp_install_backs_off_from_a_live_mutator_run() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mutator = mutator_restore(&root);
+        fs::create_dir_all(&mutator).unwrap();
+        fs::write(mutator.join(PID_FILE), "777").unwrap();
+        let own = own_pid();
+        let own_pid_text = own.to_string();
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with_check(
+            &root,
+            &[board],
+            &mut |cmd, _: &Path| {
+                calls.push((cmd.clone(), root.clone()));
+                0
+            },
+            &mut |pid| {
+                assert_eq!(
+                    fs::read_to_string(restore_dir(&root).join(PID_FILE)).unwrap(),
+                    own_pid_text
+                );
+                pid == 777
+            },
+        );
+        assert_eq!(done, Ok(()));
+        assert!(calls.is_empty());
+        assert_eq!(warnings, vec![mutator_busy_warning(&root, &root, 777)]);
+        assert!(!restore_dir(&root).exists());
+        let leftovers: Vec<String> = fs::read_dir(root.join("target"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(RESTORE))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    // CR-43: a dead mutator folder, or one with an empty pid.txt, does not stop the install,
+    // and no byte of it changes.
+    #[test]
+    fn cr_43_csharp_install_ignores_a_dead_mutator_folder() {
+        for pid in ["777", ""] {
+            let tmp = tempdir().unwrap();
+            let root = resolve(tmp.path());
+            write(&root, "Demo.sln", "");
+            let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+            let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+            let mutator = mutator_restore(&root);
+            fs::create_dir_all(mutator.join("before")).unwrap();
+            fs::write(mutator.join(PID_FILE), pid).unwrap();
+            fs::write(mutator.join("before/keep.txt"), "keep\n").unwrap();
+            let mutator_bytes = fs::read(mutator.join(PID_FILE)).unwrap();
+            let mut adds = 0;
+            let mut seen_pid = None;
+            let (done, warnings) = cover_with_check(
+                &root,
+                &[board],
+                &mut |cmd, _: &Path| {
+                    if is_add(cmd) {
+                        adds += 1;
+                        append(&project, "<!-- coverlet.collector -->\n");
+                        return 0;
+                    }
+                    if is_restore(cmd) {
+                        return 0;
+                    }
+                    write_report(
+                        &raw_of(cmd),
+                        "one",
+                        "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+                    );
+                    0
+                },
+                &mut |pid| {
+                    seen_pid = Some(pid);
+                    false
+                },
+            );
+            assert_eq!(done, Ok(()));
+            assert_eq!(warnings, vec![install_notice(&project)]);
+            assert_eq!(adds, 1);
+            assert_eq!(seen_pid, if pid.is_empty() { None } else { Some(777) });
+            assert_eq!(fs::read(mutator.join(PID_FILE)).unwrap(), mutator_bytes);
+            assert_eq!(
+                fs::read_to_string(mutator.join("before/keep.txt")).unwrap(),
+                "keep\n"
+            );
+        }
+    }
+
+    // CR-43: the next run restores a folder that a killed run left: both copies, a half
+    // written after/, the dead tmp and old folders, and its own pid folders are kept.
+    #[test]
+    fn cr_43_csharp_next_run_restores_a_left_snapshot() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let project = write(&root, "tests/T/T.csproj", "original");
+        let lock = root.join("tests/T/packages.lock.json");
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/tests/T/T.csproj", "original");
+        write(&folder, "after/tests/T/T.csproj", "edited");
+        write(&folder, "before/absent.txt", "tests/T/packages.lock.json");
+        write(&folder, "after/tests/T/packages.lock.json", "created");
+        fs::write(&project, "edited").unwrap();
+        fs::write(&lock, "created").unwrap();
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(
+            messages,
+            vec![
+                format!(
+                    "Restored {} from an interrupted C# coverage run.",
+                    project.display()
+                ),
+                format!(
+                    "Restored {} from an interrupted C# coverage run.",
+                    lock.display()
+                )
+            ]
+        );
+        assert_eq!(fs::read_to_string(&project).unwrap(), "original");
+        assert!(!lock.exists());
+        assert!(!restore_dir(&root).exists());
+
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/tests/T/T.csproj", "original");
+        write(&folder, "after.tmp/notes.txt", "half\n");
+        fs::write(&project, "edited").unwrap();
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                project.display()
+            )]
+        );
+        assert_eq!(fs::read_to_string(&project).unwrap(), "original");
+        assert!(!restore_dir(&root).exists());
+
+        let dead_tmp = tmp_restore(&root, 424242);
+        let dead_old = old_restore(&root, 424242);
+        let bad = root.join("target").join(format!("{RESTORE}.tmp-abc"));
+        for dir in [&dead_tmp, &dead_old, &bad] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("note.txt"), "left\n").unwrap();
+        }
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty());
+        assert!(!dead_tmp.exists());
+        assert!(!dead_old.exists());
+        assert!(!bad.exists());
+
+        let own = own_pid();
+        let own_tmp = tmp_restore(&root, own);
+        let own_old = old_restore(&root, own);
+        for dir in [&own_tmp, &own_old] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("note.txt"), "own\n").unwrap();
+        }
+        let messages = recover_messages(&root, &mut |pid| pid == own);
+        assert!(messages.is_empty());
+        assert!(own_tmp.exists());
+        assert!(own_old.exists());
+
+        write(&root, "Demo.sln", "");
+        let test = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with_check(
+            &root,
+            &[board],
+            &mut |cmd, _: &Path| {
+                if is_add(cmd) {
+                    append(&test, "<!-- coverlet.collector -->\n");
+                    return 0;
+                }
+                if is_restore(cmd) {
+                    return 0;
+                }
+                write_report(
+                    &raw_of(cmd),
+                    "one",
+                    "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+                );
+                0
+            },
+            &mut |pid| pid == own,
+        );
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&test)]);
+        let leftovers: Vec<String> = fs::read_dir(root.join("target"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(RESTORE))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    // CR-43: a file that the user changed after the killed run keeps its bytes, and the
+    // folder gets the -kept- name that the warning names.
+    #[test]
+    fn cr_43_csharp_left_snapshot_keeps_a_file_the_user_changed() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let project = write(&root, "tests/T/T.csproj", "user");
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/tests/T/T.csproj", "original");
+        write(&folder, "after/tests/T/T.csproj", "edited");
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(fs::read_to_string(&project).unwrap(), "user");
+        assert!(!restore_dir(&root).exists());
+        let kept: Vec<String> = fs::read_dir(root.join("target"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&format!("{RESTORE}-kept-")))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
+                project.display(),
+                root.join("target").join(&kept[0]).display()
+            )]
+        );
+    }
+
+    // CR-43: a half restored folder counts a file that equals its before copy as restored,
+    // with no message, and restores the file that equals its after copy.
+    #[test]
+    fn cr_43_csharp_half_restored_files_count_as_restored() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let project = write(&root, "tests/T/T.csproj", "original");
+        let props = write(&root, "Directory.Packages.props", "original");
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/tests/T/T.csproj", "original");
+        write(&folder, "after/tests/T/T.csproj", "edited");
+        write(&folder, "before/Directory.Packages.props", "original");
+        write(&folder, "after/Directory.Packages.props", "edited");
+        fs::write(&props, "edited").unwrap();
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                props.display()
+            )]
+        );
+        assert_eq!(fs::read_to_string(&project).unwrap(), "original");
+        assert_eq!(fs::read_to_string(&props).unwrap(), "original");
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: an empty pid.txt, a bad one, 0, -1, and none at all count as dead with no call
+    // to the live check, and recovery restores the files and deletes the folder.
+    #[test]
+    fn cr_43_csharp_empty_pid_file_counts_as_dead() {
+        for pid in [Some(""), Some("abc"), Some("0"), Some("-1"), None] {
+            let tmp = tempdir().unwrap();
+            let root = resolve(tmp.path());
+            let project = write(&root, "tests/T/T.csproj", "edited");
+            let folder = left_snapshot(&root, pid);
+            write(&folder, "before/tests/T/T.csproj", "original");
+            write(&folder, "after/tests/T/T.csproj", "edited");
+            let mut calls = 0;
+            let messages = recover_messages(&root, &mut |_| {
+                calls += 1;
+                true
+            });
+            assert_eq!(calls, 0, "pid {pid:?}");
+            assert_eq!(
+                messages,
+                vec![format!(
+                    "Restored {} from an interrupted C# coverage run.",
+                    project.display()
+                )]
+            );
+            assert_eq!(fs::read_to_string(&project).unwrap(), "original");
+            assert!(!restore_dir(&root).exists());
+        }
+    }
+
+    // CR-43: a live run keeps its files and its folder, and recovery prints nothing.
+    #[test]
+    fn cr_43_csharp_recovery_skips_a_live_run() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let project = write(&root, "tests/T/T.csproj", "edited");
+        let folder = left_snapshot(&root, Some("1"));
+        write(&folder, "before/tests/T/T.csproj", "original");
+        write(&folder, "after/tests/T/T.csproj", "edited");
+        let mut seen = Vec::new();
+        let messages = recover_messages(&root, &mut |pid| {
+            seen.push(pid);
+            true
+        });
+        assert!(messages.is_empty());
+        assert_eq!(seen, vec![1]);
+        assert_eq!(fs::read_to_string(&project).unwrap(), "edited");
+        assert!(restore_dir(&root).exists());
+    }
+
+    // CR-43: recovery never reads, restores, renames, or deletes the mutator folder or its
+    // tmp and old folders.
+    #[test]
+    fn cr_43_csharp_recovery_never_touches_the_mutator_folder() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "tests/T/T.csproj", "original");
+        let mutator = mutator_restore(&root);
+        write(&mutator, "pid.txt", "999");
+        write(&mutator, "before/tests/T/T.csproj", "original");
+        write(&mutator, "after/tests/T/T.csproj", "edited");
+        let mutator_tmp = root
+            .join("target")
+            .join(format!("{MUTATOR_RESTORE}.tmp-999"));
+        let mutator_old = root
+            .join("target")
+            .join(format!("{MUTATOR_RESTORE}.old-999"));
+        for dir in [&mutator_tmp, &mutator_old] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("note.txt"), "keep\n").unwrap();
+        }
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty());
+        for (path, expected) in [
+            (mutator.join(PID_FILE), "999"),
+            (mutator.join("before/tests/T/T.csproj"), "original"),
+            (mutator.join("after/tests/T/T.csproj"), "edited"),
+            (mutator_tmp.join("note.txt"), "keep\n"),
+            (mutator_old.join("note.txt"), "keep\n"),
+        ] {
+            assert_eq!(fs::read_to_string(path).unwrap(), expected);
+        }
+    }
+
+    // CR-43: the real check calls this process alive.
+    #[test]
+    fn cr_43_csharp_live_check_finds_this_process() {
+        assert!(live_process(own_pid()));
+    }
+
+    // CR-43: an ended child that its parent has waited for is dead (EVIDENCE §44).
+    #[test]
+    fn cr_43_csharp_live_check_calls_an_ended_child_dead() {
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("exit 0")
+            .spawn()
+            .unwrap();
+        let pid = child.id() as libc::pid_t;
+        child.wait().unwrap();
+        assert!(!live_process(pid));
+    }
+
+    // CR-43: EPERM means that the process exists (EVIDENCE §44).
+    #[test]
+    fn cr_43_csharp_live_check_counts_eperm_as_alive() {
+        let result = unsafe { libc::kill(1, libc::c_int::default()) };
+        let error = std::io::Error::last_os_error().raw_os_error();
+        if result != -1 || error != Some(libc::EPERM) {
+            eprintln!("skipping: PID 1 does not give EPERM here");
+            return;
+        }
+        assert!(live_process(1));
+    }
+
+    // CR-43: every run recovers a left folder at its start, also a run with no coverage.
+    #[test]
+    fn cr_43_csharp_runs_recovery_at_the_start_of_every_run() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let app = write(&root, "app.py", "def run():\n    return 1\n");
+        let folder = left_snapshot(&root, Some(""));
+        write(&folder, "before/app.py", "def run():\n    return 1\n");
+        write(&folder, "after/app.py", "def run():\n    return 2\n");
+        fs::write(&app, "def run():\n    return 2\n").unwrap();
+        let code = crate::cli::run(&[
+            "--no-coverage".to_string(),
+            "--root".to_string(),
+            root.display().to_string(),
+        ]);
+        assert_eq!(code, 0);
+        assert_eq!(
+            fs::read_to_string(&app).unwrap(),
+            "def run():\n    return 1\n"
+        );
+        assert!(!restore_dir(&root).exists());
     }
 }

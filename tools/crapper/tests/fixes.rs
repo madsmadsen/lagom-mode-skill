@@ -530,3 +530,58 @@ fn cr_41_csharp_nested_functions() {
             && namespace_and_cc(out, "Board..ctor.Check") == Some(("Demo", "1"))
     });
 }
+
+const CSHARP_INSTALL_FILES: &[&str] = &[
+    "tests/Demo.Tests/Demo.Tests.csproj",
+    "Directory.Packages.props",
+];
+
+fn csharp_install_bytes(project: &Path) -> Vec<Vec<u8>> {
+    CSHARP_INSTALL_FILES
+        .iter()
+        .map(|name| fs::read(project.join(name)).expect("read project file"))
+        .collect()
+}
+
+/// Run the fixture and assert that the project files are back at the bytes of the fixture.
+fn assert_csharp_install_keeps_the_project_files(fixture: &str) {
+    let run = run_table(fixture);
+    let temp = tempfile::tempdir().expect("tempdir");
+    let project = temp.path().join("project");
+    copy_dir(&parity_dir().join("fixtures").join(fixture), &project);
+    setup(&strings(&run, "setup"), &project);
+    let before = csharp_install_bytes(&project);
+    let done = Command::new(env!("CARGO_BIN_EXE_crapper"))
+        .args(strings(&run, "args"))
+        .current_dir(&project)
+        .env("PATH", stubbed_path(&project))
+        .output()
+        .expect("crapper runs");
+    let outcome = Outcome {
+        code: done.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&done.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&done.stderr).into_owned(),
+    };
+    assert!(
+        has_coverage(&outcome, "Add", "100.0%"),
+        "{fixture}: coverage run failed:\n{}\n{}",
+        outcome.stdout,
+        outcome.stderr
+    );
+    assert_eq!(
+        csharp_install_bytes(&project),
+        before,
+        "{fixture}: the project files changed"
+    );
+}
+
+// fix: csharp-collector-install (CR-43, AC-55). The port adds the collector through the stub,
+// restores the project file and Directory.Packages.props byte for byte, and the test run sees
+// them back, so Add is covered. The recorded original reads no C#.
+#[test]
+fn cr_43_csharp_collector_install() {
+    check("csharp-collector-install", |out| {
+        has_coverage(out, "Add", "100.0%")
+    });
+    assert_csharp_install_keeps_the_project_files("csharp-collector-install");
+}

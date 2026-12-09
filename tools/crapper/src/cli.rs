@@ -22,7 +22,9 @@ use crate::metrics::write_metrics;
 use crate::model::Entry;
 use crate::pynum::{python_float, python_int};
 use crate::report::format_report;
-use crate::runners::{run_coverage, run_coverage_only_command, CoverageError, COMMAND_FAILED_CODE};
+use crate::runners::{
+    recover_csharp, run_coverage, run_coverage_only_command, CoverageError, COMMAND_FAILED_CODE,
+};
 
 /// Full `--help` text. Its skipped-directory and test-pattern lists come from `discover`.
 fn help_text() -> String {
@@ -607,10 +609,11 @@ fn coverage_only(options: &Options) -> i32 {
 }
 
 fn analyze(options: &Options) -> i32 {
+    let root = resolve(&options.project_root);
+    recover_csharp(&root);
     if options.coverage_only {
         return coverage_only(options);
     }
-    let root = resolve(&options.project_root);
     match scored_entries(options, &root) {
         Ok(Some(entries)) => report(options, &root, &entries),
         Ok(None) => 0,

@@ -743,3 +743,14 @@ setup = ["mv src/Demo/Board.cs.txt src/Demo/Board.cs"]
 requires = []
 covers = []
 fix = "csharp-coverage"
+
+# CR-43: install the coverlet collector for one short window and restore the project files
+[[run]]
+id = "fix-csharp-collector-install"
+fixture = "csharp-collector-install"
+args = []
+# The fixture keeps its C# source as Board.cs.txt, so the quality gates do not score it as source of the port.
+setup = ["mv src/Demo/Board.cs.txt src/Demo/Board.cs"]
+requires = []
+covers = []
+fix = "csharp-collector-install"

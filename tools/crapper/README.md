@@ -39,6 +39,12 @@ C# follows the TypeScript rules of the port (CR-40, CR-41). A method, a construc
 
 C# coverage runs `dotnet test <solution> --collect "XPlat Code Coverage"` with the coverlet collector once for each folder that holds one `.sln` or `.slnx` file, and merges the report of each test project into `target/coverage/csharp/lcov.info` (CR-42). A folder with no solution file, or with two or more, gets no default C# coverage. Pass `--coverage-command` for it.
 
+C# installs `coverlet.collector` in each test project that lacks it (CR-43). The port runs `dotnet add <project> package coverlet.collector` and `dotnet restore <solution>` with the edit in place, puts the project files back byte for byte, and runs `dotnet test <solution> --no-restore`. The window spans a network restore, so `<root>/target/.crapper-csharp-restore/` holds `pid.txt` and the bytes of each changed file in its `before/` and `after/` copies. A drop guard restores the files, and the next crapper run recovers a folder that a killed run left.
+
+If the warning "Another crapper run (process <pid>) is changing the C# project files" repeats and no other crapper run is active, first run `ps -p <pid>` with the process ID from the warning. Restore the files by hand only when that command prints no process. When it prints a process that is not crapper, the process ID now belongs to another program: wait until that process ends, and the next crapper run restores the files. To restore by hand, copy each file in `<root>/target/.crapper-csharp-restore/before/` back to the same path below `<root>`, delete each file that `before/absent.txt` lists, and then delete `<root>/target/.crapper-csharp-restore/`. If the folder has no `before/`, no file changed, so delete only the folder. If the warning "A mutator run (process <pid>) is changing the C# project files" repeats, see the mutator README for `<root>/target/.mutator-csharp-restore/`.
+
+Only the next crapper run restores a folder that a killed crapper run left.
+
 ## Parity with the original
 
 `parity/` holds the pin (`upstream.toml`), the fixtures, the runner (`run.py`), the recorded output of the original, and the list of approved differences (`fixes.toml`).
@@ -61,5 +67,6 @@ The approved differences from the original are listed in `parity/fixes.toml`. Ea
 - CR-34: In Clojure, a function in a hidden form of a `defn` is not an entry. A hidden form is the form after a quote or a syntax quote, a `(quote ...)` list, a `(comment ...)` list, and a form that `#_` discards. The hidden form still counts for the complexity of the `defn` around it. `mutator` and `dryer` follow the same rule. This entry waits for approval in `parity/fixes.toml`.
 - CR-40 and CR-41: C# files are scored with the TypeScript rules of the port. A local function and a bound lambda inside an entry are their own entries, for example `Board.Total.add`. The original reads no C#. These entries wait for approval in `parity/fixes.toml`.
 - CR-42: C# coverage runs `dotnet test` with the coverlet collector and merges the LCOV reports of the test projects of one solution. The original runs no C# coverage. This entry waits for approval in `parity/fixes.toml`.
+- CR-43: C# installs the coverlet collector in a test project that lacks it, restores the project files from a snapshot, and recovers the snapshot after a kill. The original runs no C# coverage. This entry waits for approval in `parity/fixes.toml`.
 
 The naming corpus (CR-35) is the set of sources and expected rows in `tests/naming/` that `crapper` and `mutator` both check, so `crapper --lines` and `mutator --lines` name the same function. `mutator` keeps a copy of the same files. `NAMING_REGENERATE=1 cargo test --test naming_parity` makes the rows from the scanner of `crapper`, and `ci/naming-corpus.sh check|sync` compares or copies the two copies.
