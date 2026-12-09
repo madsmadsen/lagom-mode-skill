@@ -138,30 +138,63 @@ fn cover_unit_with(
         ));
         return Ok(());
     }
-    let raw = report_dir.join("raw");
-    let no_restore = match install_collector(root, unit, solution, exec, notify, check) {
+    run_unit(
+        UnitRun {
+            root,
+            unit,
+            solution,
+            report: &report,
+            report_dir: &report_dir,
+        },
+        exec,
+        notify,
+        check,
+    );
+    Ok(())
+}
+
+/// One solution of one unit, with the report paths of the run.
+struct UnitRun<'a> {
+    root: &'a Path,
+    unit: &'a Path,
+    solution: &'a Path,
+    report: &'a Path,
+    report_dir: &'a Path,
+}
+
+/// Install the collector when the unit needs it, run `dotnet test`, and merge the reports.
+fn run_unit(
+    run: UnitRun<'_>,
+    exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
+    notify: &mut dyn FnMut(&str),
+    check: &mut dyn FnMut(libc::pid_t) -> bool,
+) {
+    let raw = run.report_dir.join("raw");
+    let installed = match install_collector(run.root, run.unit, run.solution, exec, notify, check) {
         Install::None => false,
-        Install::Skipped => return Ok(()),
+        Install::Skipped => return,
         Install::Ready(mut guard) => {
             guard.restore();
             true
         }
     };
-    let code = exec(&dotnet_test_command(solution, &raw, no_restore), unit);
-    if let Some(message) = exit_warning("C#", code, Some(unit)) {
+    let code = exec(
+        &dotnet_test_command(run.solution, &raw, installed),
+        run.unit,
+    );
+    if let Some(message) = exit_warning("C#", code, Some(run.unit)) {
         notify(&message);
     }
     let reports = coverage_info_files(&raw);
     if reports.is_empty() {
         notify(&format!(
             "dotnet test wrote no coverage.info for {}. C# coverage will score 0%.",
-            unit.display()
+            run.unit.display()
         ));
     } else {
-        write_merged(&reports, &report);
+        write_merged(&reports, run.report);
     }
     clean_dir(&raw);
-    Ok(())
 }
 
 fn dotnet_test_command(solution: &Path, raw: &Path, no_restore: bool) -> Cmd {
@@ -1575,6 +1608,34 @@ mod tests {
         assert_eq!(seen, vec!["add", "restore", "test"]);
         assert_eq!(fs::read(&project).unwrap(), original);
         assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: a test run after an install that writes no coverage.info warns and writes no report.
+    #[test]
+    fn cr_43_csharp_install_without_a_report_warns() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+            }
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(
+            warnings,
+            vec![
+                install_notice(&project),
+                format!(
+                    "dotnet test wrote no coverage.info for {}. C# coverage will score 0%.",
+                    root.display()
+                )
+            ]
+        );
+        assert!(!lcov(&root).exists());
     }
 
     // CR-43: two test projects of one solution share one snapshot, which is written once
