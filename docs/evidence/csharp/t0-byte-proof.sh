@@ -4,10 +4,13 @@
 # It runs the release binary of the base commit and the release binary of the working tree on:
 #   - each run of tools/crapper/parity/coverage.toml whose `requires` list is empty,
 #   - a copy of the whole tools/ tree,
-#   - an error corpus: three copies of one fixture source for each of the six grammars, with a
-#     missing closing brace or bracket, an unclosed string, and a stray token in a function.
+#   - an error corpus: three copies of one source for each tree-sitter grammar of crapper
+#     (Java, Go, Python, Rust, TypeScript, TSX, and JavaScript), with a missing closing brace or
+#     bracket, an unclosed string, and a stray token in a function. Clojure has no tree-sitter
+#     grammar, so it is not in the corpus.
 # It keeps each stdout, stderr, exit code, and .metrics/crap.edn, and it compares each pair with
-# cmp, byte for byte. It prints one line for each case.
+# cmp, byte for byte. It prints one line for each case. A difference, or a case that only one
+# phase recorded, makes the `after` phase exit with status 1.
 #
 # Usage: docs/evidence/csharp/t0-byte-proof.sh [all|before|after] [work root]
 #   before   build the base binary and record its outputs
@@ -48,17 +51,33 @@ GIT_ENV = {
     "GIT_COMMITTER_NAME": "parity", "GIT_COMMITTER_EMAIL": "parity@example.invalid",
     "GIT_AUTHOR_DATE": "2000-01-01T00:00:00+0000", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00+0000",
 }
+INLINE = {
+    "tsx": """\
+export function Badge(props: { label: string }) {
+  return <span className="badge">{props.label}</span>;
+}
+
+export function Count({ n }: { n: number }) {
+  if (n > 10) {
+    return <b>{n}</b>;
+  }
+  return <i>{n}</i>;
+}
+""",
+}
 CORPUS = {
     "python": ("python/src/pricing.py", "py", ")"),
     "java": ("java/src/main/java/demo/pkg/Board.java", "java", "}"),
     "go": ("go/calc/calc.go", "go", "}"),
     "typescript": ("typescript/src/api/users.ts", "ts", "}"),
+    "tsx": (None, "tsx", "}"),
+    "javascript": ("javascript/src/a.js", "js", "}"),
     "rust": ("rust/src/lib.rs", "rs", "}"),
-    "clojure": ("clojure/src/demo/core.clj", "clj", ")"),
 }
 STRAY = {
-    "py": r"^def ", "clj": r"^\(defn ", "java": r"^\s*public .*\)\s*\{",
-    "go": r"^func ", "ts": r"^export function ", "rs": r"^pub fn ",
+    "py": r"^def ", "java": r"^\s*public .*\)\s*\{",
+    "go": r"^func ", "ts": r"^export function ", "tsx": r"^export function ",
+    "js": r"^export function ", "rs": r"^pub fn ",
 }
 
 def setup(commands, project):
@@ -102,7 +121,7 @@ def corpus():
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
     for grammar, (rel, ext, close) in CORPUS.items():
-        text = (base / rel).read_text(encoding="utf-8")
+        text = INLINE[grammar] if rel is None else (base / rel).read_text(encoding="utf-8")
         cut = text.rfind(close)
         assert cut >= 0, (grammar, close)
         cases = {
@@ -157,10 +176,17 @@ if phase == "after":
             return False
         return not left.is_file() or subprocess.run(["cmp", "-s", str(left), str(right)]).returncode == 0
     before_dir = work / "out" / "before"
-    for case in sorted(out.iterdir()):
-        old = before_dir / case.name
-        ok = old.is_dir() and same(old / "exit", case / "exit") and same(old / "stdout", case / "stdout") and same(old / "crap.edn", case / "crap.edn") and same(old / "crap.edn.absent", case / "crap.edn.absent")
-        print(f"case {case.name}: {'same' if ok else 'DIFFERS'}")
+    old_names = {path.name for path in before_dir.iterdir()} if before_dir.is_dir() else set()
+    new_names = {path.name for path in out.iterdir()}
+    differed = 0
+    for name in sorted(old_names | new_names):
+        old, case = before_dir / name, out / name
+        ok = old.is_dir() and case.is_dir() and same(old / "exit", case / "exit") and same(old / "stdout", case / "stdout") and same(old / "crap.edn", case / "crap.edn") and same(old / "crap.edn.absent", case / "crap.edn.absent")
+        differed += 0 if ok else 1
+        print(f"case {name}: {'same' if ok else 'DIFFERS'}")
+    print(f"result: {len(old_names | new_names)} cases, {differed} differ")
+    if differed:
+        raise SystemExit(1)
 PY
 }
 
