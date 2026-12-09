@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -338,17 +337,15 @@ struct SnapshotFile {
 /// snapshot folder. It runs on a normal end, on an early return, and on a panic (CR-43).
 struct Guard {
     root: PathBuf,
-    files: Vec<SnapshotFile>,
-    done: bool,
+    files: Option<Vec<SnapshotFile>>,
 }
 
 impl Guard {
     fn restore(&mut self) {
-        if self.done {
+        let Some(files) = self.files.take() else {
             return;
-        }
-        self.done = true;
-        for file in &self.files {
+        };
+        for file in &files {
             restore_snapshot_file(&self.root, file);
         }
         delete_snapshot(&self.root);
@@ -384,8 +381,7 @@ fn install_collector(
     }
     let mut guard = Guard {
         root: root.to_path_buf(),
-        files,
-        done: false,
+        files: Some(files),
     };
     write_before(&guard);
     for project in &projects {
@@ -555,6 +551,8 @@ fn claim(root: &Path, unit: &Path, notify: &mut dyn FnMut(&str)) -> bool {
 fn write_before(guard: &Guard) {
     let entries: Vec<(&PathBuf, Option<&[u8]>)> = guard
         .files
+        .as_deref()
+        .unwrap_or_default()
         .iter()
         .map(|file| (&file.relative, file.before.as_deref()))
         .collect();
@@ -569,6 +567,8 @@ fn write_before(guard: &Guard) {
 fn write_after(root: &Path, guard: &Guard) {
     let entries: Vec<(PathBuf, Option<Vec<u8>>)> = guard
         .files
+        .as_deref()
+        .unwrap_or_default()
         .iter()
         .map(|file| {
             (
@@ -875,26 +875,17 @@ fn delete_snapshot(root: &Path) {
 
 fn delete_snapshot_with(root: &Path, pid: libc::pid_t) {
     let restore = restore_dir(root);
-    if !restore.exists() {
-        return;
-    }
-    let old = old_restore(root, pid);
-    delete_dir(&old);
-    if let Err(err) = fs::rename(&restore, &old) {
-        if err.kind() != io::ErrorKind::NotFound {
-            warn(&format!("Could not remove {}: {err}", restore.display()));
+    if restore.exists() {
+        let old = old_restore(root, pid);
+        delete_dir(&old);
+        if fs::rename(&restore, &old).is_ok() {
+            delete_dir(&old);
         }
-        return;
     }
-    delete_dir(&old);
 }
 
 fn delete_dir(path: &Path) {
-    if let Err(err) = fs::remove_dir_all(path) {
-        if err.kind() != io::ErrorKind::NotFound {
-            warn(&format!("Could not delete {}: {err}", path.display()));
-        }
-    }
+    let _ = fs::remove_dir_all(path);
 }
 
 /// The `.tmp-<n>` and `.old-<n>` folders of runs that are gone (CR-43).
@@ -1480,6 +1471,11 @@ mod tests {
             "lib/Lib/Lib.csproj",
             "<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n",
         );
+        for folder in ["bin/BinTests", "obj/ObjTests", "target/TargetTests"] {
+            test_project(&root, &format!("{folder}/Tests.csproj"));
+        }
+        fs::create_dir_all(root.join("broken")).unwrap();
+        std::os::unix::fs::symlink("missing.csproj", root.join("broken/Broken.csproj")).unwrap();
         let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
         let mut calls = Calls::new();
         let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
@@ -1500,12 +1496,12 @@ mod tests {
         });
         assert_eq!(done, Ok(()));
         assert_eq!(warnings.len(), 2);
-        assert_eq!(argv_of(&calls[0].0), add_argv(&versioned));
-        assert_eq!(argv_of(&calls[1].0), add_argv(&plain));
-        assert!(calls
+        let added: Vec<Vec<String>> = calls
             .iter()
-            .all(|(cmd, _)| !is_add(cmd)
-                || argv_of(cmd) != add_argv(&root.join("lib/Lib/Lib.csproj"))));
+            .filter(|(cmd, _)| is_add(cmd))
+            .map(|(cmd, _)| argv_of(cmd))
+            .collect();
+        assert_eq!(added, vec![add_argv(&versioned), add_argv(&plain)]);
     }
 
     // CR-43: the add is announced, it takes no version, the project file is back before
