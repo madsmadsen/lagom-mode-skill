@@ -501,3 +501,25 @@ fn fix_coverage_report_reads_the_named_report() {
         out.code == 0 && row_of(out, "discount").is_some()
     });
 }
+// fix: csharp-language (CR-40, AC-52). The port reads C# with the TypeScript rules, so the
+// fixture reports the language csharp and the entry Choose. The recorded original reads no C#.
+#[test]
+fn cr_40_csharp_language() {
+    check("csharp-language", |out| {
+        out.code == 0
+            && out.stdout.contains("Languages: csharp")
+            && namespace_and_cc(out, "Choose") == Some(("Demo.Board", "6"))
+    });
+}
+
+// fix: csharp-nested-functions (CR-41, AC-53). A local function and a bound lambda inside an
+// entry are their own rows, and their decisions leave the enclosing entry.
+#[test]
+fn cr_41_csharp_nested_functions() {
+    check("csharp-nested-functions", |out| {
+        out.code == 0
+            && namespace_and_cc(out, "Total") == Some(("Demo.Board", "1"))
+            && namespace_and_cc(out, "Board.Total.add") == Some(("Demo", "2"))
+            && namespace_and_cc(out, "Board..ctor.Check") == Some(("Demo", "1"))
+    });
+}

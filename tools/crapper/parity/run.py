@@ -316,7 +316,8 @@ def run_setup(commands: list[str], project: Path) -> None:
 GO_TEST_TIME = re.compile(rb"(\t)\d+\.\d+s(\t)")
 # Help blocks that only the port has. The comparison leaves them out: the original
 # has no --lines option (CR-26), no --coverage-only option (CR-37), no
-# --coverage-report option (CR-38), and does not document its exit codes (CR-3, CR-13).
+# --coverage-report option (CR-38), does not document its exit codes (CR-3, CR-13),
+# and reads no C# (CR-40).
 PORT_ONLY_HELP = (
     b"  --lines <n,n,...>             Score only the functions that contain one of\n"
     b"                                these source lines. The report, the snapshot,\n"
@@ -328,6 +329,10 @@ PORT_ONLY_HELP = (
     b"                                the type: lcov.info, coverage.out, jacoco.xml.\n",
     b"Exit codes:\n  0  success\n  1  usage error or another failure\n"
     b"  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n\n",
+    b"C# (.cs) uses the TypeScript rules. It skips .cs files below a folder named\n"
+    b"obj, and test files named *Tests.cs or *Test.cs or below a *.Tests or *.Test\n"
+    b"folder.\n",
+    b"  C#           Ns.Type, and the method name\n",
 )
 
 

@@ -5,6 +5,7 @@
 // upstream-path: src/crapper/languages/__init__.py
 
 pub mod clojure;
+pub mod csharp;
 pub mod golang;
 pub mod java;
 pub mod python;
@@ -23,6 +24,7 @@ pub fn functions_in_file(
 ) -> Vec<Function> {
     match language {
         "clojure" => clojure::functions_in_source(source, path, project_root),
+        "csharp" => csharp::functions_in_source(source, path, project_root),
         "java" => java::functions_in_source(source, path, project_root),
         "go" => golang::functions_in_source(source, path, project_root),
         "typescript" => typescript::functions_in_source(source, path, project_root),

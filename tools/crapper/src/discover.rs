@@ -29,6 +29,7 @@ const EXTENSIONS: &[(&str, &str)] = &[
     (".cjs", "typescript"),
     (".rs", "rust"),
     (".py", "python"),
+    (".cs", "csharp"),
 ];
 
 pub const SKIP_DIRS: &[&str] = &[
@@ -102,7 +103,25 @@ pub fn language_of(path: &Path) -> Option<&'static str> {
 }
 
 pub fn is_test_file(path: &Path) -> bool {
-    is_test_name(&file_name(path)) || in_test_dir(path)
+    is_test_name(&file_name(path)) || in_test_dir(path) || is_csharp_test_file(path)
+}
+
+/// A `.cs` file is a test file when its name ends in `Tests.cs` or `Test.cs`, or when a
+/// path part ends in `.Tests` or `.Test`. No other file kind reads this rule.
+fn is_csharp_test_file(path: &Path) -> bool {
+    if language_of(path) != Some("csharp") {
+        return false;
+    }
+    let name = file_name(path);
+    if name.ends_with("Tests.cs") || name.ends_with("Test.cs") {
+        return true;
+    }
+    path.components().any(|part| match part {
+        Component::Normal(name) => name
+            .to_str()
+            .is_some_and(|name| name.ends_with(".Tests") || name.ends_with(".Test")),
+        _ => false,
+    })
 }
 
 fn is_test_name(name: &str) -> bool {
@@ -136,14 +155,18 @@ pub fn resolve(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn collect_source(path: PathBuf, found: &mut Vec<PathBuf>) {
+fn collect_source(path: PathBuf, found: &mut Vec<PathBuf>, below_obj: bool) {
+    if language_of(&path) == Some("csharp") && below_obj {
+        return;
+    }
     if language_of(&path).is_some() && !is_test_file(&path) {
         found.push(path);
     }
 }
 
 /// Mirrors `os.walk` with `followlinks=False`: a symlink to a directory is listed but never entered.
-fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>) {
+/// `below_obj` says whether a folder named `obj` stands between the walk root and `dir`.
+fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>, below_obj: bool) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -154,10 +177,12 @@ fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>) {
         };
         if kind.is_dir() {
             if !is_pruned_dir(&entry.file_name()) {
-                walk_dir(&path, found);
+                let child_obj =
+                    below_obj || entry.file_name().to_str().is_some_and(|name| name == "obj");
+                walk_dir(&path, found, child_obj);
             }
         } else if !(kind.is_symlink() && path.is_dir()) {
-            collect_source(path, found);
+            collect_source(path, found, below_obj);
         }
     }
 }
@@ -167,7 +192,7 @@ fn walk(root: &Path) -> Vec<PathBuf> {
         Ok(meta) if meta.is_file() => vec![root.to_path_buf()],
         Ok(meta) if meta.is_dir() => {
             let mut found = Vec::new();
-            walk_dir(root, &mut found);
+            walk_dir(root, &mut found, false);
             found
         }
         _ => Vec::new(),
@@ -399,5 +424,74 @@ mod tests {
             iter_source_files(&roots),
             vec![canonical(root, "src/app.py")]
         );
+    }
+
+    // CR-40, R85, D14
+    #[test]
+    fn cr_40_csharp_obj_is_skipped() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let files = [
+            "src/Demo/Board.cs",
+            "src/Demo/obj/Demo.AssemblyInfo.cs",
+            "src/Demo/obj/nested/More.cs",
+        ];
+        for rel in files {
+            write(root, rel);
+        }
+        let found = iter_source_files(&[root.to_path_buf()]);
+        assert_eq!(found, vec![canonical(root, "src/Demo/Board.cs")]);
+    }
+
+    // CR-40, R85, D14
+    #[test]
+    fn cr_40_csharp_obj_rule_leaves_other_languages_alone() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let files = [
+            "src/Demo/obj/helper.py",
+            "src/Demo/obj/helper.go",
+            "src/Demo/obj/Board.cs",
+        ];
+        for rel in files {
+            write(root, rel);
+        }
+        let mut expected = vec![
+            canonical(root, "src/Demo/obj/helper.go"),
+            canonical(root, "src/Demo/obj/helper.py"),
+        ];
+        expected.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
+        assert_eq!(iter_source_files(&[root.to_path_buf()]), expected);
+    }
+
+    // CR-40, R86, D10
+    #[test]
+    fn cr_40_csharp_files_and_test_files() {
+        for name in [
+            "src/Demo/BoardTests.cs",
+            "src/Demo/BoardTest.cs",
+            "tests/Demo.Tests/Board.cs",
+            "src/Demo.Tests/Board.cs",
+            "src/Demo.Test/Board.cs",
+        ] {
+            assert!(is_test_file(Path::new(name)), "{name}");
+        }
+        for name in ["src/Demo/Board.cs", "src/Demo/Testing.cs", "src/Contest.cs"] {
+            assert!(!is_test_file(Path::new(name)), "{name}");
+        }
+    }
+
+    // CR-40, R86, D10
+    #[test]
+    fn cr_40_csharp_test_name_rule_reads_only_cs_files() {
+        for name in [
+            "src/FooTests.py",
+            "src/Demo.Tests/board.py",
+            "src/Demo.Test/board.go",
+            "src/BoardTest.java",
+        ] {
+            assert!(!is_test_file(Path::new(name)), "{name}");
+        }
+        assert_eq!(language_of(Path::new("src/Demo/Board.cs")), Some("csharp"));
     }
 }

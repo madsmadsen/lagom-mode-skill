@@ -163,3 +163,15 @@ description = "Difference from the original, not from an upstream issue (CR-38).
 behavior = "The port accepts --coverage-report <path>, repeated. The file name sets the type (lcov.info, coverage.out, jacoco.xml). Any other name, and any .html path, gives exit code 1 and the message `Report type is not supported: <path>`. The port reads only the named files, in the given order, and runs no coverage tool and no coverage command. It cannot be combined with --coverage-command, --use-existing-coverage, --no-coverage, or --coverage-only. The original rejects the option as unknown and exits with 1."
 fixture = "coverage-options"
 approved_by = "Mads Madsen"
+
+[[fix]]
+id = "csharp-language"
+issue = "https://github.com/unclebob/crapper/pull/18 and https://github.com/unclebob/crapper/pull/6 (CR-40)"
+behavior = "The port reads C# (.cs) files with the TypeScript rules of CR-8, CR-11, and CR-21. A method, a constructor (.ctor or .cctor), a finalizer (.dtor), an operator (operator +), a conversion operator (operator int), an accessor (get_X, set_X, init_X, add_X, remove_X, or Item for an indexer), an expression-bodied property or indexer (get_X or get_Item), and a field that holds a lambda are entries. In top-level statements a local function and a bound lambda are entries in the namespace Program. A local function and a bound lambda inside an entry are entries of their own. The namespace is the declared namespace plus the type names, for example Ns.Outer.Inner. The decisions of both preprocessor branches count. A Use call gives USE, MapGet to MapDelete give GET to DELETE, and Map and MapMethods give MAP. The path is the first string, verbatim, raw, or interpolated string argument, else the path of a MapGroup call earlier in the chain. A .cs file below a folder named obj is left out, and a .cs file is a test file when its name ends in Tests.cs or Test.cs or a path part ends in .Tests or .Test. The original reads no C#."
+fixture = "csharp"
+
+[[fix]]
+id = "csharp-nested-functions"
+description = "Difference from the original, not from an upstream issue (CR-41). The original reads no C#, so it gives no C# nested entry."
+behavior = "In C#, a local function with a body inside an entry is its own entry, and so is a lambda or an anonymous method that a declarator of a local declaration statement binds. The name lists the enclosing types and entries, outermost first, then the own name, joined by dots, for example Board.Total.add or Board..ctor.Check. The namespace is the declared namespace without the type names, and the empty string when the file declares no namespace. A repeated name takes the lowest free #N suffix, starting at #2, in a claim list apart from the route labels. A local function keeps its own complexity and its own lines, and its decisions do not count for the enclosing entry. A callback stays inside its entry, and a route lambda stays a route entry."
+fixture = "csharp-nested"
