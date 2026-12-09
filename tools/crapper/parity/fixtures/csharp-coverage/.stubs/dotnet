@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stub for `dotnet` in the csharp-coverage fixture (CR-42).
+# It writes one coverlet LCOV report for each test project in its own GUID folder
+# directly under --results-directory, as EVIDENCE §12 records.
+raw=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --results-directory) raw=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ -n "$raw" ] || exit 2
+source=$PWD/src/Demo/Board.cs
+first=$raw/aaaaaaaa-0000-4000-8000-000000000001
+second=$raw/bbbbbbbb-0000-4000-8000-000000000002
+mkdir -p "$first" "$second" || exit 1
+printf 'SF:%s\nDA:7,1\nend_of_record\n' "$source" > "$first/coverage.info"
+printf 'SF:%s\nDA:7,2\nBRDA:7,0,0,1\nend_of_record\n' "$source" > "$second/coverage.info"

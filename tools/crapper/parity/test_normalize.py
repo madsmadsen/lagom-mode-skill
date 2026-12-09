@@ -90,6 +90,12 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         block = run.PORT_ONLY_HELP[5]
         self.assertEqual(run.normalize(before + block, MISSING), before)
 
+    def test_csharp_coverage_help_row_is_left_out(self):
+        # CR-42: the port names C# in the coverage table. The original runs no C# coverage.
+        table = b"  Python       coverage.py LCOV, via pytest or unittest, per project\n"
+        normalized = run.normalize(table + run.PORT_ONLY_HELP[6], MISSING)
+        self.assertEqual(normalized, table)
+
     def test_port_help_without_port_only_blocks_is_the_recorded_help(self):
         # CR-40, CR-26, CR-37, CR-38, CR-3, CR-13: every port-only block is removed from the help
         # of the port, and what remains is the help that the original recorded.

@@ -732,3 +732,14 @@ setup = ["mv src/Demo/Nested.cs.txt src/Demo/Nested.cs"]
 requires = []
 covers = []
 fix = "csharp-nested-functions"
+
+# CR-42: C# coverage with dotnet test and the coverlet collector, merged for one solution
+[[run]]
+id = "fix-csharp-coverage"
+fixture = "csharp-coverage"
+args = []
+# The fixture keeps its C# source as Board.cs.txt, so the quality gates do not score it as source of the port.
+setup = ["mv src/Demo/Board.cs.txt src/Demo/Board.cs"]
+requires = []
+covers = []
+fix = "csharp-coverage"

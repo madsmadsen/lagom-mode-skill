@@ -512,6 +512,13 @@ fn cr_40_csharp_language() {
     });
 }
 
+// fix: csharp-coverage (CR-42, AC-54). The port runs dotnet test with the stub collector and
+// merges the two per-project reports, so Add is covered. The recorded original reads no C#.
+#[test]
+fn cr_42_csharp_coverage() {
+    check("csharp-coverage", |out| has_coverage(out, "Add", "100.0%"));
+}
+
 // fix: csharp-nested-functions (CR-41, AC-53). A local function and a bound lambda inside an
 // entry are their own rows, and their decisions leave the enclosing entry.
 #[test]
