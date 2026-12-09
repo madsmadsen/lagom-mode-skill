@@ -1,15 +1,17 @@
 #!/bin/sh
 # Stub for `dotnet` in the csharp-coverage fixture (CR-42).
-# It writes one coverlet LCOV report for each test project in its own GUID folder
-# directly under --results-directory, as EVIDENCE §12 records.
-raw=
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --results-directory) raw=$2; shift 2 ;;
-    *) shift ;;
-  esac
-done
-[ -n "$raw" ] || exit 2
+# It accepts only the argument vector of CR-42 and writes one coverlet LCOV report
+# for each test project in its own GUID folder directly under --results-directory,
+# as EVIDENCE §12 records.
+[ "$#" -eq 8 ] || exit 2
+[ "$1" = test ] || exit 2
+[ -f "$2" ] || exit 2
+[ "$3" = --collect ] || exit 2
+[ "$4" = "XPlat Code Coverage" ] || exit 2
+[ "$5" = --results-directory ] || exit 2
+raw=$6
+[ "$7" = -- ] || exit 2
+[ "$8" = DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov ] || exit 2
 source=$PWD/src/Demo/Board.cs
 first=$raw/aaaaaaaa-0000-4000-8000-000000000001
 second=$raw/bbbbbbbb-0000-4000-8000-000000000002
