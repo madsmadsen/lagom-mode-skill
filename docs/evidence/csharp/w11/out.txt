@@ -1,0 +1,50 @@
+######## original root (cold cache for ProofHelper and NoTargets)
+== E0 original: exit=0
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+######## out-of-tree copies under /tmp/csharp-proofs/w11/copies, cache=warm (warm = ProofHelper and NoTargets already in NUGET_PACKAGES)
+== sln + project folders only: exit=1
+copies/warm-none/Tools/Tools.csproj : warning NU1503: Skipping restore for project 'copies/warm-none/Tools/Tools.csproj'. The project file may be invalid or missing targets required for restore. [copies/warm-none/S.sln]
+== all four root files + localfeed: exit=0
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 5 ms - Lib.Tests.dll (net9.0)
+== all four root files, no localfeed folder: exit=0
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+== all but Directory.Build.props (+ localfeed): exit=1
+== all but Directory.Packages.props (+ localfeed): exit=1
+copies/warm-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1602: Lib does not provide an inclusive lower bound for dependency ProofHelper. ProofHelper 1.0.0 was resolved instead.
+copies/warm-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1602: Lib does not provide an inclusive lower bound for dependency ProofHelper. ProofHelper 1.0.0 was resolved instead. [copies/warm-no-Directory.Packages.props/S.sln]
+copies/warm-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency Microsoft.NET.Test.Sdk does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results.
+copies/warm-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency Microsoft.NET.Test.Sdk does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results. [copies/warm-no-Directory.Packages.props/S.sln]
+copies/warm-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency xunit does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results.
+copies/warm-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency xunit does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results. [copies/warm-no-Directory.Packages.props/S.sln]
+copies/warm-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency xunit.runner.visualstudio does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results.
+copies/warm-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency xunit.runner.visualstudio does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results. [copies/warm-no-Directory.Packages.props/S.sln]
+== all but global.json (+ localfeed): exit=1
+copies/warm-no-global.json/Tools/Tools.csproj : warning NU1503: Skipping restore for project 'copies/warm-no-global.json/Tools/Tools.csproj'. The project file may be invalid or missing targets required for restore. [copies/warm-no-global.json/S.sln]
+== all but nuget.config (+ localfeed): exit=0
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 5 ms - Lib.Tests.dll (net9.0)
+######## out-of-tree copies under /tmp/csharp-proofs/w11/copies, cache=cold (warm = ProofHelper and NoTargets already in NUGET_PACKAGES)
+== sln + project folders only: exit=1
+copies/cold-none/Tools/Tools.csproj : warning NU1503: Skipping restore for project 'copies/cold-none/Tools/Tools.csproj'. The project file may be invalid or missing targets required for restore. [copies/cold-none/S.sln]
+== all four root files + localfeed: exit=0
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+== all four root files, no localfeed folder: exit=1
+copies/cold-all-nofeed/Lib.Tests/Lib.Tests.csproj : error NU1301: The local source 'copies/cold-all-nofeed/localfeed' doesn't exist. [copies/cold-all-nofeed/S.sln]
+copies/cold-all-nofeed/Lib/Lib.csproj : error NU1301: The local source 'copies/cold-all-nofeed/localfeed' doesn't exist. [copies/cold-all-nofeed/S.sln]
+== all but Directory.Build.props (+ localfeed): exit=1
+== all but Directory.Packages.props (+ localfeed): exit=1
+copies/cold-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1602: Lib does not provide an inclusive lower bound for dependency ProofHelper. ProofHelper 1.0.0 was resolved instead.
+copies/cold-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1602: Lib does not provide an inclusive lower bound for dependency ProofHelper. ProofHelper 1.0.0 was resolved instead. [copies/cold-no-Directory.Packages.props/S.sln]
+copies/cold-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency Microsoft.NET.Test.Sdk does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results.
+copies/cold-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency Microsoft.NET.Test.Sdk does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results. [copies/cold-no-Directory.Packages.props/S.sln]
+copies/cold-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency xunit does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results.
+copies/cold-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency xunit does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results. [copies/cold-no-Directory.Packages.props/S.sln]
+copies/cold-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency xunit.runner.visualstudio does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results.
+copies/cold-no-Directory.Packages.props/Lib.Tests/Lib.Tests.csproj : warning NU1604: Project dependency xunit.runner.visualstudio does not contain an inclusive lower bound. Include a lower bound in the dependency version to ensure consistent restore results. [copies/cold-no-Directory.Packages.props/S.sln]
+== all but global.json (+ localfeed): exit=1
+copies/cold-no-global.json/Tools/Tools.csproj : warning NU1503: Skipping restore for project 'copies/cold-no-global.json/Tools/Tools.csproj'. The project file may be invalid or missing targets required for restore. [copies/cold-no-global.json/S.sln]
+== all but nuget.config (+ localfeed): exit=1
+copies/cold-no-nuget.config/Lib.Tests/Lib.Tests.csproj : error NU1101: Unable to find package ProofHelper. No packages exist with this id in source(s): nuget.org [copies/cold-no-nuget.config/S.sln]
+copies/cold-no-nuget.config/Lib/Lib.csproj : error NU1101: Unable to find package ProofHelper. No packages exist with this id in source(s): nuget.org [copies/cold-no-nuget.config/S.sln]
+######## in-tree worker: sln + project folders only, under root/target/.csharp/mutation-workers/run-1/worker-0 (cold)
+== in-tree worker, no root files: exit=0
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 6 ms - Lib.Tests.dll (net9.0)

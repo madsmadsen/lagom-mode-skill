@@ -1,0 +1,82 @@
++ cd /tmp/csharp-proofs/r4/i4
++ rm -rf s
++ mkdir s
++ cd s
++ dotnet new sln -n S
++ dotnet new classlib -n Lib -o Lib
++ dotnet new xunit -n Lib.Tests -o Lib.Tests
++ cat
++ cat
++ dotnet add Lib.Tests/Lib.Tests.csproj reference Lib/Lib.csproj
++ dotnet sln S.sln add Lib/Lib.csproj Lib.Tests/Lib.Tests.csproj
++ dotnet restore S.sln
++ echo 'restore exit=0'
+restore exit=0
++ dotnet test S.sln --no-restore --collect 'XPlat Code Coverage' --results-directory /tmp/csharp-proofs/r4/i4/s/raw -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov
+  Lib -> /private/tmp/csharp-proofs/r4/i4/s/Lib/bin/Debug/net9.0/Lib.dll
+  Lib.Tests -> /private/tmp/csharp-proofs/r4/i4/s/Lib.Tests/bin/Debug/net9.0/Lib.Tests.dll
+Test run for /private/tmp/csharp-proofs/r4/i4/s/Lib.Tests/bin/Debug/net9.0/Lib.Tests.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 4 ms - Lib.Tests.dll (net9.0)
+
+Attachments:
+  /tmp/csharp-proofs/r4/i4/s/raw/1f19a166-3d54-41a6-a1c6-b0a220ef2be1/coverage.info
++ echo 'test exit=0'
+test exit=0
++ cat -n Lib/Class1.cs
+     1	namespace Lib;
+     2	public static class B
+     3	{
+     4	    public static int Nested(int x)
+     5	    {
+     6	        if (x > 0)
+     7	        {
+     8	            if (x > 100) return 2;
+     9	            return 1;
+    10	        }
+    11	        return 0;
+    12	    }
+    13	    public static int NeverCalled(int x)
+    14	    {
+    15	        if (x > 0) return 1;
+    16	        return 0;
+    17	    }
+    18	}
+++ find raw -name coverage.info
++ f=raw/1f19a166-3d54-41a6-a1c6-b0a220ef2be1/coverage.info
++ echo raw/1f19a166-3d54-41a6-a1c6-b0a220ef2be1/coverage.info
+raw/1f19a166-3d54-41a6-a1c6-b0a220ef2be1/coverage.info
++ cat raw/1f19a166-3d54-41a6-a1c6-b0a220ef2be1/coverage.info
+SF:/private/tmp/csharp-proofs/r4/i4/s/Lib/Class1.cs
+FN:4,System.Int32 Lib.B::Nested(System.Int32)
+FNDA:1,System.Int32 Lib.B::Nested(System.Int32)
+DA:5,1
+DA:6,1
+DA:7,0
+DA:8,0
+DA:9,0
+DA:11,1
+DA:12,1
+BRDA:6,7,0,0
+BRDA:8,17,0,0
+BRDA:8,17,1,0
+BRDA:6,7,1,1
+FN:13,System.Int32 Lib.B::NeverCalled(System.Int32)
+FNDA:0,System.Int32 Lib.B::NeverCalled(System.Int32)
+DA:14,0
+DA:15,0
+DA:16,0
+DA:17,0
+BRDA:15,7,0,0
+BRDA:15,7,1,0
+LF:11
+LH:4
+BRF:6
+BRH:1
+FNF:2
+FNH:1
+end_of_record

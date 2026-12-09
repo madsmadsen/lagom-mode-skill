@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/private/tmp/csharp-proofs/m5/mut3/C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/m5/mut3/mut3.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/m5/mut3/C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/m5/mut3/mut3.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:00.48

@@ -1,0 +1,3 @@
+== /tmp/csharp-proofs/r4/ts/i8b.cs has_error=false
+(compilation_unit (class_declaration (modifier) name: (identifier) (parameter_list (parameter type: (predefined_type) name: (identifier))) body: (declaration_list)) (class_declaration (modifier) name: (identifier) (parameter_list (parameter type: (predefined_type) name: (identifier))) (base_list (identifier) (argument_list (argument (binary_expression left: (identifier) right: (string_literal (string_literal_content)))))) body: (declaration_list)))
+  op: binary_expression operator="??" text="s ?? \"x\""

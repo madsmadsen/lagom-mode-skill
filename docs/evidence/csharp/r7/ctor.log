@@ -1,0 +1,12 @@
+form_id="defn/.ctor" id=["src/Board.cs","Demo.Board","defn/.ctor",10,12,"+","-"] namespace_back=Some("Demo.Board") edn=["[\"src/Board.cs\",\"Demo.Board\",\"defn/.ctor\",10,12,\"+\",\"-\"]" "defn/.ctor"] edn_round_trip=true
+form_id="defn/Board..ctor.Check" id=["src/Board.cs","Demo.Board","defn/Board..ctor.Check",10,12,"+","-"] namespace_back=Some("Demo.Board") edn=["[\"src/Board.cs\",\"Demo.Board\",\"defn/Board..ctor.Check\",10,12,\"+\",\"-\"]" "defn/Board..ctor.Check"] edn_round_trip=true
+form_id="defn/operator +" id=["src/Board.cs","Demo","defn/operator +",10,12,"+","-"] namespace_back=Some("Demo") edn=["[\"src/Board.cs\",\"Demo\",\"defn/operator +\",10,12,\"+\",\"-\"]" "defn/operator +"] edn_round_trip=true
+.own_name(".ctor") = "ctor"
+own_name(".cctor") = "cctor"
+own_name("Board..ctor") = "ctor"
+own_name("Board..ctor.Check") = "Check"
+own_name("operator +") = "operator +"
+own_name("Board.operator +") = "operator +"
+own_name("get_X") = "get_X"
+own_name("Board.get_X#2") = "get_X"
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 547 filtered out; finished in 0.00s

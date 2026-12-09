@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/d7/nvor/nvor.csproj (in 29 ms).
+/private/tmp/csharp-proofs/d7/nvor/C.cs(6,43): error CS0019: Operator '||' cannot be applied to operands of type 'int?' and 'int' [/private/tmp/csharp-proofs/d7/nvor/nvor.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/d7/nvor/C.cs(6,43): error CS0019: Operator '||' cannot be applied to operands of type 'int?' and 'int' [/private/tmp/csharp-proofs/d7/nvor/nvor.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:01.28

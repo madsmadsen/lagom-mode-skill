@@ -1,0 +1,8 @@
+namespace P;
+public static class C
+{
+    public static bool F(int x, object? o)
+    {
+        return o is int i and > 0 or < 9;
+    }
+}

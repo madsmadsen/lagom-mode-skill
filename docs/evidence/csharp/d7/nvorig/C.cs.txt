@@ -1,0 +1,8 @@
+namespace P;
+public static class C
+{
+    public static object F()
+    {
+        int? a = null; int b = 1; int c = a ?? b; return c;
+    }
+}

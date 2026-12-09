@@ -1,0 +1,16 @@
+namespace Lib;
+public static class Calc
+{
+    public static int Shared(int x)
+    {
+        if (x > 0)
+        {
+            return x * 2;
+        }
+        return 0;
+    }
+
+    public static int OnlyA(int x) => x + 1;
+
+    public static int OnlyB(int x) => x - 1;
+}

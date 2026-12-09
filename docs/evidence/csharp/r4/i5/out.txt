@@ -1,0 +1,93 @@
+######## A: root /tmp/csharp-proofs/r4/i5/rootA
++ echo 'root prebuild exit=0'
+root prebuild exit=0
+  link   .local
+  copy   Lib.csproj
+  copy   Sol.sln
+  skip   bin
+  link   build.log
+  skip   obj
+  skip   target
+  real   bin/ obj/ (empty)
+  real   Tests/ with real empty bin/ obj/
+  link   Tests/.local
+  link   Tests/CalcTests.cs
+  copy   Tests/Tests.csproj
+  skip   Tests/bin
+  skip   Tests/obj
+  real   Calc.cs (mutated)
+$ worker tree:
+d . f ./Calc.cs f ./Lib.csproj f ./Sol.sln d ./Tests l ./Tests/CalcTests.cs f ./Tests/Tests.csproj d ./Tests/bin d ./Tests/obj d ./bin l ./build.log d ./obj 
+$ diff root/Calc.cs worker/Calc.cs
+7c7
+<         return 0;
+---
+>         return 1;
+$ cd <worker> && dotnet test Sol.sln
+exit=1
+Actual:   1
+Expected: 0
+Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 10 ms - Tests.dll (net9.0)
+[xUnit.net 00:00:00.06]     Tests.CalcTests.Zero [FAIL]
+root obj/project.assets.json changed: no; mentions mutation-workers: 0
+root bin/Debug/net9.0/Lib.dll rewritten by the worker run: no
+$ (control) worker with the original bytes of Calc.cs: dotnet test Sol.sln
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 4 ms - Tests.dll (net9.0)
+$ cd <root> && dotnet build Sol.sln   (worker still present)
+exit=0
+    0 Error(s)
+Build succeeded.
+$ cd <root> && dotnet test Sol.sln
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 5 ms - Tests.dll (net9.0)
+$ cd <root> && dotnet test   (plain, Lib.csproj and Sol.sln in one folder)
+exit=1
+MSBUILD : error MSB1011: Specify which project or solution file to use because this folder contains more than one project or solution file.
+
+######## B: root /tmp/csharp-proofs/r4/i5/rootB
++ echo 'root prebuild exit=0'
+root prebuild exit=0
+  link   .local
+  copy   Lib.csproj
+  copy   Sol.sln
+  link   bin
+  link   build.log
+  link   obj
+  skip   target
+  real   Tests/ with real empty bin/ obj/
+  link   Tests/.local
+  link   Tests/CalcTests.cs
+  copy   Tests/Tests.csproj
+  skip   Tests/bin
+  skip   Tests/obj
+  real   Calc.cs (mutated)
+$ worker tree:
+d . f ./Calc.cs f ./Lib.csproj f ./Sol.sln d ./Tests l ./Tests/CalcTests.cs f ./Tests/Tests.csproj d ./Tests/bin d ./Tests/obj l ./bin l ./build.log l ./obj 
+$ diff root/Calc.cs worker/Calc.cs
+7c7
+<         return 0;
+---
+>         return 1;
+$ cd <worker> && dotnet test Sol.sln
+exit=1
+Actual:   1
+Expected: 0
+Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 9 ms - Tests.dll (net9.0)
+[xUnit.net 00:00:00.07]     Tests.CalcTests.Zero [FAIL]
+root obj/project.assets.json changed: yes; mentions mutation-workers: 3
+root bin/Debug/net9.0/Lib.dll rewritten by the worker run: yes
+$ (control) worker with the original bytes of Calc.cs: dotnet test Sol.sln
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 4 ms - Tests.dll (net9.0)
+$ cd <root> && dotnet build Sol.sln   (worker still present)
+exit=0
+    0 Error(s)
+Build succeeded.
+$ cd <root> && dotnet test Sol.sln
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 4 ms - Tests.dll (net9.0)
+$ cd <root> && dotnet test   (plain, Lib.csproj and Sol.sln in one folder)
+exit=1
+MSBUILD : error MSB1011: Specify which project or solution file to use because this folder contains more than one project or solution file.
+

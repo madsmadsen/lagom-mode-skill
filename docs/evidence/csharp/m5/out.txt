@@ -1,0 +1,56 @@
+######## TreatWarningsAsErrors unset
+== orig1: `x is 1 or 2` exit=0
+== mut1: `x is 1 and 2` exit=1
+C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern.
+== orig2: `o is string or int` exit=0
+== mut2: `o is string and int` exit=1
+C.cs(4,63): error CS8121: An expression of type 'string' cannot be handled by a pattern of type 'int'.
+== orig3: `x is > 0 and < 10` exit=0
+== mut3: `x is > 0 or < 10` exit=0
+C.cs(4,47): warning CS8794: An expression of type 'int' always matches the provided pattern.
+== orig4: `o is null` exit=0
+== mut4: `o is not null` exit=0
+== orig5: `o is not null` exit=0
+== mut5: `o is null` exit=0
+== x1orig: `o is System.IDisposable or System.IComparable` exit=0
+== x1mut: `o is System.IDisposable and System.IComparable` exit=0
+== x2orig: `x is 1 or > 5` exit=0
+== x2mut: `x is 1 and > 5` exit=1
+C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern.
+== x3orig: `x is < 0 or > 10` exit=0
+== x3mut: `x is < 0 and > 10` exit=1
+C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern.
+== x4orig: `x is >= 0 and <= 5` exit=0
+== x4mut: `x is >= 0 or <= 5` exit=0
+C.cs(4,47): warning CS8794: An expression of type 'int' always matches the provided pattern.
+== x5orig: `x is > 0 and not 5` exit=0
+== x5mut: `x is > 0 or not 5` exit=0
+C.cs(4,47): warning CS8794: An expression of type 'int' always matches the provided pattern.
+######## TreatWarningsAsErrors=true
+== orig1: `x is 1 or 2` exit=0
+== mut1: `x is 1 and 2` exit=1
+C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern.
+== orig2: `o is string or int` exit=0
+== mut2: `o is string and int` exit=1
+C.cs(4,63): error CS8121: An expression of type 'string' cannot be handled by a pattern of type 'int'.
+== orig3: `x is > 0 and < 10` exit=0
+== mut3: `x is > 0 or < 10` exit=1
+C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern.
+== orig4: `o is null` exit=0
+== mut4: `o is not null` exit=0
+== orig5: `o is not null` exit=0
+== mut5: `o is null` exit=0
+== x1orig: `o is System.IDisposable or System.IComparable` exit=0
+== x1mut: `o is System.IDisposable and System.IComparable` exit=0
+== x2orig: `x is 1 or > 5` exit=0
+== x2mut: `x is 1 and > 5` exit=1
+C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern.
+== x3orig: `x is < 0 or > 10` exit=0
+== x3mut: `x is < 0 and > 10` exit=1
+C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern.
+== x4orig: `x is >= 0 and <= 5` exit=0
+== x4mut: `x is >= 0 or <= 5` exit=1
+C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern.
+== x5orig: `x is > 0 and not 5` exit=0
+== x5mut: `x is > 0 or not 5` exit=1
+C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern.

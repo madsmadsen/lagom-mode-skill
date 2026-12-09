@@ -1,0 +1,6 @@
+namespace Lib.TestsA;
+public class ATests
+{
+    [Fact] public void Positive() => Assert.Equal(4, Lib.Calc.Shared(2));
+    [Fact] public void A() => Assert.Equal(3, Lib.Calc.OnlyA(2));
+}

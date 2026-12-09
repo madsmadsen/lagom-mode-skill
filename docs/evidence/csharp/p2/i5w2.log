@@ -1,0 +1,12 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/private/tmp/csharp-proofs/p2/i5w/C.cs(4,47): warning CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/p2/i5w/i5w.csproj]
+  i5w -> /private/tmp/csharp-proofs/p2/i5w/bin/Debug/net9.0/i5w.dll
+
+Build succeeded.
+
+/private/tmp/csharp-proofs/p2/i5w/C.cs(4,47): warning CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/p2/i5w/i5w.csproj]
+    1 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.70

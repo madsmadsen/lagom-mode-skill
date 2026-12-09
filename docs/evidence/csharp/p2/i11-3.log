@@ -1,0 +1,14 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib/Lib.csproj (in 32 ms).
+  Restored /private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib.TestsB/Lib.TestsB.csproj (in 99 ms).
+  Restored /private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib.TestsA/Lib.TestsA.csproj (in 99 ms).
+  Lib -> /private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib/bin/Debug/net9.0/Lib.dll
+/private/tmp/csharp-proofs/p2/sol11/Directory.Build.targets(3,5): error : ProofProp missing (root Directory.Build.targets at /private/tmp/csharp-proofs/p2/sol11/) [/private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib/Lib.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/p2/sol11/Directory.Build.targets(3,5): error : ProofProp missing (root Directory.Build.targets at /private/tmp/csharp-proofs/p2/sol11/) [/private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib/Lib.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:00.76

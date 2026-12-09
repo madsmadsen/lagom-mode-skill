@@ -1,0 +1,2 @@
+namespace ProofHelper;
+public static class H { public static int One() => 1; }

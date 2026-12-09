@@ -1,0 +1,20 @@
+== orig: exit=0
+        string a = null; string b = "x"; string c = a ?? b; return c;
+== ormut: exit=1
+        string a = null; string b = "x"; string c = a || b; return c;
+C.cs(6,53): error CS0019: Operator '||' cannot be applied to operands of type 'string' and 'string'
+== bmut: exit=0
+        string a = null; string b = "x"; string c = b; return c;
+C.cs(6,16): warning CS0219: The variable 'a' is assigned but its value is never used
+== nvorig: exit=0
+        int? a = null; int b = 1; int c = a ?? b; return c;
+== nvor: exit=1
+        int? a = null; int b = 1; int c = a || b; return c;
+C.cs(6,43): error CS0019: Operator '||' cannot be applied to operands of type 'int?' and 'int'
+== nvb: exit=0
+        int? a = null; int b = 1; int c = b; return c;
+C.cs(6,14): warning CS0219: The variable 'a' is assigned but its value is never used
+== nva: exit=1
+        int? a = null; int b = 1; int c = a; return c;
+C.cs(6,28): warning CS0219: The variable 'b' is assigned but its value is never used
+C.cs(6,43): error CS0266: Cannot implicitly convert type 'int?' to 'int'. An explicit conversion exists (are you missing a cast?)

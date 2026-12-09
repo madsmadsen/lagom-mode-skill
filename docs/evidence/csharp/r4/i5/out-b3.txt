@@ -1,0 +1,16 @@
+round 1 worker-0 (mutant)   exit=1
+round 1 worker-1 (original) exit=0
+   w0: Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 10 ms - Tests.dll (net9.0)
+   w1: Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 6 ms - Tests.dll (net9.0)
+round 2 worker-0 (mutant)   exit=1
+round 2 worker-1 (original) exit=1
+   w0: Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 9 ms - Tests.dll (net9.0)
+   w1: Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 10 ms - Tests.dll (net9.0)
+round 3 worker-1 (original) exit=1
+round 3 worker-0 (mutant)   exit=1
+   w0: Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 9 ms - Tests.dll (net9.0)
+   w1: Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 8 ms - Tests.dll (net9.0)
+round 4 worker-0 (mutant)   exit=1
+round 4 worker-1 (original) exit=0
+   w0: Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 8 ms - Tests.dll (net9.0)
+   w1: Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 4 ms - Tests.dll (net9.0)

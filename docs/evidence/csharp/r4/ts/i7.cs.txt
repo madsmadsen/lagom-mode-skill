@@ -1,0 +1,14 @@
+class C
+{
+    int F(int x)
+    {
+#if A
+        if (x > 0) return 1;
+#elif B
+        if (x < 0) return 2;
+#else
+        if (x == 0) return 3;
+#endif
+        return 0;
+    }
+}

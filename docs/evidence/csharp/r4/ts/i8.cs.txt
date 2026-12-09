@@ -1,0 +1,2 @@
+public class P(int x) { public int X => x; }
+public record R(int A);

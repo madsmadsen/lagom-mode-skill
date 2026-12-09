@@ -1,0 +1,22 @@
+worker (MU-44 layout from item 8, copied with sol): .local Lib Lib.TestsA Lib.TestsB Sol.sln test.log 
+$ cat Directory.Build.targets (root only)
+<Project>
+  <Target Name="RequireProofProp" BeforeTargets="Build" Condition="'$(ProofProp)' != 'yes'">
+    <Error Text="ProofProp missing (root Directory.Build.targets at $(MSBuildThisFileDirectory))" />
+  </Target>
+</Project>
+== 1 root: dotnet build Sol.sln
+exit=1
+<root>/Directory.Build.targets(3,5): error : ProofProp missing (root Directory.Build.targets at <root>/)
+== 2 root: dotnet build Sol.sln -p:ProofProp=yes
+exit=0
+Build succeeded.
+== 3 worker (no Directory.Build.targets in the worker): dotnet build Sol.sln
+exit=1
+<root>/Directory.Build.targets(3,5): error : ProofProp missing (root Directory.Build.targets at <root>/)
+== 4 worker: dotnet build Sol.sln -p:ProofProp=yes
+exit=0
+Build succeeded.
+== 5 worker holds its own copy (MU-44 item 2): dotnet build Sol.sln
+exit=1
+<root>/target/.csharp/mutation-workers/run-1/worker-0/Directory.Build.targets(3,5): error : ProofProp missing (worker copy of Directory.Build.targets at <root>/target/.csharp/mutation-workers/run-1/worker-0/)

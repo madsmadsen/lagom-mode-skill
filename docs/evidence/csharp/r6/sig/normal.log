@@ -1,0 +1,9 @@
+
+running 4 tests
+kill(own, 0) = 0
+.kill(1, 0) = -1 errno=1 EPERM=1 euid=501
+.SIGHUP=1
+error: test failed, to rerun pass `--lib`
+
+Caused by:
+  process didn't exit successfully: `/private/tmp/csharp-proofs/r6/sig/target/release/deps/sig-62fab9384b33d498 --nocapture --test-threads=1 --quiet` (signal: 1, SIGHUP: hangup)

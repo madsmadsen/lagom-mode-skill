@@ -1,0 +1,5 @@
+  Determining projects to restore...
+  Restored /tmp/csharp-proofs/w11/helper/ProofHelper.csproj (in 29 ms).
+  ProofHelper -> /tmp/csharp-proofs/w11/helper/bin/Release/net9.0/ProofHelper.dll
+  The package ProofHelper.1.0.0 is missing a readme. Go to https://aka.ms/nuget/authoring-best-practices/readme to learn why package readmes are important.
+  Successfully created package '/tmp/csharp-proofs/w11/root/localfeed/ProofHelper.1.0.0.nupkg'.

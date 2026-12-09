@@ -1,0 +1,5 @@
+== /tmp/csharp-proofs/r4/ts/i7.cs has_error=false
+(compilation_unit (class_declaration name: (identifier) body: (declaration_list (method_declaration returns: (predefined_type) name: (identifier) parameters: (parameter_list (parameter type: (predefined_type) name: (identifier))) body: (block (preproc_if condition: (identifier) (if_statement condition: (binary_expression left: (identifier) right: (integer_literal)) consequence: (return_statement (integer_literal))) alternative: (preproc_elif condition: (identifier) (if_statement condition: (binary_expression left: (identifier) right: (integer_literal)) consequence: (return_statement (integer_literal))) alternative: (preproc_else (if_statement condition: (binary_expression left: (identifier) right: (integer_literal)) consequence: (return_statement (integer_literal)))))) (return_statement (integer_literal)))))))
+  op: binary_expression operator=">" text="x > 0"
+  op: binary_expression operator="<" text="x < 0"
+  op: binary_expression operator="==" text="x == 0"

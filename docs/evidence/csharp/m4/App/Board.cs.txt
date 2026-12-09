@@ -1,0 +1,5 @@
+namespace App;
+public class Board
+{
+    public int Size(int n) => n * 2;
+}

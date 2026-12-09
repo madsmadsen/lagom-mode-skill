@@ -1,0 +1,31 @@
++ R=/tmp/csharp-proofs/r4/i5/rootB
++ rm -rf /tmp/csharp-proofs/r4/i5/rootB
++ mkdir -p /tmp/csharp-proofs/r4/i5/rootB
++ cd /tmp/csharp-proofs/r4/i5/rootB
++ dotnet new classlib -n Lib -o .
++ rm -f Class1.cs
++ dotnet new xunit -n Tests -o Tests
++ rm -f Tests/UnitTest1.cs
++ cat
++ cat
++ dotnet add Tests/Tests.csproj reference Lib.csproj
++ dotnet new sln -n Sol
++ dotnet sln Sol.sln add Lib.csproj Tests/Tests.csproj
++ sed -i '' 's#</Project>#  <ItemGroup>\n    <Compile Remove="Tests/**" />\n  </ItemGroup>\n\n</Project>#' Lib.csproj
++ cat Lib.csproj
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="Tests/**" />
+  </ItemGroup>
+
+</Project>
++ dotnet build Sol.sln
++ echo 'root prebuild exit=0'
+root prebuild exit=0

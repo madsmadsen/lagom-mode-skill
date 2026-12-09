@@ -1,0 +1,3 @@
+using Xunit;
+namespace Lib.Tests;
+public class MTests { [Fact] public void T() => Assert.Equal(4, Lib.M.Twice(2)); }

@@ -1,0 +1,29 @@
+SF:/private/tmp/csharp-proofs/r4/i4/s/Lib/Class1.cs
+FN:4,System.Int32 Lib.B::Nested(System.Int32)
+FNDA:1,System.Int32 Lib.B::Nested(System.Int32)
+DA:5,1
+DA:6,1
+DA:7,0
+DA:8,0
+DA:9,0
+DA:11,1
+DA:12,1
+BRDA:6,7,0,0
+BRDA:8,17,0,0
+BRDA:8,17,1,0
+BRDA:6,7,1,1
+FN:13,System.Int32 Lib.B::NeverCalled(System.Int32)
+FNDA:0,System.Int32 Lib.B::NeverCalled(System.Int32)
+DA:14,0
+DA:15,0
+DA:16,0
+DA:17,0
+BRDA:15,7,0,0
+BRDA:15,7,1,0
+LF:11
+LH:4
+BRF:6
+BRH:1
+FNF:2
+FNH:1
+end_of_record

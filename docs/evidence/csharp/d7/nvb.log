@@ -1,0 +1,12 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/d7/nvb/nvb.csproj (in 46 ms).
+/private/tmp/csharp-proofs/d7/nvb/C.cs(6,14): warning CS0219: The variable 'a' is assigned but its value is never used [/private/tmp/csharp-proofs/d7/nvb/nvb.csproj]
+  nvb -> /private/tmp/csharp-proofs/d7/nvb/bin/Debug/net9.0/nvb.dll
+
+Build succeeded.
+
+/private/tmp/csharp-proofs/d7/nvb/C.cs(6,14): warning CS0219: The variable 'a' is assigned but its value is never used [/private/tmp/csharp-proofs/d7/nvb/nvb.csproj]
+    1 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:01.77

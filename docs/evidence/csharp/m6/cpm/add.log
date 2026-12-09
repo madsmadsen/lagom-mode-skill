@@ -1,0 +1,22 @@
+  Determining projects to restore...
+  Writing /var/folders/xx/example/T/tmpsNDR2u.tmp
+info : X.509 certificate chain validation will use the fallback certificate bundle at '/private/tmp/dotnet/sdk/9.0.321/trustedroots/codesignctl.pem'.
+info : X.509 certificate chain validation will use the fallback certificate bundle at '/private/tmp/dotnet/sdk/9.0.321/trustedroots/timestampctl.pem'.
+info : Adding PackageReference for package 'coverlet.collector' into project 'src/Lib.Tests/Lib.Tests.csproj'.
+info :   GET https://api.nuget.org/v3/registration5-gz-semver2/coverlet.collector/index.json
+info :   OK https://api.nuget.org/v3/registration5-gz-semver2/coverlet.collector/index.json 561ms
+info : Restoring packages for /private/tmp/csharp-proofs/m6/cpm/src/Lib.Tests/Lib.Tests.csproj...
+info :   CACHE https://api.nuget.org/v3-flatcontainer/coverlet.collector/index.json
+info :   GET https://api.nuget.org/v3-flatcontainer/coverlet.collector/10.1.1/coverlet.collector.10.1.1.nupkg
+info :   OK https://api.nuget.org/v3-flatcontainer/coverlet.collector/10.1.1/coverlet.collector.10.1.1.nupkg 53ms
+info : Installed coverlet.collector 10.1.1 from https://api.nuget.org/v3/index.json to /tmp/nuget-packages/coverlet.collector/10.1.1 with content hash iRWGpNzKG6/pA0VzAt+WDzFAPMHvs/E4ZxeSYiEaAa7MzFhAcWcIWd7RDNLhCBenpSNdJCwm42UcQP4nGUbwJQ==.
+info :   CACHE https://api.nuget.org/v3/vulnerabilities/index.json
+info :   CACHE https://api.nuget.org/v3-vulnerabilities/2026.12.03.23.44.28/vulnerability.base.json
+info :   CACHE https://api.nuget.org/v3-vulnerabilities/2026.12.03.23.44.28/2026.12.07.11.44.50/vulnerability.update.json
+info : Package 'coverlet.collector' is compatible with all the specified frameworks in project 'src/Lib.Tests/Lib.Tests.csproj'.
+info : PackageReference for package 'coverlet.collector' added to '/private/tmp/csharp-proofs/m6/cpm/src/Lib.Tests/Lib.Tests.csproj' and PackageVersion added to central package management file '/private/tmp/csharp-proofs/m6/cpm/Directory.Packages.props'.
+info : PackageReference for package 'coverlet.collector' version '10.1.1' added to file '/private/tmp/csharp-proofs/m6/cpm/Directory.Packages.props'.
+info : Generating MSBuild file /private/tmp/csharp-proofs/m6/cpm/src/Lib.Tests/obj/Lib.Tests.csproj.nuget.g.props.
+info : Generating MSBuild file /private/tmp/csharp-proofs/m6/cpm/src/Lib.Tests/obj/Lib.Tests.csproj.nuget.g.targets.
+info : Writing assets file to disk. Path: /private/tmp/csharp-proofs/m6/cpm/src/Lib.Tests/obj/project.assets.json
+log  : Restored /private/tmp/csharp-proofs/m6/cpm/src/Lib.Tests/Lib.Tests.csproj (in 573 ms).

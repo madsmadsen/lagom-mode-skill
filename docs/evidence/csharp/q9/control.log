@@ -1,0 +1,3 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/q9/T/T.csproj (in 107 ms).
+/private/tmp/csharp-proofs/q9/T/C.cs(4,36): error CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/q9/T/T.csproj]

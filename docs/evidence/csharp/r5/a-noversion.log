@@ -1,0 +1,4 @@
+/private/tmp/csharp-proofs/r5/a/T/T.csproj : error : Could not resolve SDK "MSTest.Sdk". Exactly one of the probing messages below indicates why we could not resolve the SDK. Investigate and resolve that message to correctly specify the SDK.
+/private/tmp/csharp-proofs/r5/a/T/T.csproj : error :   SDK resolver "Microsoft.DotNet.MSBuildWorkloadSdkResolver" returned null.
+/private/tmp/csharp-proofs/r5/a/T/T.csproj : error :   The NuGetSdkResolver did not resolve this SDK because there was no version specified in the project or global.json.
+/private/tmp/csharp-proofs/r5/a/T/T.csproj : error MSB4236: The SDK 'MSTest.Sdk' specified could not be found.

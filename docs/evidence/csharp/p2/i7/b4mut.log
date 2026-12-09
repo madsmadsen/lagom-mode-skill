@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/i7/b4mut/b4mut.csproj (in 26 ms).
+/private/tmp/csharp-proofs/p2/i7/b4mut/C.cs(6,41): error CS0152: The switch statement contains multiple cases with the label value '1' [/private/tmp/csharp-proofs/p2/i7/b4mut/b4mut.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/p2/i7/b4mut/C.cs(6,41): error CS0152: The switch statement contains multiple cases with the label value '1' [/private/tmp/csharp-proofs/p2/i7/b4mut/b4mut.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:00.58

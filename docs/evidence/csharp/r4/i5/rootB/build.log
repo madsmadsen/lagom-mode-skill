@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/r4/i5/rootB/Tests/Tests.csproj (in 103 ms).
+  1 of 2 projects are up-to-date for restore.
+  Lib -> /private/tmp/csharp-proofs/r4/i5/rootB/bin/Debug/net9.0/Lib.dll
+  Tests -> /private/tmp/csharp-proofs/r4/i5/rootB/Tests/bin/Debug/net9.0/Tests.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.62

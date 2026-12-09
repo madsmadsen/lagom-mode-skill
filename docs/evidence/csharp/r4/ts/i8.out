@@ -1,0 +1,2 @@
+== /tmp/csharp-proofs/r4/ts/i8.cs has_error=false
+(compilation_unit (class_declaration (modifier) name: (identifier) (parameter_list (parameter type: (predefined_type) name: (identifier))) body: (declaration_list (property_declaration (modifier) type: (predefined_type) name: (identifier) value: (arrow_expression_clause (identifier))))) (record_declaration (modifier) name: (identifier) (parameter_list (parameter type: (predefined_type) name: (identifier)))))

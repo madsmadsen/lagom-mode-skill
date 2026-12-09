@@ -1,0 +1,12 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/r4/i5/rootB/target/.csharp/mutation-workers/run-1/worker-1/Lib.csproj (in 44 ms).
+  1 of 2 projects are up-to-date for restore.
+  Lib -> /private/tmp/csharp-proofs/r4/i5/rootB/target/.csharp/mutation-workers/run-1/worker-1/bin/Debug/net9.0/Lib.dll
+  Tests -> /private/tmp/csharp-proofs/r4/i5/rootB/target/.csharp/mutation-workers/run-1/worker-1/Tests/bin/Debug/net9.0/Tests.dll
+Test run for /private/tmp/csharp-proofs/r4/i5/rootB/target/.csharp/mutation-workers/run-1/worker-1/Tests/bin/Debug/net9.0/Tests.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 4 ms - Tests.dll (net9.0)

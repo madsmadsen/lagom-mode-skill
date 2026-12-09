@@ -1,0 +1,12 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/m5/mut3/mut3.csproj (in 37 ms).
+/private/tmp/csharp-proofs/m5/mut3/C.cs(4,47): warning CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/m5/mut3/mut3.csproj]
+  mut3 -> /private/tmp/csharp-proofs/m5/mut3/bin/Debug/net9.0/mut3.dll
+
+Build succeeded.
+
+/private/tmp/csharp-proofs/m5/mut3/C.cs(4,47): warning CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/m5/mut3/mut3.csproj]
+    1 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.50

@@ -1,0 +1,50 @@
+use tree_sitter::Parser;
+
+const CLASS_SRC: &str = r#"namespace Demo;
+public class Board
+{
+    public int Size { get; private set; }
+    public int Area { get { return Size * Size; } set { Size = value; } }
+    public string Name(object? o)
+    {
+        int Twice(int x) => x * 2;
+        System.Func<int, int> f = y => y + 1;
+        var kind = Size switch { 0 => "empty", > 10 => "big", _ => "small" };
+        string? s = o as string;
+        s ??= "none";
+        var n = s?.Length ?? Twice(f(1));
+        if (o is not null) { return kind + n; }
+        return s;
+    }
+}
+"#;
+
+const TOP_SRC: &str = r#"using System;
+var x = args.Length;
+int Add(int a, int b) => a + b;
+Console.WriteLine(Add(x, 1));
+"#;
+
+fn main() {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
+        .expect("load C# grammar");
+    for (name, src) in [("class", CLASS_SRC), ("toplevel", TOP_SRC)] {
+        let tree = parser.parse(src, None).expect("parse");
+        let root = tree.root_node();
+        println!("== {name} has_error={}", root.has_error());
+        println!("{}", root.to_sexp());
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            if let Some(op) = n.child_by_field_name("operator") {
+                println!("  op: {} operator={:?} text={:?}", n.kind(), op.kind(), &src[n.byte_range()]);
+            }
+            if n.kind() == "conditional_access_expression" {
+                let kids: Vec<_> = (0..n.child_count()).map(|i| n.child(i as _).unwrap().kind()).collect();
+                println!("  cae children={:?} text={:?}", kids, &src[n.byte_range()]);
+            }
+            for i in (0..n.child_count()).rev() { stack.push(n.child(i as _).unwrap()); }
+        }
+    }
+}

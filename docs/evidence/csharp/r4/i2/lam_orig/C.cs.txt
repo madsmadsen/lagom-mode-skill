@@ -1,0 +1,5 @@
+namespace P;
+public static class C
+{
+    public static System.Func<string, string> F = a => a ?? throw new System.ArgumentNullException();
+}

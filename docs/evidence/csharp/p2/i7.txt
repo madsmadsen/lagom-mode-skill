@@ -1,0 +1,22 @@
+s1orig|int F(int x)|return x switch { > 0 => 1, _ => 0 };
+s1lte|int F(int x)|return x switch { <= 0 => 1, _ => 0 };
+s1gte|int F(int x)|return x switch { >= 0 => 1, _ => 0 };
+s2orig|int F(int x)|return x switch { > 0 and < 10 => 1, _ => 0 };
+s2or|int F(int x)|return x switch { > 0 or < 10 => 1, _ => 0 };
+s2lte|int F(int x)|return x switch { > 0 and <= 10 => 1, _ => 0 };
+s2gt|int F(int x)|return x switch { <= 0 and < 10 => 1, _ => 0 };
+s3given|int F(int x)|return x switch { > 0 => 1, > 5 => 2, _ => 0 };
+s3givenmut|int F(int x)|return x switch { >= 0 => 1, > 5 => 2, _ => 0 };
+s4orig|int F(int x)|return x switch { > 5 => 2, > 0 => 1, _ => 0 };
+s4mut|int F(int x)|return x switch { > 0 => 2, > 0 => 1, _ => 0 };
+s4gte|int F(int x)|return x switch { >= 5 => 2, > 0 => 1, _ => 0 };
+s5orig|int F(int x)|return x switch { < 0 => -1, > 5 => 2, _ => 0 };
+s5mut|int F(int x)|return x switch { >= 0 => -1, > 5 => 2, _ => 0 };
+s6orig|int F(int x)|return x switch { > 0 => 1, <= 0 => 0 };
+s6mut|int F(int x)|return x switch { < 0 => 1, <= 0 => 0 };
+s6mut2|int F(int x)|return x switch { > 0 => 1, < 0 => 0 };
+s7orig|int F(int x)|switch (x) { case > 5: return 2; case > 0: return 1; default: return 0; }
+s7mut|int F(int x)|switch (x) { case > 0: return 2; case > 0: return 1; default: return 0; }
+s7mut2|int F(int x)|switch (x) { case >= 0: return 2; case > 0: return 1; default: return 0; }
+s8orig|int F(int x)|return x switch { 1 or 2 => 1, _ => 0 };
+s8mut|int F(int x)|return x switch { 1 and 2 => 1, _ => 0 };

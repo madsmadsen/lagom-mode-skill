@@ -1,0 +1,6 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/w11/copies/cold-no-nuget.config/Tools/Tools.csproj (in 35 ms).
+/private/tmp/csharp-proofs/w11/copies/cold-no-nuget.config/Lib/Lib.csproj : error NU1101: Unable to find package ProofHelper. No packages exist with this id in source(s): nuget.org [/private/tmp/csharp-proofs/w11/copies/cold-no-nuget.config/S.sln]
+/private/tmp/csharp-proofs/w11/copies/cold-no-nuget.config/Lib.Tests/Lib.Tests.csproj : error NU1101: Unable to find package ProofHelper. No packages exist with this id in source(s): nuget.org [/private/tmp/csharp-proofs/w11/copies/cold-no-nuget.config/S.sln]
+  Failed to restore /private/tmp/csharp-proofs/w11/copies/cold-no-nuget.config/Lib/Lib.csproj (in 266 ms).
+  Failed to restore /private/tmp/csharp-proofs/w11/copies/cold-no-nuget.config/Lib.Tests/Lib.Tests.csproj (in 312 ms).

@@ -1,0 +1,18 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/r4/i5/probe/Tests/Tests.csproj (in 104 ms).
+  1 of 2 projects are up-to-date for restore.
+/private/tmp/csharp-proofs/r4/i5/probe/Tests/CalcTests.cs(4,6): error CS0246: The type or namespace name 'FactAttribute' could not be found (are you missing a using directive or an assembly reference?) [/private/tmp/csharp-proofs/r4/i5/probe/Lib.csproj]
+/private/tmp/csharp-proofs/r4/i5/probe/Tests/CalcTests.cs(4,6): error CS0246: The type or namespace name 'Fact' could not be found (are you missing a using directive or an assembly reference?) [/private/tmp/csharp-proofs/r4/i5/probe/Lib.csproj]
+/private/tmp/csharp-proofs/r4/i5/probe/Tests/CalcTests.cs(5,6): error CS0246: The type or namespace name 'FactAttribute' could not be found (are you missing a using directive or an assembly reference?) [/private/tmp/csharp-proofs/r4/i5/probe/Lib.csproj]
+/private/tmp/csharp-proofs/r4/i5/probe/Tests/CalcTests.cs(5,6): error CS0246: The type or namespace name 'Fact' could not be found (are you missing a using directive or an assembly reference?) [/private/tmp/csharp-proofs/r4/i5/probe/Lib.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/r4/i5/probe/Tests/CalcTests.cs(4,6): error CS0246: The type or namespace name 'FactAttribute' could not be found (are you missing a using directive or an assembly reference?) [/private/tmp/csharp-proofs/r4/i5/probe/Lib.csproj]
+/private/tmp/csharp-proofs/r4/i5/probe/Tests/CalcTests.cs(4,6): error CS0246: The type or namespace name 'Fact' could not be found (are you missing a using directive or an assembly reference?) [/private/tmp/csharp-proofs/r4/i5/probe/Lib.csproj]
+/private/tmp/csharp-proofs/r4/i5/probe/Tests/CalcTests.cs(5,6): error CS0246: The type or namespace name 'FactAttribute' could not be found (are you missing a using directive or an assembly reference?) [/private/tmp/csharp-proofs/r4/i5/probe/Lib.csproj]
+/private/tmp/csharp-proofs/r4/i5/probe/Tests/CalcTests.cs(5,6): error CS0246: The type or namespace name 'Fact' could not be found (are you missing a using directive or an assembly reference?) [/private/tmp/csharp-proofs/r4/i5/probe/Lib.csproj]
+    0 Warning(s)
+    4 Error(s)
+
+Time Elapsed 00:00:00.86

@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/m5/mut1/mut1.csproj (in 24 ms).
+/private/tmp/csharp-proofs/m5/mut1/C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern. [/private/tmp/csharp-proofs/m5/mut1/mut1.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/m5/mut1/C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern. [/private/tmp/csharp-proofs/m5/mut1/mut1.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:00.63

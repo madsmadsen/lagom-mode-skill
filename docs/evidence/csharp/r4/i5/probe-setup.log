@@ -1,0 +1,13 @@
++ R=/tmp/csharp-proofs/r4/i5/probe
++ rm -rf /tmp/csharp-proofs/r4/i5/probe
++ mkdir -p /tmp/csharp-proofs/r4/i5/probe
++ cd /tmp/csharp-proofs/r4/i5/probe
++ dotnet new classlib -n Lib -o .
++ rm -f Class1.cs
++ dotnet new xunit -n Tests -o Tests
++ rm -f Tests/UnitTest1.cs
++ cat
++ cat
++ dotnet add Tests/Tests.csproj reference Lib.csproj
++ dotnet new sln -n Sol
++ dotnet sln Sol.sln add Lib.csproj Tests/Tests.csproj

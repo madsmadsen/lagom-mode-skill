@@ -1,0 +1,15 @@
+b1orig|int F(int x)|return x switch { > 5 => 2, 5 => 1, _ => 0 };
+b1mut|int F(int x)|return x switch { >= 5 => 2, 5 => 1, _ => 0 };
+b2orig|int F(int x)|return x switch { < 0 => -1, 0 => 0, _ => 1 };
+b2mut|int F(int x)|return x switch { <= 0 => -1, 0 => 0, _ => 1 };
+b3orig|int F(int x)|return x switch { 0 => 10, 1 => 11, _ => 12 };
+b3mut|int F(int x)|return x switch { 1 => 10, 1 => 11, _ => 12 };
+b4orig|int F(int x)|switch (x) { case 0: return 10; case 1: return 11; default: return 12; }
+b4mut|int F(int x)|switch (x) { case 1: return 10; case 1: return 11; default: return 12; }
+b5orig|int F(int x)|switch (x) { case > 5: return 2; case 5: return 1; default: return 0; }
+b5mut|int F(int x)|switch (x) { case >= 5: return 2; case 5: return 1; default: return 0; }
+b6mut|int F(int x)|return x switch { > 0 => 1, < 0 => 0 };
+b7orig|int F(int x)|return x switch { > 0 and < 10 => 1, _ => 0 };
+b7mut|int F(int x)|return x switch { >= 0 and < 10 => 1, _ => 0 };
+b8orig|int F(int x)|return x is > 0 and < 10 ? 1 : 0;
+b8mut|int F(int x)|return x is > 0 or < 10 ? 1 : 0;

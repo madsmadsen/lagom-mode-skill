@@ -1,0 +1,9 @@
+  Determining projects to restore...
+  Writing /var/folders/xx/example/T/tmpHkFGS7.tmp
+info : X.509 certificate chain validation will use the fallback certificate bundle at '/private/tmp/dotnet/sdk/9.0.321/trustedroots/codesignctl.pem'.
+info : X.509 certificate chain validation will use the fallback certificate bundle at '/private/tmp/dotnet/sdk/9.0.321/trustedroots/timestampctl.pem'.
+info : Adding PackageReference for package 'coverlet.collector' into project 'src/Lib.Tests/Lib.Tests.csproj'.
+info :   CACHE https://api.nuget.org/v3/registration5-gz-semver2/coverlet.collector/index.json
+error: NU1004: The package references have changed for net9.0. Lock file's package references: Microsoft.NET.Test.Sdk:[17.12.0, ), xunit:[2.9.2, ), xunit.runner.visualstudio:[2.8.2, ), project's package references: coverlet.collector:[10.1.1, ), Microsoft.NET.Test.Sdk:[17.12.0, ), xunit:[2.9.2, ), xunit.runner.visualstudio:[2.8.2, ).The packages lock file is inconsistent with the project dependencies so restore can't be run in locked mode. Disable the RestoreLockedMode MSBuild property or pass an explicit --force-evaluate option to run restore to update the lock file.
+info : Package 'coverlet.collector' is compatible with all the specified frameworks in project 'src/Lib.Tests/Lib.Tests.csproj'.
+error: Value cannot be null. (Parameter 'version')

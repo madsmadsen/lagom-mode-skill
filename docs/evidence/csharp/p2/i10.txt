@@ -1,0 +1,9 @@
+t1|bool F(int x, object? o)|return o is System.IO.Stream and System.IDisposable;
+t2|bool F(int x, object? o)|return o is string and System.IDisposable;
+t3|bool F(int x, object? o)|return o is System.IDisposable and System.IComparable;
+t4|bool F(int x, object? o)|return o is string and System.IO.Stream;
+t5|bool F(int x, object? o)|return o is System.IO.Stream and System.Exception;
+t6|bool F(int x, object? o)|return o is System.IO.Stream and System.IComparable;
+t7|bool F(int x, object? o)|return o is string and System.IComparable;
+t8|bool F(int x, object? o)|return o is int and System.IComparable;
+t9|bool F(int x, object? o)|return o is int and System.IDisposable;

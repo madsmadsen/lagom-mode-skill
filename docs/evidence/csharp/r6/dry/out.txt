@@ -1,0 +1,20 @@
+DUPLICATE score=0.91
+  crapper_typescript.rs:274-277
+  mutator_typescript.rs:290-296
+
+DUPLICATE score=0.88
+  crapper_typescript.rs:301-307
+  mutator_typescript.rs:315-321
+
+DUPLICATE score=0.85
+  crapper_typescript.rs:328-337
+  mutator_typescript.rs:341-350
+
+DUPLICATE score=0.83
+  crapper_typescript.rs:587-604
+  mutator_typescript.rs:352-368
+
+DUPLICATE score=0.82
+  crapper_typescript.rs:194-203
+  mutator_typescript.rs:391-400
+Wrote /private/tmp/csharp-proofs/r6/dry/.metrics/dry.edn

@@ -1,0 +1,13 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/d7/nva/nva.csproj (in 34 ms).
+/private/tmp/csharp-proofs/d7/nva/C.cs(6,43): error CS0266: Cannot implicitly convert type 'int?' to 'int'. An explicit conversion exists (are you missing a cast?) [/private/tmp/csharp-proofs/d7/nva/nva.csproj]
+/private/tmp/csharp-proofs/d7/nva/C.cs(6,28): warning CS0219: The variable 'b' is assigned but its value is never used [/private/tmp/csharp-proofs/d7/nva/nva.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/d7/nva/C.cs(6,28): warning CS0219: The variable 'b' is assigned but its value is never used [/private/tmp/csharp-proofs/d7/nva/nva.csproj]
+/private/tmp/csharp-proofs/d7/nva/C.cs(6,43): error CS0266: Cannot implicitly convert type 'int?' to 'int'. An explicit conversion exists (are you missing a cast?) [/private/tmp/csharp-proofs/d7/nva/nva.csproj]
+    1 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:01.30

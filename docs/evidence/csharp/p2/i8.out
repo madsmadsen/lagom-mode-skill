@@ -1,0 +1,96 @@
+######## A: MU-44 worker at target/.csharp/mutation-workers/run-1/worker-0 under d5/sol
+  copy   Sol.sln
+  link   .local
+  skip   target
+  link   test.log
+  real   Lib/ (with real empty bin/ obj/)
+  link   Lib/.local
+  copy   Lib/Lib.csproj
+  skip   Lib/bin
+  skip   Lib/obj
+  real   Lib.TestsA/ (with real empty bin/ obj/)
+  link   Lib.TestsA/.local
+  link   Lib.TestsA/ATests.cs
+  copy   Lib.TestsA/Lib.TestsA.csproj
+  skip   Lib.TestsA/TestResults
+  skip   Lib.TestsA/bin
+  skip   Lib.TestsA/obj
+  real   Lib.TestsB/ (with real empty bin/ obj/)
+  link   Lib.TestsB/.local
+  link   Lib.TestsB/BTests.cs
+  copy   Lib.TestsB/Lib.TestsB.csproj
+  skip   Lib.TestsB/TestResults
+  skip   Lib.TestsB/bin
+  skip   Lib.TestsB/obj
+  real   Lib/Calc.cs (mutated: line 10 'return 0;' -> 'return 1;')
+$ find worker -maxdepth 2 (type: l=link, f=file, d=dir)
+d .
+l ./.local
+d ./Lib
+d ./Lib.TestsA
+l ./Lib.TestsA/ATests.cs
+f ./Lib.TestsA/Lib.TestsA.csproj
+d ./Lib.TestsA/bin
+d ./Lib.TestsA/obj
+d ./Lib.TestsB
+l ./Lib.TestsB/BTests.cs
+f ./Lib.TestsB/Lib.TestsB.csproj
+d ./Lib.TestsB/bin
+d ./Lib.TestsB/obj
+f ./Lib/Calc.cs
+f ./Lib/Lib.csproj
+d ./Lib/bin
+d ./Lib/obj
+f ./Sol.sln
+l ./test.log
+$ diff <(sed -n 10p Lib/Calc.cs) <(sed -n 10p worker/Lib/Calc.cs)
+1c1
+<         return 0;
+---
+>         return 1;
+$ dotnet test <worker>/Sol.sln
+exit=1
+   Assert.Equal() Failure: Values differ
+Actual:   1
+Expected: 0
+Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 8 ms - Lib.TestsB.dll (net9.0)
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 7 ms - Lib.TestsA.dll (net9.0)
+[xUnit.net 00:00:00.08]     Lib.TestsB.BTests.Zero [FAIL]
+worker bin/obj written? Debug Lib.csproj.nuget.dgspec.json Lib.csproj.nuget.g.props  | Lib/bin real dir: Directory
+worker Lib.dll built from mutant: Dec 7 22:55
+root Lib.dll untouched (mtime): Dec 7 22:40
+root Lib.TestsA/obj/project.assets.json mentions target/.csharp: 0
+$ (control) same worker with the original bytes of Calc.cs: dotnet test <worker>/Sol.sln
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 4 ms - Lib.TestsA.dll (net9.0)
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 5 ms - Lib.TestsB.dll (net9.0)
+$ cd <root> && dotnet build   (worker still present, built)
+exit=0
+    0 Error(s)
+Build succeeded.
+$ cd <root> && dotnet test  (root tests still pass against the original Calc.cs)
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 3 msPassed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 4 ms - Lib.TestsA.dll (net9.0)
+
+######## B: today's workers.rs rules unchanged (no MU-44), on a copy p2/solB of d5/sol (built)
+solB prebuild exit=0
+  link   .local
+  skip   Lib
+  link   Lib.TestsA
+  link   Lib.TestsB
+  link   Sol.sln
+  skip   target
+  link   test.log
+  link   Lib/.local
+  link   Lib/Lib.csproj
+  link   Lib/bin
+  link   Lib/obj
+  real   Lib/Calc.cs (mutated)
+$ dotnet test <worker>/Sol.sln
+exit=1
+root Lib.TestsB/obj/project.assets.json changed by the worker run: yes
+root Lib.TestsB/obj/project.assets.json mentions mutation-workers: 5
+$ cd <solB root> && dotnet build
+exit=0
+    0 Error(s)
+Build succeeded.

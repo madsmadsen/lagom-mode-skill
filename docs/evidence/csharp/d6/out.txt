@@ -1,0 +1,48 @@
+######## 0 baseline: no coverlet.collector
+exit=0
+Data collection : Could not find data collector 'XPlat Code Coverage'
+Data collection : Unable to find a datacollector with friendly name 'XPlat Code Coverage'.
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 4 ms - Lib.Tests.dll (net9.0)
+$ find . -name 'coverage.*'
+(end find)
+$ git status --short
+(end status)
+######## A: dotnet add package, git checkout csproj, then coverage run
+add-exit=0
+info : PackageReference for package 'coverlet.collector' version '10.1.1' added to file 'vA/Lib.Tests/Lib.Tests.csproj'.
+after checkout:
+coverlet mentions in obj/project.assets.json before test: 37
+exit=0
+Data collection : Could not find data collector 'XPlat Code Coverage'
+Data collection : Unable to find a datacollector with friendly name 'XPlat Code Coverage'.
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+$ find . -name 'coverage.*'
+(end find)
+$ git status --short
+(end status)
+coverlet mentions in obj/project.assets.json after test: 0
+######## A2: as A but dotnet test --no-restore
+add-exit=0
+exit=1
+/private/tmp/dotnet/sdk/9.0.321/Sdks/Microsoft.NET.Sdk/targets/Microsoft.PackageDependencyResolution.targets(266,5): error NETSDK1004: Assets file 'vA2/Lib/obj/project.assets.json' not found. Run a NuGet package restore to generate this file. [vA2/Lib/Lib.csproj]
+$ find . -name 'coverage.*'
+(end find)
+$ git status --short
+(end status)
+######## B: dotnet add package, keep csproj changed during run
+add-exit=0
+exit=0
+  vB/Lib.Tests/TestResults/ae66b67c-e456-4185-a1cb-22d201e1efe4/coverage.info
+Attachments:
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+$ find . -name 'coverage.*'
+./Lib.Tests/TestResults/ae66b67c-e456-4185-a1cb-22d201e1efe4/coverage.info
+(end find)
+$ git status --short
+ M Lib.Tests/Lib.Tests.csproj
+(end status)
+SF:/private/tmp/csharp-proofs/d6/vB/Lib/M.cs
+FN:1,System.Int32 Lib.M::Twice(System.Int32)
+FNDA:1,System.Int32 Lib.M::Twice(System.Int32)
+DA:2,1
+LF:1

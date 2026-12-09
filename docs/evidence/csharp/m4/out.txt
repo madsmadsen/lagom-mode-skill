@@ -1,0 +1,49 @@
+== 1 baseline
+exit=0
+    0 Error(s)
+    0 Warning(s)
+Build succeeded.
+== 2 .cs copy under target/mutation-workers/run-1/worker-0
+exit=1
+    0 Warning(s)
+    2 Error(s)
+Build FAILED.
+target/mutation-workers/run-1/worker-0/Board.cs(2,14): error CS0101: The namespace 'App' already contains a definition for 'Board' [App.csproj]
+target/mutation-workers/run-1/worker-0/Board.cs(4,16): error CS0111: Type 'Board' already defines a member called 'Size' with the same parameter types [App.csproj]
+== 3 same copy moved to target/.csharp/mutation-workers/run-1/worker-0
+exit=0
+    0 Error(s)
+    0 Warning(s)
+Build succeeded.
+== 4 worker also holds App.csproj; build inside worker
+exit=0
+    0 Error(s)
+    0 Warning(s)
+Build succeeded.
+.
+..
+.local
+App.csproj
+Board.cs
+bin
+obj
+== 4b root build with built worker under dot path
+exit=0
+    0 Error(s)
+    0 Warning(s)
+Build succeeded.
+== 5 same built worker at target/mutation-workers
+exit=1
+    0 Warning(s)
+    10 Error(s)
+Build FAILED.
+obj/Debug/net9.0/.NETCoreApp,Version=v9.0.AssemblyAttributes.cs(4,12): error CS0579: Duplicate 'global::System.Runtime.Versioning.TargetFrameworkAttribute' attribute [App.csproj]
+obj/Debug/net9.0/App.AssemblyInfo.cs(13,12): error CS0579: Duplicate 'System.Reflection.AssemblyCompanyAttribute' attribute [App.csproj]
+obj/Debug/net9.0/App.AssemblyInfo.cs(14,12): error CS0579: Duplicate 'System.Reflection.AssemblyConfigurationAttribute' attribute [App.csproj]
+obj/Debug/net9.0/App.AssemblyInfo.cs(15,12): error CS0579: Duplicate 'System.Reflection.AssemblyFileVersionAttribute' attribute [App.csproj]
+obj/Debug/net9.0/App.AssemblyInfo.cs(16,12): error CS0579: Duplicate 'System.Reflection.AssemblyInformationalVersionAttribute' attribute [App.csproj]
+obj/Debug/net9.0/App.AssemblyInfo.cs(17,12): error CS0579: Duplicate 'System.Reflection.AssemblyProductAttribute' attribute [App.csproj]
+obj/Debug/net9.0/App.AssemblyInfo.cs(18,12): error CS0579: Duplicate 'System.Reflection.AssemblyTitleAttribute' attribute [App.csproj]
+obj/Debug/net9.0/App.AssemblyInfo.cs(19,12): error CS0579: Duplicate 'System.Reflection.AssemblyVersionAttribute' attribute [App.csproj]
+target/mutation-workers/run-1/worker-0/Board.cs(2,14): error CS0101: The namespace 'App' already contains a definition for 'Board' [App.csproj]
+target/mutation-workers/run-1/worker-0/Board.cs(4,16): error CS0111: Type 'Board' already defines a member called 'Size' with the same parameter types [App.csproj]

@@ -1,0 +1,8 @@
+/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/Tools/Tools.csproj : warning : The local source '/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/localfeed' doesn't exist.
+/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/Tools/Tools.csproj : warning : The local source '/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/localfeed' doesn't exist.
+  Determining projects to restore...
+/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/Lib/Lib.csproj : error NU1301: The local source '/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/localfeed' doesn't exist. [/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/S.sln]
+/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/Lib.Tests/Lib.Tests.csproj : error NU1301: The local source '/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/localfeed' doesn't exist. [/private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/S.sln]
+  Restored /private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/Tools/Tools.csproj (in 39 ms).
+  Failed to restore /private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/Lib/Lib.csproj (in 39 ms).
+  Failed to restore /private/tmp/csharp-proofs/w11/copies/cold-all-nofeed/Lib.Tests/Lib.Tests.csproj (in 44 ms).

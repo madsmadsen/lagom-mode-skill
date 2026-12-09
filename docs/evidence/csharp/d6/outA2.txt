@@ -1,0 +1,13 @@
+######## A2 (fixed setup): add package, dotnet restore with csproj changed, git checkout csproj, dotnet test --no-restore
+add-exit=0
+restore-exit=0
+after checkout:
+exit=0
+  vA2/Lib.Tests/TestResults/d4bf63d7-62e3-4397-963c-0e8e214627fd/coverage.info
+Attachments:
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+$ find . -name 'coverage.*'
+./Lib.Tests/TestResults/d4bf63d7-62e3-4397-963c-0e8e214627fd/coverage.info
+(end find)
+$ git status --short
+(end status)

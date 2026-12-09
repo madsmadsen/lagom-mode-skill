@@ -1,0 +1,12 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/i7/b8mut/b8mut.csproj (in 25 ms).
+/private/tmp/csharp-proofs/p2/i7/b8mut/C.cs(6,16): warning CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/p2/i7/b8mut/b8mut.csproj]
+  b8mut -> /private/tmp/csharp-proofs/p2/i7/b8mut/bin/Debug/net9.0/b8mut.dll
+
+Build succeeded.
+
+/private/tmp/csharp-proofs/p2/i7/b8mut/C.cs(6,16): warning CS8794: An expression of type 'int' always matches the provided pattern. [/private/tmp/csharp-proofs/p2/i7/b8mut/b8mut.csproj]
+    1 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.73

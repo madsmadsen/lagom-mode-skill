@@ -1,0 +1,14 @@
+$ worker: dotnet test Sol.sln (mutant)
+exit=1
+Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 9 ms - Tests.dll (net9.0)
+$ root: dotnet build Sol.sln (root Calc.cs is the original)
+exit=0
+Build succeeded.
+    0 Error(s)
+0
+$ root: dotnet test Sol.sln --no-build
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 5 ms - Tests.dll (net9.0)
+$ root: dotnet test Sol.sln (with build)
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 4 ms - Tests.dll (net9.0)

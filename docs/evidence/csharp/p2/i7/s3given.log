@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/i7/s3given/s3given.csproj (in 25 ms).
+/private/tmp/csharp-proofs/p2/i7/s3given/C.cs(6,37): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match. [/private/tmp/csharp-proofs/p2/i7/s3given/s3given.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/p2/i7/s3given/C.cs(6,37): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match. [/private/tmp/csharp-proofs/p2/i7/s3given/s3given.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:00.59

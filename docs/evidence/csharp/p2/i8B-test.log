@@ -1,0 +1,34 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/solB/target/mutation-workers/run-1/worker-0/Lib/Lib.csproj (in 50 ms).
+  Restored /private/tmp/csharp-proofs/p2/solB/target/mutation-workers/run-1/worker-0/Lib.TestsB/Lib.TestsB.csproj (in 106 ms).
+  Restored /private/tmp/csharp-proofs/p2/solB/target/mutation-workers/run-1/worker-0/Lib.TestsA/Lib.TestsA.csproj (in 106 ms).
+  1 of 4 projects are up-to-date for restore.
+  Lib -> /private/tmp/csharp-proofs/p2/solB/target/mutation-workers/run-1/worker-0/Lib/bin/Debug/net9.0/Lib.dll
+  Lib.TestsB -> /private/tmp/csharp-proofs/p2/solB/target/mutation-workers/run-1/worker-0/Lib.TestsB/bin/Debug/net9.0/Lib.TestsB.dll
+  Lib.TestsA -> /private/tmp/csharp-proofs/p2/solB/target/mutation-workers/run-1/worker-0/Lib.TestsA/bin/Debug/net9.0/Lib.TestsA.dll
+Test run for /private/tmp/csharp-proofs/p2/solB/target/mutation-workers/run-1/worker-0/Lib.TestsB/bin/Debug/net9.0/Lib.TestsB.dll (.NETCoreApp,Version=v9.0)
+Test run for /private/tmp/csharp-proofs/p2/solB/target/mutation-workers/run-1/worker-0/Lib.TestsA/bin/Debug/net9.0/Lib.TestsA.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+An exception occurred while invoking executor 'executor://xunit/VsTestRunner2/netcoreapp': Could not load file or assembly 'xunit.abstractions, Version=2.0.0.0, Culture=neutral, PublicKeyToken=8d05b1bb7a6fdb6c'. The system cannot find the file specified.
+
+Stack trace:
+   at Xunit.Runner.VisualStudio.VsTestRunner.RunTests(IRunContext runContext, IFrameworkHandle frameworkHandle, LoggerHelper logger, TestPlatformContext testPlatformContext, RunSettings runSettings, Func`1 getRunInfos)
+   at Xunit.Runner.VisualStudio.VsTestRunner.Microsoft.VisualStudio.TestPlatform.ObjectModel.Adapter.ITestExecutor.RunTests(IEnumerable`1 sources, IRunContext runContext, IFrameworkHandle frameworkHandle) in /_/src/xunit.runner.visualstudio/VsTestRunner.cs:line 179
+   at Microsoft.VisualStudio.TestPlatform.CrossPlatEngine.Execution.BaseRunTests.RunTestInternalWithExecutors(IEnumerable`1 executorUriExtensionMap, Int64 totalTests) in /_/src/Microsoft.TestPlatform.CrossPlatEngine/Execution/BaseRunTests.cs:line 464
+
+An exception occurred while invoking executor 'executor://xunit/VsTestRunner2/netcoreapp': Could not load file or assembly 'xunit.abstractions, Version=2.0.0.0, Culture=neutral, PublicKeyToken=8d05b1bb7a6fdb6c'. The system cannot find the file specified.
+
+Stack trace:
+   at Xunit.Runner.VisualStudio.VsTestRunner.RunTests(IRunContext runContext, IFrameworkHandle frameworkHandle, LoggerHelper logger, TestPlatformContext testPlatformContext, RunSettings runSettings, Func`1 getRunInfos)
+   at Xunit.Runner.VisualStudio.VsTestRunner.Microsoft.VisualStudio.TestPlatform.ObjectModel.Adapter.ITestExecutor.RunTests(IEnumerable`1 sources, IRunContext runContext, IFrameworkHandle frameworkHandle) in /_/src/xunit.runner.visualstudio/VsTestRunner.cs:line 179
+   at Microsoft.VisualStudio.TestPlatform.CrossPlatEngine.Execution.BaseRunTests.RunTestInternalWithExecutors(IEnumerable`1 executorUriExtensionMap, Int64 totalTests) in /_/src/Microsoft.TestPlatform.CrossPlatEngine/Execution/BaseRunTests.cs:line 464
+
+
+

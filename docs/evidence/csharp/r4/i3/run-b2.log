@@ -1,0 +1,53 @@
++ cd /tmp/csharp-proofs/r4/i3/b
++ rm -rf Tmssdk
++ dotnet new mstest --sdk -n Tmssdk -o Tmssdk
+The template "MSTest Test Project" was created successfully.
+
+Processing post-creation actions...
+Restoring /private/tmp/csharp-proofs/r4/i3/b/Tmssdk/Tmssdk.csproj:
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/r4/i3/b/Tmssdk/Tmssdk.csproj (in 182 ms).
+Restore succeeded.
+
+
++ echo 'new mstest --sdk exit=0'
+new mstest --sdk exit=0
++ cat Tmssdk/Tmssdk.csproj
+<Project Sdk="MSTest.Sdk/3.6.4">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseVSTest>true</UseVSTest>
+  </PropertyGroup>
+
+</Project>
++ ls Tmssdk
+MSTestSettings.cs
+Test1.cs
+Tmssdk.csproj
+obj
++ grep -c Microsoft.NET.Test.Sdk Tmssdk/Tmssdk.csproj
+0
++ grep -c coverlet Tmssdk/Tmssdk.csproj
+0
++ cd Tmssdk
++ dotnet test
++ echo 'mstest --sdk dotnet test exit=0'
+mstest --sdk dotnet test exit=0
++ tail -15 test.log
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Tmssdk -> /private/tmp/csharp-proofs/r4/i3/b/Tmssdk/bin/Debug/net9.0/Tmssdk.dll
+Test run for /private/tmp/csharp-proofs/r4/i3/b/Tmssdk/bin/Debug/net9.0/Tmssdk.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 10 ms - Tmssdk.dll (net9.0)
++ grep -o '"Microsoft.NET.Test.Sdk/[0-9.]*"' obj/project.assets.json
++ sort -u
+"Microsoft.NET.Test.Sdk/17.11.1"
