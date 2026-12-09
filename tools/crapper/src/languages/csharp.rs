@@ -297,6 +297,20 @@ fn nested_function_base(data: &[u8], node: Node<'_>) -> Option<String> {
     Some(format!("{}.{}", chain.join("."), name))
 }
 
+/// The base name of a bound lambda that is an entry of its own, if it is one.
+fn nested_lambda_base(data: &[u8], node: Node<'_>) -> Option<String> {
+    if !is_local_declaration(node) {
+        return None;
+    }
+    bound_lambda(node)?;
+    if !inside_entry(data, node) {
+        return None;
+    }
+    let name = field_text(data, node, "name")?;
+    let chain = lexical_chain(data, node)?;
+    Some(format!("{}.{}", chain.join("."), name))
+}
+
 fn is_decision(node: Node<'_>) -> bool {
     if DECISION_TYPES.contains(&node.kind()) {
         return true;
@@ -321,9 +335,7 @@ fn is_complexity_skip(data: &[u8], node: Node<'_>) -> bool {
     if node.kind() == "local_function_statement" {
         return nested_function_base(data, node).is_some();
     }
-    node.kind() == "variable_declarator"
-        && is_local_declaration(node)
-        && bound_lambda(node).is_some()
+    node.kind() == "variable_declarator" && nested_lambda_base(data, node).is_some()
 }
 
 fn push_entry(
@@ -500,14 +512,11 @@ fn append_bound_lambda(
         return;
     };
     let complexity = complexity_of(data, value);
-    if inside_entry(data, node) {
-        let Some(chain) = lexical_chain(data, node) else {
-            return;
-        };
+    if let Some(base) = nested_lambda_base(data, node) {
         let namespace = declared_namespace(data, node).unwrap_or_default();
-        let claimed = claim(used, format!("{}.{}", chain.join("."), name));
+        let claimed = claim(used, base);
         push_entry(found, node, &claimed, &namespace, complexity, path);
-    } else if inside_global_statement(node) {
+    } else if !inside_entry(data, node) && inside_global_statement(node) {
         push_entry(found, node, &name, "Program", complexity, path);
     }
 }
@@ -637,11 +646,25 @@ fn literal_text(data: &[u8], node: Node<'_>) -> Option<String> {
             Some(strip_quotes(string_prefix(node_text(data, node))).replace("\"\"", "\""))
         }
         "raw_string_literal" => Some(content_parts(data, node, "raw_string_content")),
-        "interpolated_string_expression" => {
-            Some(strip_quotes(string_prefix(node_text(data, node))))
-        }
+        "interpolated_string_expression" => interpolation_body(data, node),
         _ => None,
     }
+}
+
+/// The text between the opening and the closing quote of an interpolated string. A raw
+/// interpolated string opens with three or more quotes after one or more `$` signs.
+fn interpolation_body(data: &[u8], node: Node<'_>) -> Option<String> {
+    let quotes: Vec<Node<'_>> = children(node)
+        .into_iter()
+        .filter(|child| matches!(child.kind(), "\"" | "interpolation_quote"))
+        .collect();
+    let start = quotes.first()?;
+    let end = quotes.last()?;
+    if start.id() == end.id() {
+        return None;
+    }
+    let body = data.get(start.end_byte()..end.start_byte())?;
+    Some(String::from_utf8_lossy(body).into_owned())
 }
 
 /// The text of the named content children, else the text without its outer quotes.
@@ -1197,6 +1220,9 @@ app.MapGet("/plain", () => 1);
 app.MapGet(@"C:\verbatim", () => 1);
 app.MapGet("""/raw""", () => 1);
 app.MapGet($"/users/{id}", () => 1);
+app.MapGet($@"/verbatim/{id}", () => 1);
+app.MapGet($"""/raw-interp/{id}""", () => 1);
+app.MapGet($$"""/multi/{{id}}""", () => 1);
 "##;
         let functions = functions_in_source(source, "src/Program.cs", "/proj");
         assert_eq!(
@@ -1206,6 +1232,9 @@ app.MapGet($"/users/{id}", () => 1);
                 ("Program", "GET C:\\verbatim", 1),
                 ("Program", "GET /raw", 1),
                 ("Program", "GET /users/{id}", 1),
+                ("Program", "GET /verbatim/{id}", 1),
+                ("Program", "GET /raw-interp/{id}", 1),
+                ("Program", "GET /multi/{{id}}", 1),
             ]
         );
     }
@@ -1405,6 +1434,18 @@ class C
             located(&functions),
             vec![("C", "Outer", 1), ("", "C.Outer.inner", 2)]
         );
+    }
+
+    // CR-41, R96, R102
+    #[test]
+    fn cr_41_csharp_route_bound_lambda_keeps_its_decisions() {
+        let source = r#"
+using Microsoft.AspNetCore.Builder;
+var app = WebApplication.Create();
+app.MapGet("/x", () => { System.Func<int, bool> ok = n => n > 0 && n < 9; return ok(1); });
+"#;
+        let functions = functions_in_source(source, "src/Program.cs", "/proj");
+        assert_eq!(located(&functions), vec![("Program", "GET /x", 2)]);
     }
 
     // CR-41, R102
