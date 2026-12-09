@@ -292,9 +292,6 @@ fn lexical_chain(data: &[u8], node: Node<'_>) -> Option<Vec<String>> {
 
 /// The base name of a local function that is an entry of its own, if it is one.
 fn nested_function_base(data: &[u8], node: Node<'_>) -> Option<String> {
-    if !has_body(node) || !inside_entry(data, node) {
-        return None;
-    }
     let name = field_text(data, node, "name")?;
     let chain = lexical_chain(data, node)?;
     Some(format!("{}.{}", chain.join("."), name))
@@ -1231,6 +1228,30 @@ app.MapGroup("/api").Map("/status", () => 1);
                 ("Program", "MAP /status", 1),
             ]
         );
+    }
+
+    // CR-40, R94, R95
+    #[test]
+    fn cr_40_csharp_route_named_arguments() {
+        let source = r#"
+var app = WebApplication.Create();
+app.MapGet(path: "/named", handler: () => 1);
+"#;
+        let functions = functions_in_source(source, "src/Program.cs", "/proj");
+        assert_eq!(located(&functions), vec![("Program", "GET /named", 1)]);
+    }
+
+    // CR-40, R94, R95
+    #[test]
+    fn cr_40_csharp_route_outside_a_method_keeps_the_namespace() {
+        let source = r#"
+class Router
+{
+    Func<int, int> Get = App.MapGet("/field", (x) => x > 0 ? 1 : 0);
+}
+"#;
+        let functions = functions_in_source(source, "src/Program.cs", "/proj");
+        assert_eq!(located(&functions), vec![("", "GET /field", 2)]);
     }
 
     // CR-40, R95
