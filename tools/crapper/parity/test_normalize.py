@@ -79,10 +79,10 @@ class NormalizePortOnlyHelp(unittest.TestCase):
 
     def test_csharp_languages_help_block_is_left_out(self):
         # CR-40: the port reads C#. The original reads no C#.
-        before = b"Rust (.rs), Python (.py).\n"
-        after = b"\nOptions:\n"
-        block = run.PORT_ONLY_HELP[4]
-        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
+        text = b"Rust (.rs), Python (.py).\n" + run.PORT_ONLY_HELP[4] + b"\nOptions:\n"
+        self.assertEqual(
+            run.normalize(text, MISSING), b"Rust (.rs), Python (.py).\n\nOptions:\n"
+        )
 
     def test_csharp_uml_viewer_help_row_is_left_out(self):
         # CR-40: the port names C# in the uml-viewer table. The original does not.

@@ -595,18 +595,23 @@ fn path_from_map_group(data: &[u8], callee: Option<Node<'_>>) -> Option<String> 
 
 fn literal_text(data: &[u8], node: Node<'_>) -> Option<String> {
     match node.kind() {
-        "string_literal" => Some(string_literal_content(data, node)),
-        "verbatim_string_literal" => Some(verbatim_content(node_text(data, node))),
-        "raw_string_literal" => Some(raw_content(data, node)),
-        "interpolated_string_expression" => Some(interpolated_content(node_text(data, node))),
+        "string_literal" => Some(content_parts(data, node, "string_literal_content")),
+        "verbatim_string_literal" => {
+            Some(strip_quotes(string_prefix(node_text(data, node))).replace("\"\"", "\""))
+        }
+        "raw_string_literal" => Some(content_parts(data, node, "raw_string_content")),
+        "interpolated_string_expression" => {
+            Some(strip_quotes(string_prefix(node_text(data, node))))
+        }
         _ => None,
     }
 }
 
-fn string_literal_content(data: &[u8], node: Node<'_>) -> String {
+/// The text of the named content children, else the text without its outer quotes.
+fn content_parts(data: &[u8], node: Node<'_>, kind: &str) -> String {
     let parts: String = children(node)
         .into_iter()
-        .filter(|child| child.kind() == "string_literal_content")
+        .filter(|child| child.kind() == kind)
         .map(|child| node_text(data, child))
         .collect();
     if parts.is_empty() {
@@ -623,35 +628,12 @@ fn strip_quotes(text: &str) -> String {
         .to_string()
 }
 
-fn verbatim_content(text: &str) -> String {
-    let inner = text
-        .strip_prefix("$@")
-        .or_else(|| text.strip_prefix("@$"))
-        .or_else(|| text.strip_prefix('@'))
-        .unwrap_or(text);
-    strip_quotes(inner).replace("\"\"", "\"")
-}
-
-fn raw_content(data: &[u8], node: Node<'_>) -> String {
-    let parts: String = children(node)
-        .into_iter()
-        .filter(|child| child.kind() == "raw_string_content")
-        .map(|child| node_text(data, child))
-        .collect();
-    if parts.is_empty() {
-        strip_quotes(node_text(data, node))
-    } else {
-        parts
-    }
-}
-
-fn interpolated_content(text: &str) -> String {
-    let inner = text
-        .strip_prefix("$@")
-        .or_else(|| text.strip_prefix("@$"))
-        .or_else(|| text.strip_prefix('$'))
-        .unwrap_or(text);
-    strip_quotes(inner)
+/// The text of a string after its `$`, `@`, `$@`, or `@$` prefix.
+fn string_prefix(text: &str) -> &str {
+    ["$@", "@$", "@", "$"]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .unwrap_or(text)
 }
 
 fn collect_routes<'t>(routes: &mut Vec<Route<'t>>, data: &[u8], call: Node<'t>) {
