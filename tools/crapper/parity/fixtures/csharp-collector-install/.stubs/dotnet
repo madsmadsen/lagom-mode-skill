@@ -1,0 +1,43 @@
+#!/bin/sh
+# Stub for `dotnet` in the csharp-collector-install fixture (CR-43).
+# `add` appends a PackageReference to the project file and a PackageVersion to
+# Directory.Packages.props, then strips the final newline of that file, as
+# EVIDENCE §4 and §13 record for the real command. `restore` exits 0 and leaves
+# the edit in place, because the port restores the bytes from its snapshot.
+# `test` accepts only the CR-43 vector with --no-restore, exits 2 while the
+# project file still names coverlet.collector, and writes one coverlet report.
+case "$1" in
+add)
+  [ "$#" -eq 4 ] || exit 2
+  [ "$3" = package ] || exit 2
+  [ "$4" = coverlet.collector ] || exit 2
+  [ -f "$2" ] || exit 2
+  printf '    <PackageReference Include="coverlet.collector" />\n' >> "$2" || exit 1
+  props=$PWD/Directory.Packages.props
+  [ -f "$props" ] || exit 2
+  printf '    <PackageVersion Include="coverlet.collector" Version="10.1.1" />\n' >> "$props" || exit 1
+  perl -0pi -e 's/\n\z//' "$props" || exit 1
+  ;;
+restore)
+  [ "$#" -eq 2 ] || exit 2
+  [ -f "$2" ] || exit 2
+  ;;
+test)
+  [ "$#" -eq 9 ] || exit 2
+  [ "$3" = --no-restore ] || exit 2
+  [ "$4" = --collect ] || exit 2
+  [ "$5" = "XPlat Code Coverage" ] || exit 2
+  [ "$6" = --results-directory ] || exit 2
+  raw=$7
+  [ "$8" = -- ] || exit 2
+  [ "$9" = DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov ] || exit 2
+  ! grep -q coverlet.collector tests/Demo.Tests/Demo.Tests.csproj || exit 2
+  source=$PWD/src/Demo/Board.cs
+  folder=$raw/cccccccc-0000-4000-8000-000000000003
+  mkdir -p "$folder" || exit 1
+  printf 'SF:%s\nDA:7,1\nend_of_record\n' "$source" > "$folder/coverage.info"
+  ;;
+*)
+  exit 2
+  ;;
+esac

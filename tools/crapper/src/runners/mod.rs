@@ -13,6 +13,8 @@ mod csharp_cov;
 mod rustpy;
 mod typescript_cov;
 
+pub(crate) use csharp_cov::recover_csharp;
+
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
