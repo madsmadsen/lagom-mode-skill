@@ -85,7 +85,7 @@ fn bound_name<'d>(data: &'d [u8], literal: Node) -> Option<&'d str> {
 /// The named children of `node` that are not comments. A comment between the items of a list
 /// must not move the pairing of a name with its value.
 fn named_children(node: Node) -> impl Iterator<Item = Node> {
-    (0..node.named_child_count())
+    (0..node.named_child_count() as u32)
         .filter_map(move |index| node.named_child(index))
         .filter(|child| child.kind() != "comment")
 }

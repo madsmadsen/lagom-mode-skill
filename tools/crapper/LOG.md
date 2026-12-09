@@ -623,3 +623,15 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Wrote three tests in `src/analyze.rs` first. Two failed with outer coverage 0.0 instead of 100.0 and 6/7. The third (no nested function) passed and guards the old behavior.
 - `analyze_files` now gives the spans of the nested entries of a file to `CoverageBundle::percent_for_excluding`. `span_totals` skips the lines in those spans for LCOV and Cloverage. `percent_for` keeps its signature. Go and JaCoCo are not changed.
 - Added CR-39 and AC-51 to the PRD. I did not add a `fixes.toml` entry: `tests/meta.rs` (AC-24) requires that every entry has `approved_by`, and only Mads Madsen can add that. The entry needs approval and a parity recording first.
+
+## 2026-12-09: one tree-sitter version in all three crates (CR-9, plan csharp-crapper Step T0)
+
+- Reason: owner decision 2 of `plans/csharp-crapper.md` asks for tree-sitter 0.27.2 in all three crates, so that the C# steps add one grammar version everywhere. T0 changes no behavior, and the crate PRDs record no crate version, so the step names CR-9.
+- Changed `Cargo.toml`: `tree-sitter = "0.27.2"`, and the grammar specs that dryer and mutator use: java 0.23.5, go 0.25.0, typescript 0.23.2, javascript 0.25.0, rust 0.24.2, python 0.25.0. A spec is a caret range, so the lock is the pin.
+- Ran `cargo update -p tree-sitter --precise 0.27.2`. Only the `tree-sitter` entry of `Cargo.lock` changed: 0.25.10 to 0.27.2, with its checksum, and its dependency list lost `regex-syntax`. No grammar entry changed.
+- One compile error: `src/languages/golang.rs:88` passed a `usize` from `named_child_count()` to `named_child`, which takes `u32` in 0.27. Added `as u32`, a type change only. No logic changed.
+- Python pins stay: crates.io 0.25.0 in crapper and mutator, the git pin `26855ea` in dryer (the dryer wrapper reason, see the entry above). No C# grammar was added; Step C1 adds it.
+- Proof (requirement R84, plan T0 items 1 and 4): `docs/evidence/csharp/t0-byte-proof.sh` builds the base binary (commit c8a1625) in a scratch copy under `/tmp`, builds the working-tree binary, and runs both on each of the 64 runs of `parity/coverage.toml` that need no host tool, on a copy of the whole `tools/` tree, and on an error corpus of 18 files (a missing closing brace or bracket, an open string, and a stray token for each of the six grammars). It keeps each exit code, stdout, stderr, and `.metrics/crap.edn`, and compares the exit code, the stdout, and the snapshot with `cmp`. All 83 cases were the same. Raw outputs are in `/tmp/csharp-crapper-t0-proof/`.
+- Parity: `python3.12 parity/run.py` gave `SUMMARY runs=71 pass=48 skip=1 diff=22 failed=0` and `RESULT pass` with the new binary, and the same two lines with the base binary (`--port-bin`). `parity/last-run.toml` did not change.
+- Other checks: `cargo test` 566 passed with no test edit, `cargo clippy --all-targets` no issues, `cargo fmt --check` clean.
+
