@@ -32,9 +32,9 @@ fn cover_csharp_with(
     notify: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
     let root = resolve(root);
+    clean_csharp_reports(&root);
     let units = solution_units(&root, files);
     if units.is_empty() {
-        clean_csharp_reports(&root);
         notify("No .sln or .slnx; skipping C# coverage.");
         return Ok(());
     }
@@ -44,8 +44,8 @@ fn cover_csharp_with(
     Ok(())
 }
 
-/// Remove every C# report of an earlier run, so that a skipped unit cannot score its
-/// functions with stale hits (CR-42).
+/// Remove every C# report of an earlier run, so that no unit of this run, and no unit that
+/// this run no longer visits, can score its functions with stale hits (CR-42).
 fn clean_csharp_reports(root: &Path) {
     clean_dir(&root.join("target").join("coverage").join("csharp"));
 }
@@ -107,7 +107,6 @@ fn cover_unit_with(
     let Some(report_dir) = report.parent().map(Path::to_path_buf) else {
         return Ok(());
     };
-    clean_dir(&report_dir);
     let solutions = solutions_in(unit);
     let [solution] = solutions.as_slice() else {
         notify(&format!(
@@ -384,6 +383,45 @@ mod tests {
         assert!(calls.is_empty());
         assert_eq!(warnings, vec!["No .sln or .slnx; skipping C# coverage."]);
         assert!(!root.join("target/coverage/csharp").exists());
+    }
+
+    // CR-42: a unit that this run no longer visits loses its report, so its functions cannot
+    // score with the hits of an earlier run while another unit runs.
+    #[test]
+    fn cr_42_csharp_clears_a_stale_report_of_a_skipped_unit() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "a/Demo.sln", "");
+        write(
+            &root,
+            "target/coverage/csharp/lcov.info",
+            "SF:a/src/One.cs\nDA:1,9\nend_of_record\n",
+        );
+        write(
+            &root,
+            "target/coverage/csharp/b/lcov.info",
+            "SF:b/src/Two.cs\nDA:1,9\nend_of_record\n",
+        );
+        let files = vec![
+            write(&root, "a/src/One.cs", "class One {}\n"),
+            write(&root, "b/src/Two.cs", "class Two {}\n"),
+        ];
+        let (done, warnings) = cover_with(&root, &files, &mut |cmd, _: &Path| {
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:a/src/One.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert!(warnings.is_empty());
+        assert_eq!(
+            fs::read_to_string(root.join("target/coverage/csharp/a/lcov.info")).unwrap(),
+            "SF:a/src/One.cs\nDA:1,1\nend_of_record\n"
+        );
+        assert!(!root.join("target/coverage/csharp/b").exists());
+        assert!(!lcov(&root).exists());
     }
 
     // CR-42: the run goes to the nearest solution, in the unit, with the collector and the
