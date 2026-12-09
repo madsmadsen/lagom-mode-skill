@@ -1,0 +1,2 @@
+namespace Lib;
+public static class A { public static int F(int x) => x + 1; }

@@ -1,0 +1,1 @@
+class C { void F(object x) { if (x is null) {} if (x is not null) {} } }

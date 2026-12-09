@@ -1,0 +1,27 @@
+[package]
+name = "crapper"
+version = "0.1.0"
+edition = "2021"
+description = "CRAP scores for Clojure, Java, Go, TypeScript, Rust, and Python (Rust port of unclebob/crapper)."
+authors = ["Mads Madsen <mads@onmadsen.com>"]
+license = "MIT"
+publish = false
+
+[dependencies]
+tree-sitter = "0.27.2"
+tree-sitter-java = "0.23.5"
+tree-sitter-go = "0.25.0"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-rust = "0.24.2"
+tree-sitter-python = "0.25.0"
+roxmltree = "0.20"
+regex = "1"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+toml = "0.8"
+
+[profile.release]
+opt-level = 3

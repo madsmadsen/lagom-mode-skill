@@ -1,0 +1,13 @@
+SF:/private/tmp/csharp-proofs/r4/i3/a/Lib/Class1.cs
+FN:1,System.Int32 Lib.Calc::Sign(System.Int32)
+FNDA:4,System.Int32 Lib.Calc::Sign(System.Int32)
+DA:2,4
+BRDA:2,7,0,1
+BRDA:2,7,1,0
+LF:1
+LH:1
+BRF:2
+BRH:1
+FNF:1
+FNH:1
+end_of_record

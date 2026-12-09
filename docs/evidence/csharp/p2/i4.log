@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/d7/bmut/bmut.csproj (in 38 ms).
+/private/tmp/csharp-proofs/d7/bmut/C.cs(6,16): error CS0219: The variable 'a' is assigned but its value is never used [/private/tmp/csharp-proofs/d7/bmut/bmut.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/d7/bmut/C.cs(6,16): error CS0219: The variable 'a' is assigned but its value is never used [/private/tmp/csharp-proofs/d7/bmut/bmut.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:01.28

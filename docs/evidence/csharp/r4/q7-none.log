@@ -1,0 +1,10 @@
++ set -x
++ rm -rf /tmp/csharp-proofs/r4/q7none
++ mkdir -p /tmp/csharp-proofs/r4/q7none
++ cd /tmp/csharp-proofs/r4/q7none
++ ls -A
++ dotnet test
+MSBUILD : error MSB1003: Specify a project or solution file. The current working directory does not contain a project or solution file.
++ ec=1
++ echo 'none: exit=1'
+none: exit=1

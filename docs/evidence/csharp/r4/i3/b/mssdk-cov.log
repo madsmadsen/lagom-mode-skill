@@ -1,0 +1,10 @@
+  Tmssdk -> /private/tmp/csharp-proofs/r4/i3/b/Tmssdk/bin/Debug/net9.0/Tmssdk.dll
+Test run for /private/tmp/csharp-proofs/r4/i3/b/Tmssdk/bin/Debug/net9.0/Tmssdk.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+Data collection : Unable to find a datacollector with friendly name 'XPlat Code Coverage'.
+Data collection : Could not find data collector 'XPlat Code Coverage'
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 10 ms - Tmssdk.dll (net9.0)

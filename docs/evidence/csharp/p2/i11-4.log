@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Lib -> /private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib/bin/Debug/net9.0/Lib.dll
+  Lib.TestsA -> /private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib.TestsA/bin/Debug/net9.0/Lib.TestsA.dll
+  Lib.TestsB -> /private/tmp/csharp-proofs/p2/sol11/target/.csharp/mutation-workers/run-1/worker-0/Lib.TestsB/bin/Debug/net9.0/Lib.TestsB.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.71

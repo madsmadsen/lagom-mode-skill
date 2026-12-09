@@ -1,0 +1,20 @@
+grammar.js sha256 a56a42a496a5e07dcd60374872795dff8e0da922bb4196214c1b0a26321c63dc, 2571 lines
+plan :1117 switch_section -> ok | line 1117: switch_section: $ => prec.left(seq(
+plan :1141 catch_clause -> ok | line 1141: catch_clause: $ => seq(
+plan :1154 catch_filter_clause -> ok | line 1154: catch_filter_clause: $ => seq('when', '(', $.expression, ')'),
+plan :1788 switch_expression_arm -> MISMATCH (rule at :1789) | line 1788: 
+plan :1795 when_clause -> MISMATCH (rule at :1796) | line 1795: 
+plan :1560 binary_expression -> ok | line 1560: binary_expression: $ => choice(
+plan :1538 assignment_expression -> ok | line 1538: assignment_expression: $ => seq(
+plan :1730 conditional_access_expression -> ok | line 1730: conditional_access_expression: $ => prec.right(PREC.CONDITIONAL, seq(
+plan :1722 conditional_expression -> ok | line 1722: conditional_expression: $ => prec.right(PREC.CONDITIONAL, seq(
+plan :1601 prefix_unary_expression -> ok | line 1601: prefix_unary_expression: $ => prec(PREC.UNARY, seq(
+plan :1596 postfix_unary_expression -> ok | line 1596: postfix_unary_expression: $ => prec(PREC.POSTFIX, seq(
+plan :1751 is_pattern_expression -> ok | line 1751: is_pattern_expression: $ => prec(PREC.REL, seq(
+plan :1434 negated_pattern -> ok | line 1434: negated_pattern: $ => seq('not', $.pattern),
+plan :1436 and_pattern -> ok | line 1436: and_pattern: $ => prec.left(PREC.AND, seq(
+plan :1442 or_pattern -> ok | line 1442: or_pattern: $ => prec.left(PREC.OR, seq(
+plan :1427 relational_pattern -> ok | line 1427: relational_pattern: $ => choice(
+plan :1285 constant_pattern -> ok | line 1285: constant_pattern: $ => choice(
+plan :1331 type_pattern -> ok | line 1331: type_pattern: $ => prec.right(2, field('type', $.type)),
+plan :2210 boolean_literal -> MISMATCH (rule at :2211) | line 2210: 

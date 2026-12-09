@@ -1,0 +1,204 @@
++ cd /tmp/csharp-proofs/r4/i3
++ rm -rf a b c
++ mkdir a
++ cd a
++ dotnet new sln -n S
++ dotnet new classlib -n Lib -o Lib
++ dotnet new xunit -n Lib.Tests -o Lib.Tests
++ sed -i '' /coverlet.collector/d Lib.Tests/Lib.Tests.csproj
++ cat
++ cat
++ cat
++ dotnet add Lib.Tests/Lib.Tests.csproj reference Lib/Lib.csproj
++ dotnet sln S.sln add Lib/Lib.csproj Lib.Tests/Lib.Tests.csproj
++ cat Lib.Tests/Lib.Tests.csproj
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Lib\Lib.csproj" />
+  </ItemGroup>
+
+</Project>
++ grep -c coverlet Lib.Tests/Lib.Tests.csproj
+0
++ dotnet restore S.sln
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/r4/i3/a/Lib.Tests/Lib.Tests.csproj (in 87 ms).
+  Restored /private/tmp/csharp-proofs/r4/i3/a/Lib/Lib.csproj (in 87 ms).
++ echo 'restore exit=0'
+restore exit=0
++ grep -o '"coverlet.collector/[0-9.]*"' Lib.Tests/obj/project.assets.json
++ sort -u
+"coverlet.collector/6.0.2"
++ grep -o '"coverlet.collector/[0-9.]*"' Lib/obj/project.assets.json
++ sort -u
+"coverlet.collector/6.0.2"
++ dotnet test S.sln --no-restore --collect 'XPlat Code Coverage' --results-directory /tmp/csharp-proofs/r4/i3/a/raw -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov
+  Lib -> /private/tmp/csharp-proofs/r4/i3/a/Lib/bin/Debug/net9.0/Lib.dll
+  Lib.Tests -> /private/tmp/csharp-proofs/r4/i3/a/Lib.Tests/bin/Debug/net9.0/Lib.Tests.dll
+Test run for /private/tmp/csharp-proofs/r4/i3/a/Lib.Tests/bin/Debug/net9.0/Lib.Tests.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+
+Attachments:
+  /tmp/csharp-proofs/r4/i3/a/raw/1bed9b6a-5d1c-4c3a-a71a-f008058f08b5/coverage.info
++ echo 'test exit=0'
+test exit=0
++ find raw -name coverage.info
+raw/1bed9b6a-5d1c-4c3a-a71a-f008058f08b5/coverage.info
++ cd /tmp/csharp-proofs/r4/i3
++ mkdir b
++ cd b
++ for t in xunit nunit mstest
++ dotnet new xunit -n Txunit -o Txunit
++ echo 'new xunit exit=0'
+new xunit exit=0
++ echo '---- Txunit/Txunit.csproj'
+---- Txunit/Txunit.csproj
++ cat Txunit/Txunit.csproj
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>
++ echo '---- grep Microsoft.NET.Test.Sdk:'
+---- grep Microsoft.NET.Test.Sdk:
++ grep -n 'Microsoft.NET.Test.Sdk\|Sdk=' Txunit/Txunit.csproj
+1:﻿<Project Sdk="Microsoft.NET.Sdk">
+12:    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
++ for t in xunit nunit mstest
++ dotnet new nunit -n Tnunit -o Tnunit
++ echo 'new nunit exit=0'
+new nunit exit=0
++ echo '---- Tnunit/Tnunit.csproj'
+---- Tnunit/Tnunit.csproj
++ cat Tnunit/Tnunit.csproj
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.2" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="NUnit" Version="4.2.2" />
+    <PackageReference Include="NUnit.Analyzers" Version="4.4.0" />
+    <PackageReference Include="NUnit3TestAdapter" Version="4.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="NUnit.Framework" />
+  </ItemGroup>
+
+</Project>
++ echo '---- grep Microsoft.NET.Test.Sdk:'
+---- grep Microsoft.NET.Test.Sdk:
++ grep -n 'Microsoft.NET.Test.Sdk\|Sdk=' Tnunit/Tnunit.csproj
+1:﻿<Project Sdk="Microsoft.NET.Sdk">
+13:    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
++ for t in xunit nunit mstest
++ dotnet new mstest -n Tmstest -o Tmstest
++ echo 'new mstest exit=0'
+new mstest exit=0
++ echo '---- Tmstest/Tmstest.csproj'
+---- Tmstest/Tmstest.csproj
++ cat Tmstest/Tmstest.csproj
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="MSTest" Version="3.6.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
+  </ItemGroup>
+
+</Project>
++ echo '---- grep Microsoft.NET.Test.Sdk:'
+---- grep Microsoft.NET.Test.Sdk:
++ grep -n 'Microsoft.NET.Test.Sdk\|Sdk=' Tmstest/Tmstest.csproj
+1:<Project Sdk="Microsoft.NET.Sdk">
+11:    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
++ dotnet new mstest --help
++ grep -i -A4 sdk
+  --sdk                              Use MSTest.Sdk project style. More 
+                                     information at https://aka.ms/mstest/sdk
+                                     Type: bool
+                                     Default: False
+  --test-runner <choice>             Select the runner/platform. More 
+                                     information at 
+                                     https://aka.ms/mstest/sdk/extensions-profil
+                                     e
+                                     Type: choice
+                                       MSTest  Use MSTest Runner 
+                                     (Microsoft.Testing.Platform)
+--
+  --extensions-profile <choice>      Select the SDK extensions profile when 
+                                     using MSTest Runner. More information at 
+                                     https://aka.ms/mstest/sdk/extensions-profil
+                                     e
+                                     Enabled if: UseMSTestSdk && (TestRunner == 
+                                     MSTest)
+                                     Type: choice
+                                       Default       Default extensions profile 
+                                     (recommended)
++ cd /tmp/csharp-proofs/r4/i3
++ mkdir c
++ cd c
++ dotnet new classlib -n L -o .
++ dotnet test
++ echo 'classlib dotnet test exit=0'
+classlib dotnet test exit=0
++ cat test.log
+  Determining projects to restore...
+  All projects are up-to-date for restore.

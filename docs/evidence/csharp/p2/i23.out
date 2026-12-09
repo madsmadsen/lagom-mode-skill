@@ -1,0 +1,109 @@
+################ item 2: CPM, fresh clone (no bin/obj)
+$ dotnet add src/Lib.Tests/Lib.Tests.csproj package coverlet.collector
+exit=0
+info : PackageReference for package 'coverlet.collector' added to 'i2/src/Lib.Tests/Lib.Tests.csproj' and PackageVersion added to central package management file 'i2/Directory.Packages.props'.
+info : PackageReference for package 'coverlet.collector' version '10.1.1' added to file 'i2/Directory.Packages.props'.
+$ git status --short
+ M Directory.Packages.props
+ M src/Lib.Tests/Lib.Tests.csproj
+$ dotnet restore src/S.sln
+exit=0
+coverlet in src/Lib.Tests/obj/project.assets.json: 38
+$ git checkout -- .
+$ git status --short
+(end status)
+$ dotnet test src/S.sln --no-restore --collect "XPlat Code Coverage" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov
+exit=0
+  i2/src/Lib.Tests/TestResults/6d873068-099a-43c5-8b20-21ef14fd62e0/coverage.info
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+$ find . -name coverage.info
+./src/Lib.Tests/TestResults/6d873068-099a-43c5-8b20-21ef14fd62e0/coverage.info
+(end find)
+SF:/private/tmp/csharp-proofs/p2/sw/i2/src/Lib/M.cs
+DA:2,1
+$ git status --short
+(end status)
+
+################ item 3a: CPM, dotnet build first, then the same steps
+$ dotnet build src/S.sln
+exit=0
+Build succeeded.
+$ dotnet add src/Lib.Tests/Lib.Tests.csproj package coverlet.collector
+exit=0
+info : PackageReference for package 'coverlet.collector' added to 'i3a/src/Lib.Tests/Lib.Tests.csproj' and PackageVersion added to central package management file 'i3a/Directory.Packages.props'.
+info : PackageReference for package 'coverlet.collector' version '10.1.1' added to file 'i3a/Directory.Packages.props'.
+$ git status --short
+ M Directory.Packages.props
+ M src/Lib.Tests/Lib.Tests.csproj
+$ dotnet restore src/S.sln
+exit=0
+coverlet in src/Lib.Tests/obj/project.assets.json: 38
+$ git checkout -- .
+$ git status --short
+(end status)
+$ dotnet test src/S.sln --no-restore --collect "XPlat Code Coverage" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov
+exit=0
+  i3a/src/Lib.Tests/TestResults/25496039-2e60-4978-9fe1-eb0bd3e5293f/coverage.info
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 4 ms - Lib.Tests.dll (net9.0)
+$ find . -name coverage.info
+./src/Lib.Tests/TestResults/25496039-2e60-4978-9fe1-eb0bd3e5293f/coverage.info
+(end find)
+SF:/private/tmp/csharp-proofs/p2/sw/i3a/src/Lib/M.cs
+DA:2,1
+$ git status --short
+(end status)
+
+################ item 3b: CPM + RestorePackagesWithLockFile=true, committed packages.lock.json
+5:    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+pre-restore exit=0
+$ git ls-files | grep lock
+src/Lib.Tests/packages.lock.json
+coverlet in committed lock: 0
+$ dotnet add src/Lib.Tests/Lib.Tests.csproj package coverlet.collector
+exit=0
+info : PackageReference for package 'coverlet.collector' added to 'i3b/src/Lib.Tests/Lib.Tests.csproj' and PackageVersion added to central package management file 'i3b/Directory.Packages.props'.
+info : PackageReference for package 'coverlet.collector' version '10.1.1' added to file 'i3b/Directory.Packages.props'.
+$ git status --short
+ M Directory.Packages.props
+ M src/Lib.Tests/Lib.Tests.csproj
+ M src/Lib.Tests/packages.lock.json
+$ dotnet restore src/S.sln
+exit=0
+coverlet in src/Lib.Tests/obj/project.assets.json: 38
+$ git checkout -- .
+$ git status --short
+(end status)
+$ dotnet test src/S.sln --no-restore --collect "XPlat Code Coverage" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov
+exit=0
+  i3b/src/Lib.Tests/TestResults/c619708f-7bfd-40a0-8d81-7af6be67a112/coverage.info
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+$ find . -name coverage.info
+./src/Lib.Tests/TestResults/c619708f-7bfd-40a0-8d81-7af6be67a112/coverage.info
+(end find)
+SF:/private/tmp/csharp-proofs/p2/sw/i3b/src/Lib/M.cs
+DA:2,1
+$ git status --short
+(end status)
+coverlet in lock after test: 0
+
+################ item 3c: as 3b, plus RestoreLockedMode=true (CI setting)
+pre-restore exit=0
+$ dotnet add src/Lib.Tests/Lib.Tests.csproj package coverlet.collector
+exit=1
+error: NU1004: The package references have changed for net9.0. Lock file's package references: Microsoft.NET.Test.Sdk:[17.12.0, ), xunit:[2.9.2, ), xunit.runner.visualstudio:[2.8.2, ), project's package references: coverlet.collector:[10.1.1, ), Microsoft.NET.Test.Sdk:[17.12.0, ), xunit:[2.9.2, ), xunit.runner.visualstudio:[2.8.2, ).The packages lock file is inconsistent with the project dependencies so restore can't be run in locked mode. Disable the RestoreLockedMode MSBuild property or pass an explicit --force-evaluate option to run restore to update the lock file.
+error: Value cannot be null. (Parameter 'version')
+$ git status --short
+$ dotnet restore src/S.sln
+exit=0
+coverlet in src/Lib.Tests/obj/project.assets.json: 0
+$ git checkout -- .
+$ git status --short
+(end status)
+$ dotnet test src/S.sln --no-restore --collect "XPlat Code Coverage" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov
+exit=0
+Data collection : Could not find data collector 'XPlat Code Coverage'
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+$ find . -name coverage.info
+(end find)
+$ git status --short
+(end status)

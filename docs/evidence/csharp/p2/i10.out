@@ -1,0 +1,13 @@
+== t1: exit=0   | return o is System.IO.Stream and System.IDisposable;
+== t2: exit=1   | return o is string and System.IDisposable;
+  C.cs(6,32): error CS8121: An expression of type 'string' cannot be handled by a pattern of type 'IDisposable'.
+== t3: exit=0   | return o is System.IDisposable and System.IComparable;
+== t4: exit=1   | return o is string and System.IO.Stream;
+  C.cs(6,32): error CS8121: An expression of type 'string' cannot be handled by a pattern of type 'Stream'.
+== t5: exit=1   | return o is System.IO.Stream and System.Exception;
+  C.cs(6,42): error CS8121: An expression of type 'Stream' cannot be handled by a pattern of type 'Exception'.
+== t6: exit=0   | return o is System.IO.Stream and System.IComparable;
+== t7: exit=0   | return o is string and System.IComparable;
+== t8: exit=0   | return o is int and System.IComparable;
+== t9: exit=1   | return o is int and System.IDisposable;
+  C.cs(6,29): error CS8121: An expression of type 'int' cannot be handled by a pattern of type 'IDisposable'.

@@ -1,0 +1,36 @@
+# Check of the C# node names against the other grammars (plan section 2, "Other grammars")
+
+Command, run after `cargo fetch` in `tools/crapper` and `tools/dryer`:
+
+```
+grep -HnoE '"type": "(type_parameter_list|real_literal|verbatim_string_literal|invocation_expression|implicit_object_creation_expression|member_access_expression|member_binding_expression|qualified_name|generic_name|type_argument_list|interpolated_string_expression)"' \
+  /Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-go-0.25.0/src/node-types.json \
+  /Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-java-0.23.5/src/node-types.json \
+  /Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-javascript-0.25.0/src/node-types.json \
+  /Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-python-0.25.0/src/node-types.json \
+  /Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-rust-0.24.2/src/node-types.json \
+  /Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-typescript-0.23.2/typescript/src/node-types.json \
+  /Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-typescript-0.23.2/tsx/src/node-types.json \
+  /Users/user/.cargo/git/checkouts/tree-sitter-python-0f2b119300b8b01b/26855ea/src/node-types.json
+```
+
+Files:
+
+- go 0.25.0
+- java 0.23.5
+- javascript 0.25.0
+- python 0.25.0
+- rust 0.24.2
+- typescript 0.23.2 (`typescript` and `tsx`)
+- the python git checkout `26855ea`
+
+Output:
+
+```
+/Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-go-0.25.0/src/node-types.json:1139:"type": "type_parameter_list"
+/Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-go-0.25.0/src/node-types.json:2151:"type": "type_parameter_list"
+/Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-go-0.25.0/src/node-types.json:2357:"type": "type_parameter_list"
+/Users/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tree-sitter-go-0.25.0/src/node-types.json:2400:"type": "type_parameter_list"
+```
+
+The output holds only the `type_parameter_list` lines of go. The other ten names occur in no other grammar of the three crates.

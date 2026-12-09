@@ -1,0 +1,35 @@
+#[cfg(test)]
+mod tests {
+    fn errno() -> i32 { std::io::Error::last_os_error().raw_os_error().unwrap_or(0) }
+    #[test]
+    fn own_pid_null_signal() {
+        let r = unsafe { libc::kill(std::process::id() as i32, 0) };
+        println!("kill(own, 0) = {r}");
+    }
+    #[test]
+    fn pid1_null_signal() {
+        let r = unsafe { libc::kill(1, 0) };
+        let e = errno();
+        println!("kill(1, 0) = {r} errno={e} EPERM={} euid={}", libc::EPERM, unsafe { libc::geteuid() });
+    }
+    #[test]
+    fn waited_child() {
+        let mut c = std::process::Command::new("true").spawn().unwrap();
+        let pid = c.id() as i32;
+        let before = unsafe { libc::kill(pid, 0) };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let zombie = unsafe { libc::kill(pid, 0) };
+        let ez = errno();
+        c.wait().unwrap();
+        let after = unsafe { libc::kill(pid, 0) };
+        let ea = errno();
+        println!("child: before={before} zombie={zombie}/{ez} after_wait={after}/errno {ea} ESRCH={}", libc::ESRCH);
+    }
+    #[test]
+    fn sighup_to_self() {
+        println!("SIGHUP={}", libc::SIGHUP);
+        let r = unsafe { libc::kill(std::process::id() as i32, libc::SIGHUP) };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        println!("still alive after kill(own, SIGHUP) = {r}");
+    }
+}

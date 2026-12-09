@@ -1,0 +1,31 @@
+$ dotnet test --collect "XPlat Code Coverage" --results-directory /tmp/csharp-proofs/r1/raw -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 6 ms - Lib.TestsB.dll (net9.0)
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 6 ms - Lib.TestsA.dll (net9.0)
+Attachments:
+  /tmp/csharp-proofs/r1/raw/aa3d293d-bedf-45a2-84b7-e5950bf89664/coverage.info
+  /tmp/csharp-proofs/r1/raw/29f880e5-d423-4a97-a855-26417e15fae7/coverage.info
+$ find /tmp/csharp-proofs/r1/raw -name coverage.info
+/tmp/csharp-proofs/r1/raw/29f880e5-d423-4a97-a855-26417e15fae7/coverage.info
+/tmp/csharp-proofs/r1/raw/aa3d293d-bedf-45a2-84b7-e5950bf89664/coverage.info
+files:        2
+GUID folders:        2
+$ find /tmp/csharp-proofs/r1/raw (all)
+/tmp/csharp-proofs/r1/raw
+/tmp/csharp-proofs/r1/raw/29f880e5-d423-4a97-a855-26417e15fae7
+/tmp/csharp-proofs/r1/raw/29f880e5-d423-4a97-a855-26417e15fae7/coverage.info
+/tmp/csharp-proofs/r1/raw/aa3d293d-bedf-45a2-84b7-e5950bf89664
+/tmp/csharp-proofs/r1/raw/aa3d293d-bedf-45a2-84b7-e5950bf89664/coverage.info
+== /tmp/csharp-proofs/r1/raw/29f880e5-d423-4a97-a855-26417e15fae7/coverage.info
+SF:/private/tmp/csharp-proofs/d5/sol/Lib/Calc.cs
+DA:7,1
+DA:10,0
+DA:13,1
+DA:15,0
+== /tmp/csharp-proofs/r1/raw/aa3d293d-bedf-45a2-84b7-e5950bf89664/coverage.info
+SF:/private/tmp/csharp-proofs/d5/sol/Lib/Calc.cs
+DA:7,0
+DA:10,1
+DA:13,0
+DA:15,1
+$ find . -path "*TestResults*" -newer /tmp/csharp-proofs/p2/i1.sh -name coverage.info  (new files under project folders?)

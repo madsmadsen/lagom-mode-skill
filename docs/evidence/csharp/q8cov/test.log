@@ -1,0 +1,15 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/q8cov/Lib.Tests/Lib.Tests.csproj (in 274 ms).
+  1 of 2 projects are up-to-date for restore.
+  Lib -> /private/tmp/csharp-proofs/q8cov/Lib/bin/Debug/net9.0/Lib.dll
+  Lib.Tests -> /private/tmp/csharp-proofs/q8cov/Lib.Tests/bin/Debug/net9.0/Lib.Tests.dll
+Test run for /private/tmp/csharp-proofs/q8cov/Lib.Tests/bin/Debug/net9.0/Lib.Tests.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 3 ms - Lib.Tests.dll (net9.0)
+
+Attachments:
+  /tmp/csharp-proofs/q8cov/raw/e982abc0-a727-4766-9cbd-d92e20040b11/coverage.info

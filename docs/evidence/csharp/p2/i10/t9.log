@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/i10/t9/t9.csproj (in 27 ms).
+/private/tmp/csharp-proofs/p2/i10/t9/C.cs(6,29): error CS8121: An expression of type 'int' cannot be handled by a pattern of type 'IDisposable'. [/private/tmp/csharp-proofs/p2/i10/t9/t9.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/p2/i10/t9/C.cs(6,29): error CS8121: An expression of type 'int' cannot be handled by a pattern of type 'IDisposable'. [/private/tmp/csharp-proofs/p2/i10/t9/t9.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:01.01

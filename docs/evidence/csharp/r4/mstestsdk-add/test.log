@@ -1,0 +1,15 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/r4/mstestsdk-add/T/T.csproj (in 172 ms).
+  1 of 2 projects are up-to-date for restore.
+  Lib -> /private/tmp/csharp-proofs/r4/mstestsdk-add/Lib/bin/Debug/net9.0/Lib.dll
+  T -> /private/tmp/csharp-proofs/r4/mstestsdk-add/T/bin/Debug/net9.0/T.dll
+Test run for /private/tmp/csharp-proofs/r4/mstestsdk-add/T/bin/Debug/net9.0/T.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 10 ms - T.dll (net9.0)
+
+Attachments:
+  /tmp/csharp-proofs/r4/mstestsdk-add/raw/366c2a8f-42a5-4c76-9873-14a6f735fa15/coverage.info

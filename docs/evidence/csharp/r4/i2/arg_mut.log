@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/r4/i2/arg_mut/arg_mut.csproj (in 25 ms).
+/private/tmp/csharp-proofs/r4/i2/arg_mut/C.cs(4,46): error CS8115: A throw expression is not allowed in this context. [/private/tmp/csharp-proofs/r4/i2/arg_mut/arg_mut.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/r4/i2/arg_mut/C.cs(4,46): error CS8115: A throw expression is not allowed in this context. [/private/tmp/csharp-proofs/r4/i2/arg_mut/arg_mut.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:00.69

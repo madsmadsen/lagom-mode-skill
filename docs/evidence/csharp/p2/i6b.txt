@@ -1,0 +1,4 @@
+d7|bool F(int x, object? o)|return o is string { Length: var n } or int;
+d8|bool F(int x, object? o)|return o is string _ or int;
+d9|bool F(int x, object? o)|return o is int i and > 0 and < 9;
+d9mut|bool F(int x, object? o)|return o is int i and (> 0 or < 9);

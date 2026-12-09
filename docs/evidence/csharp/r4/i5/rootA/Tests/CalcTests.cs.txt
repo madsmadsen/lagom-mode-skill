@@ -1,0 +1,6 @@
+namespace Tests;
+public class CalcTests
+{
+    [Fact] public void Pos() => Assert.Equal(1, Lib.Calc.Sign(5));
+    [Fact] public void Zero() => Assert.Equal(0, Lib.Calc.Sign(0));
+}

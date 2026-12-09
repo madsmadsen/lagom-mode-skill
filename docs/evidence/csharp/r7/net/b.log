@@ -1,0 +1,5 @@
+error: no matching package named `tree-sitter-c-sharp` found
+location searched: crates.io index
+required by package `netb v0.1.0 (/private/tmp/csharp-proofs/r7/net/b)`
+note: offline mode (via `--offline`) can sometimes cause surprising resolution failures
+help: if this error is too confusing you may wish to retry without `--offline`

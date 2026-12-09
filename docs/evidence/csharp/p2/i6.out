@@ -1,0 +1,27 @@
+== d1: exit=1   | return o is string s or int;
+  C.cs(6,28): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+== d2: exit=1   | return o is string s or int i;
+  C.cs(6,28): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+  C.cs(6,37): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+== d3orig: exit=0   | return o is string s and { Length: > 0 };
+== d3mut: exit=1   | return o is string s or { Length: > 0 };
+  C.cs(6,28): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+  C.cs(6,35): error CS0117: 'object' does not contain a definition for 'Length'
+== d4orig: exit=0   | return o is int i and > 0;
+== d4mut: exit=1   | return o is int i or > 0;
+  C.cs(6,25): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+== d5orig: exit=0   | return o is (string s) and (string t);
+== d5mut: exit=1   | return o is (string s) or (string t);
+  C.cs(6,29): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+  C.cs(6,43): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+== d6orig: exit=0   | return o is not string s;
+== d6mut: exit=0   | return o is string s;
+== d7: exit=1   | return o is string { Length: var n } or int;
+  C.cs(6,42): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+== d8: exit=0   | return o is string _ or int;
+== d9: exit=0   | return o is int i and > 0 and < 9;
+== d9mut: exit=0   | return o is int i and (> 0 or < 9);
+== d10mut: exit=1   | return o is int i or > 0 and < 9;
+  C.cs(6,25): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+== d11mut: exit=1   | return o is int i and > 0 or < 9;
+  C.cs(6,25): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.

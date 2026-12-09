@@ -1,0 +1,8 @@
+namespace P;
+public static class C
+{
+    public static int F(int x)
+    {
+        return x is > 0 or < 10 ? 1 : 0;
+    }
+}

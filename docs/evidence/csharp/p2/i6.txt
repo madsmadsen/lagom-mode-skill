@@ -1,0 +1,10 @@
+d1|bool F(int x, object? o)|return o is string s or int;
+d2|bool F(int x, object? o)|return o is string s or int i;
+d3orig|bool F(int x, object? o)|return o is string s and { Length: > 0 };
+d3mut|bool F(int x, object? o)|return o is string s or { Length: > 0 };
+d4orig|bool F(int x, object? o)|return o is int i and > 0;
+d4mut|bool F(int x, object? o)|return o is int i or > 0;
+d5orig|bool F(int x, object? o)|return o is (string s) and (string t);
+d5mut|bool F(int x, object? o)|return o is (string s) or (string t);
+d6orig|bool F(int x, object? o)|return o is not string s;
+d6mut|bool F(int x, object? o)|return o is string s;

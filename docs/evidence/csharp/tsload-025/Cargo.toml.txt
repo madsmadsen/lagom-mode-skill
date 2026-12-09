@@ -1,0 +1,8 @@
+[package]
+name = "tsload025"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tree-sitter = "=0.25.10"
+tree-sitter-c-sharp = "=0.24.0"

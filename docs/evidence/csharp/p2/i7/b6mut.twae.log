@@ -1,0 +1,11 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/i7/b6mut/b6mut.csproj (in 39 ms).
+/private/tmp/csharp-proofs/p2/i7/b6mut/C.cs(6,18): error CS8509: The switch expression does not handle all possible values of its input type (it is not exhaustive). For example, the pattern '0' is not covered. [/private/tmp/csharp-proofs/p2/i7/b6mut/b6mut.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/p2/i7/b6mut/C.cs(6,18): error CS8509: The switch expression does not handle all possible values of its input type (it is not exhaustive). For example, the pattern '0' is not covered. [/private/tmp/csharp-proofs/p2/i7/b6mut/b6mut.csproj]
+    0 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:00.58

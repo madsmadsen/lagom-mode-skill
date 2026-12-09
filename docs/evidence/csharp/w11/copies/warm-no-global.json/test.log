@@ -1,0 +1,7 @@
+/private/tmp/csharp-proofs/w11/copies/warm-no-global.json/Tools/Tools.csproj : error : Could not resolve SDK "Microsoft.Build.NoTargets". Exactly one of the probing messages below indicates why we could not resolve the SDK. Investigate and resolve that message to correctly specify the SDK.
+/private/tmp/csharp-proofs/w11/copies/warm-no-global.json/Tools/Tools.csproj : error :   SDK resolver "Microsoft.DotNet.MSBuildWorkloadSdkResolver" returned null.
+/private/tmp/csharp-proofs/w11/copies/warm-no-global.json/Tools/Tools.csproj : error :   The NuGetSdkResolver did not resolve this SDK because there was no version specified in the project or global.json.
+/private/tmp/csharp-proofs/w11/copies/warm-no-global.json/Tools/Tools.csproj : warning NU1503: Skipping restore for project '/private/tmp/csharp-proofs/w11/copies/warm-no-global.json/Tools/Tools.csproj'. The project file may be invalid or missing targets required for restore. [/private/tmp/csharp-proofs/w11/copies/warm-no-global.json/S.sln]
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/w11/copies/warm-no-global.json/Lib/Lib.csproj (in 109 ms).
+  Restored /private/tmp/csharp-proofs/w11/copies/warm-no-global.json/Lib.Tests/Lib.Tests.csproj (in 111 ms).

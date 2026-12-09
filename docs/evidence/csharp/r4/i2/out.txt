@@ -1,0 +1,28 @@
+== decl_orig: exit=0
+    public static string F(string a) { string c = a ?? throw new System.ArgumentNullException(); return c; }
+== decl_mut: exit=1
+    public static string F(string a) { string c = throw new System.ArgumentNullException(); return c; }
+C.cs(4,51): error CS8115: A throw expression is not allowed in this context.
+== ret_orig: exit=0
+    public static string F(string a) { return a ?? throw new System.ArgumentNullException(); }
+== ret_mut: exit=1
+    public static string F(string a) { return throw new System.ArgumentNullException(); }
+C.cs(4,47): error CS8115: A throw expression is not allowed in this context.
+== arg_orig: exit=0
+    public static int F(string a) { return G(a ?? throw new System.ArgumentNullException()); } static int G(string s) => s.Length;
+== arg_mut: exit=1
+    public static int F(string a) { return G(throw new System.ArgumentNullException()); } static int G(string s) => s.Length;
+C.cs(4,46): error CS8115: A throw expression is not allowed in this context.
+== body_orig: exit=0
+    public static string F(string a) => a ?? throw new System.ArgumentNullException();
+== body_mut: exit=0
+    public static string F(string a) => throw new System.ArgumentNullException();
+== lam_orig: exit=0
+    public static System.Func<string, string> F = a => a ?? throw new System.ArgumentNullException();
+== lam_mut: exit=0
+    public static System.Func<string, string> F = a => throw new System.ArgumentNullException();
+== asg_orig: exit=0
+    static string _s; public static void F(string a) { _s = a ?? throw new System.ArgumentNullException(); }
+== asg_mut: exit=1
+    static string _s; public static void F(string a) { _s = throw new System.ArgumentNullException(); }
+C.cs(4,61): error CS8115: A throw expression is not allowed in this context.

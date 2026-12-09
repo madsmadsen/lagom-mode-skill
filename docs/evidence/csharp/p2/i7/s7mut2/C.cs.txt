@@ -1,0 +1,8 @@
+namespace P;
+public static class C
+{
+    public static int F(int x)
+    {
+        switch (x) { case >= 0: return 2; case > 0: return 1; default: return 0; }
+    }
+}

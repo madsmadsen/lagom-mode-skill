@@ -1,0 +1,6 @@
+namespace Lib.TestsB;
+public class BTests
+{
+    [Fact] public void Zero() => Assert.Equal(0, Lib.Calc.Shared(0));
+    [Fact] public void B() => Assert.Equal(1, Lib.Calc.OnlyB(2));
+}

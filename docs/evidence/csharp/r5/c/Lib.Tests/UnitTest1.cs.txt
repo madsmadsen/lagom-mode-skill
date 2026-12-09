@@ -1,0 +1,2 @@
+namespace Lib.Tests;
+public class ATests { [Xunit.Fact] public void One() => Xunit.Assert.Equal(2, Lib.A.F(1)); }

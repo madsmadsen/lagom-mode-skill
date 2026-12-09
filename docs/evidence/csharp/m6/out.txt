@@ -1,0 +1,90 @@
+### layout (cpm)
+.gitignore
+Directory.Build.props
+Directory.Packages.props
+src/Lib.Tests/Lib.Tests.csproj
+src/Lib.Tests/MTests.cs
+src/Lib/Lib.csproj
+src/Lib/M.cs
+src/S.sln
+### dotnet add src/Lib.Tests/Lib.Tests.csproj package coverlet.collector
+exit=0
+info : Adding PackageReference for package 'coverlet.collector' into project 'src/Lib.Tests/Lib.Tests.csproj'.
+info : Package 'coverlet.collector' is compatible with all the specified frameworks in project 'src/Lib.Tests/Lib.Tests.csproj'.
+info : PackageReference for package 'coverlet.collector' added to 'cpm/src/Lib.Tests/Lib.Tests.csproj' and PackageVersion added to central package management file 'cpm/Directory.Packages.props'.
+info : PackageReference for package 'coverlet.collector' version '10.1.1' added to file 'cpm/Directory.Packages.props'.
+info : Writing assets file to disk. Path: cpm/src/Lib.Tests/obj/project.assets.json
+### git status --short
+ M Directory.Packages.props
+ M src/Lib.Tests/Lib.Tests.csproj
+?? .local/
+?? add.log
+### git diff
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index dd8b80c..5c1135a 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -3,8 +3,12 @@
+     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+   </PropertyGroup>
+   <ItemGroup>
++    <PackageVersion Include="coverlet.collector" Version="10.1.1">
++      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
++      <PrivateAssets>all</PrivateAssets>
++    </PackageVersion>
+     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+     <PackageVersion Include="xunit" Version="2.9.2" />
+     <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
+   </ItemGroup>
+-</Project>
++</Project>
+\ No newline at end of file
+diff --git a/src/Lib.Tests/Lib.Tests.csproj b/src/Lib.Tests/Lib.Tests.csproj
+index 4362ea1..4bc9ce1 100644
+--- a/src/Lib.Tests/Lib.Tests.csproj
++++ b/src/Lib.Tests/Lib.Tests.csproj
+@@ -4,6 +4,10 @@
+     <IsPackable>false</IsPackable>
+   </PropertyGroup>
+   <ItemGroup>
++    <PackageReference Include="coverlet.collector">
++      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
++      <PrivateAssets>all</PrivateAssets>
++    </PackageReference>
+     <PackageReference Include="Microsoft.NET.Test.Sdk" />
+     <PackageReference Include="xunit" />
+     <PackageReference Include="xunit.runner.visualstudio" />
+### layout (nocpm)
+.gitignore
+Directory.Build.props
+src/Lib.Tests/Lib.Tests.csproj
+src/Lib.Tests/MTests.cs
+src/Lib/Lib.csproj
+src/Lib/M.cs
+src/S.sln
+### dotnet add src/Lib.Tests/Lib.Tests.csproj package coverlet.collector
+exit=0
+info : Adding PackageReference for package 'coverlet.collector' into project 'src/Lib.Tests/Lib.Tests.csproj'.
+info : Package 'coverlet.collector' is compatible with all the specified frameworks in project 'src/Lib.Tests/Lib.Tests.csproj'.
+info : PackageReference for package 'coverlet.collector' version '10.1.1' added to file 'nocpm/src/Lib.Tests/Lib.Tests.csproj'.
+info : Writing assets file to disk. Path: nocpm/src/Lib.Tests/obj/project.assets.json
+### git status --short
+ M src/Lib.Tests/Lib.Tests.csproj
+?? .local/
+?? add.log
+### git diff
+diff --git a/src/Lib.Tests/Lib.Tests.csproj b/src/Lib.Tests/Lib.Tests.csproj
+index 3bf8108..efb1bc4 100644
+--- a/src/Lib.Tests/Lib.Tests.csproj
++++ b/src/Lib.Tests/Lib.Tests.csproj
+@@ -4,6 +4,10 @@
+     <IsPackable>false</IsPackable>
+   </PropertyGroup>
+   <ItemGroup>
++    <PackageReference Include="coverlet.collector" Version="10.1.1">
++      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
++      <PrivateAssets>all</PrivateAssets>
++    </PackageReference>
+     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+     <PackageReference Include="xunit" Version="2.9.2" />
+     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />

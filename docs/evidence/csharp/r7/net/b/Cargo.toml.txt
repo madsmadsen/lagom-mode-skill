@@ -1,0 +1,6 @@
+[package]
+name = "netb"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+tree-sitter-c-sharp = "=0.24.0"

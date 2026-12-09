@@ -1,0 +1,29 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/.NETCoreApp,Version=v9.0.AssemblyAttributes.cs(4,12): error CS0579: Duplicate 'global::System.Runtime.Versioning.TargetFrameworkAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(13,12): error CS0579: Duplicate 'System.Reflection.AssemblyCompanyAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(14,12): error CS0579: Duplicate 'System.Reflection.AssemblyConfigurationAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(15,12): error CS0579: Duplicate 'System.Reflection.AssemblyFileVersionAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(16,12): error CS0579: Duplicate 'System.Reflection.AssemblyInformationalVersionAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(17,12): error CS0579: Duplicate 'System.Reflection.AssemblyProductAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(18,12): error CS0579: Duplicate 'System.Reflection.AssemblyTitleAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(19,12): error CS0579: Duplicate 'System.Reflection.AssemblyVersionAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/target/mutation-workers/run-1/worker-0/Board.cs(2,14): error CS0101: The namespace 'App' already contains a definition for 'Board' [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/target/mutation-workers/run-1/worker-0/Board.cs(4,16): error CS0111: Type 'Board' already defines a member called 'Size' with the same parameter types [/private/tmp/csharp-proofs/m4/App/App.csproj]
+
+Build FAILED.
+
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/.NETCoreApp,Version=v9.0.AssemblyAttributes.cs(4,12): error CS0579: Duplicate 'global::System.Runtime.Versioning.TargetFrameworkAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(13,12): error CS0579: Duplicate 'System.Reflection.AssemblyCompanyAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(14,12): error CS0579: Duplicate 'System.Reflection.AssemblyConfigurationAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(15,12): error CS0579: Duplicate 'System.Reflection.AssemblyFileVersionAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(16,12): error CS0579: Duplicate 'System.Reflection.AssemblyInformationalVersionAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(17,12): error CS0579: Duplicate 'System.Reflection.AssemblyProductAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(18,12): error CS0579: Duplicate 'System.Reflection.AssemblyTitleAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/obj/Debug/net9.0/App.AssemblyInfo.cs(19,12): error CS0579: Duplicate 'System.Reflection.AssemblyVersionAttribute' attribute [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/target/mutation-workers/run-1/worker-0/Board.cs(2,14): error CS0101: The namespace 'App' already contains a definition for 'Board' [/private/tmp/csharp-proofs/m4/App/App.csproj]
+/private/tmp/csharp-proofs/m4/App/target/mutation-workers/run-1/worker-0/Board.cs(4,16): error CS0111: Type 'Board' already defines a member called 'Size' with the same parameter types [/private/tmp/csharp-proofs/m4/App/App.csproj]
+    0 Warning(s)
+    10 Error(s)
+
+Time Elapsed 00:00:00.50

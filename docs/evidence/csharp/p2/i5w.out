@@ -1,0 +1,6 @@
+$ dotnet build i5w/i5w.csproj --no-incremental    (csproj: <WarningsAsErrors>CS8794</WarningsAsErrors>)
+exit=1
+C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern.
+$ dotnet build i5w/i5w.csproj --no-incremental -p:TreatWarningsAsErrors=false   (csproj: <WarningsAsErrors>CS8794</WarningsAsErrors>)
+exit=1
+C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern.

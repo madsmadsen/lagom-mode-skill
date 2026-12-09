@@ -1,0 +1,21 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Lib -> /private/tmp/csharp-proofs/r4/i5/rootB/target/.csharp/mutation-workers/run-1/worker-1/bin/Debug/net9.0/Lib.dll
+  Tests -> /private/tmp/csharp-proofs/r4/i5/rootB/target/.csharp/mutation-workers/run-1/worker-1/Tests/bin/Debug/net9.0/Tests.dll
+Test run for /private/tmp/csharp-proofs/r4/i5/rootB/target/.csharp/mutation-workers/run-1/worker-1/Tests/bin/Debug/net9.0/Tests.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.06]     Tests.CalcTests.Zero [FAIL]
+  Failed Tests.CalcTests.Zero [< 1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 0
+Actual:   1
+  Stack Trace:
+     at Tests.CalcTests.Zero() in /private/tmp/csharp-proofs/r4/i5/rootB/target/.csharp/mutation-workers/run-1/worker-1/Tests/CalcTests.cs:line 5
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Failed!  - Failed:     1, Passed:     1, Skipped:     0, Total:     2, Duration: 8 ms - Tests.dll (net9.0)

@@ -1,0 +1,25 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/d5/sol/Lib.TestsB/Lib.TestsB.csproj (in 111 ms).
+  Restored /private/tmp/csharp-proofs/d5/sol/Lib.TestsA/Lib.TestsA.csproj (in 111 ms).
+  1 of 3 projects are up-to-date for restore.
+  Lib -> /private/tmp/csharp-proofs/d5/sol/Lib/bin/Debug/net9.0/Lib.dll
+  Lib.TestsA -> /private/tmp/csharp-proofs/d5/sol/Lib.TestsA/bin/Debug/net9.0/Lib.TestsA.dll
+  Lib.TestsB -> /private/tmp/csharp-proofs/d5/sol/Lib.TestsB/bin/Debug/net9.0/Lib.TestsB.dll
+Test run for /private/tmp/csharp-proofs/d5/sol/Lib.TestsA/bin/Debug/net9.0/Lib.TestsA.dll (.NETCoreApp,Version=v9.0)
+Test run for /private/tmp/csharp-proofs/d5/sol/Lib.TestsB/bin/Debug/net9.0/Lib.TestsB.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+VSTest version 17.14.2 (arm64)
+
+
+Starting test execution, please wait...
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+
+
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 6 ms - Lib.TestsA.dll (net9.0)
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 7 ms - Lib.TestsB.dll (net9.0)
+
+Attachments:
+  /private/tmp/csharp-proofs/d5/sol/Lib.TestsA/TestResults/7c7ccf4a-61e5-4e2b-9d3b-2f3f1d0f05db/coverage.info
+  /private/tmp/csharp-proofs/d5/sol/Lib.TestsB/TestResults/710c1f6a-48e3-42cf-96f3-4e0eaaaba68a/coverage.info

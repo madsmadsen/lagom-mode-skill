@@ -1,0 +1,14 @@
+    Updating crates.io index
+error: failed to get `tree-sitter-c-sharp` as a dependency of package `neta v0.1.0 (/private/tmp/csharp-proofs/r7/net/a)`
+
+Caused by:
+  failed to load source for dependency `tree-sitter-c-sharp`
+
+Caused by:
+  unable to update registry `crates-io`
+
+Caused by:
+  download of config.json failed
+
+Caused by:
+  [7] Couldn't connect to server (Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server)

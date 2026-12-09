@@ -1,0 +1,8 @@
+namespace P;
+public static class C
+{
+    public static int F(int x)
+    {
+        return x switch { 1 => 10, 1 => 11, _ => 12 };
+    }
+}

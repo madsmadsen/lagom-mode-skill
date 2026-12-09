@@ -1,0 +1,6 @@
+namespace T;
+public static class C
+{
+    public static bool F(int x) => x is > 0 or < 10;
+}
+public class CTests { [Xunit.Fact] public void One() => Xunit.Assert.True(C.F(1)); }

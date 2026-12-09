@@ -1,0 +1,6 @@
+namespace Lib;
+public static class M
+{
+    public static int Twice(int x) => x * 2 * ProofHelper.H.One();
+    public static bool Exists(string p) => File.Exists(p);
+}

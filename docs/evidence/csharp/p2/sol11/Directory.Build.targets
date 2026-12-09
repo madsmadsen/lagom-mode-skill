@@ -1,0 +1,5 @@
+<Project>
+  <Target Name="RequireProofProp" BeforeTargets="Build" Condition="'$(ProofProp)' != 'yes'">
+    <Error Text="ProofProp missing (root Directory.Build.targets at $(MSBuildThisFileDirectory))" />
+  </Target>
+</Project>

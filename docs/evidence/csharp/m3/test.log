@@ -1,0 +1,15 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/m3/Lits.Tests/Lits.Tests.csproj (in 97 ms).
+  1 of 2 projects are up-to-date for restore.
+  Lits -> /private/tmp/csharp-proofs/m3/Lits/bin/Debug/net9.0/Lits.dll
+  Lits.Tests -> /private/tmp/csharp-proofs/m3/Lits.Tests/bin/Debug/net9.0/Lits.Tests.dll
+Test run for /private/tmp/csharp-proofs/m3/Lits.Tests/bin/Debug/net9.0/Lits.Tests.dll (.NETCoreApp,Version=v9.0)
+VSTest version 17.14.2 (arm64)
+
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 4 ms - Lits.Tests.dll (net9.0)
+
+Attachments:
+  /private/tmp/csharp-proofs/m3/Lits.Tests/TestResults/b549f36d-22d5-4c58-9320-3e24f0248afc/coverage.info

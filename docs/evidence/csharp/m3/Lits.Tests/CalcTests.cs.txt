@@ -1,0 +1,16 @@
+using Lits;
+
+namespace Lits.Tests;
+
+public class CalcTests
+{
+    [Fact]
+    public void AddsWithDefaults()
+    {
+        var c = new Calc();
+        Assert.Equal(5, c.Add(1));
+        Assert.Equal(6, c.Add(1, 2, true));
+        Assert.True(c.IsOn());
+        Assert.Equal(1, Calc.ReadOnlyOne);
+    }
+}

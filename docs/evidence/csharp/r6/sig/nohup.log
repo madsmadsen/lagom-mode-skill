@@ -1,0 +1,7 @@
+
+running 1 test
+SIGHUP=1
+error: test failed, to rerun pass `--lib`
+
+Caused by:
+  process didn't exit successfully: `/private/tmp/csharp-proofs/r6/sig/target/release/deps/sig-62fab9384b33d498 --nocapture --test-threads=1 sighup --quiet` (signal: 1, SIGHUP: hangup)

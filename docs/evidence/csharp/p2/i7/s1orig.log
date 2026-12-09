@@ -1,0 +1,9 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/i7/s1orig/s1orig.csproj (in 24 ms).
+  s1orig -> /private/tmp/csharp-proofs/p2/i7/s1orig/bin/Debug/net9.0/s1orig.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.61

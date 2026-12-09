@@ -1,0 +1,58 @@
+== s1orig: exit=0   | return x switch { > 0 => 1, _ => 0 };
+== s1lte: exit=0   | return x switch { <= 0 => 1, _ => 0 };
+== s1gte: exit=0   | return x switch { >= 0 => 1, _ => 0 };
+== s2orig: exit=0   | return x switch { > 0 and < 10 => 1, _ => 0 };
+== s2or: exit=1   | return x switch { > 0 or < 10 => 1, _ => 0 };
+  C.cs(6,45): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== s2lte: exit=0   | return x switch { > 0 and <= 10 => 1, _ => 0 };
+== s2gt: exit=0   | return x switch { <= 0 and < 10 => 1, _ => 0 };
+== s3given: exit=1   | return x switch { > 0 => 1, > 5 => 2, _ => 0 };
+  C.cs(6,37): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== s3givenmut: exit=1   | return x switch { >= 0 => 1, > 5 => 2, _ => 0 };
+  C.cs(6,38): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== s4orig: exit=0   | return x switch { > 5 => 2, > 0 => 1, _ => 0 };
+== s4mut: exit=1   | return x switch { > 0 => 2, > 0 => 1, _ => 0 };
+  C.cs(6,37): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== s4gte: exit=0   | return x switch { >= 5 => 2, > 0 => 1, _ => 0 };
+== s5orig: exit=0   | return x switch { < 0 => -1, > 5 => 2, _ => 0 };
+== s5mut: exit=1   | return x switch { >= 0 => -1, > 5 => 2, _ => 0 };
+  C.cs(6,39): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== s6orig: exit=0   | return x switch { > 0 => 1, <= 0 => 0 };
+== s6mut: exit=0   | return x switch { < 0 => 1, <= 0 => 0 };
+  C.cs(6,18): warning CS8509: The switch expression does not handle all possible values of its input type (it is not exhaustive). For example, the pattern '1' is not covered.
+   (TWAE) exit=1
+== s6mut2: exit=0   | return x switch { > 0 => 1, < 0 => 0 };
+  C.cs(6,18): warning CS8509: The switch expression does not handle all possible values of its input type (it is not exhaustive). For example, the pattern '0' is not covered.
+   (TWAE) exit=1
+== s7orig: exit=0   | switch (x) { case > 5: return 2; case > 0: return 1; default: return 0; }
+== s7mut: exit=1   | switch (x) { case > 0: return 2; case > 0: return 1; default: return 0; }
+  C.cs(6,47): error CS8120: The switch case is unreachable. It has already been handled by a previous case or it is impossible to match.
+== s7mut2: exit=1   | switch (x) { case >= 0: return 2; case > 0: return 1; default: return 0; }
+  C.cs(6,48): error CS8120: The switch case is unreachable. It has already been handled by a previous case or it is impossible to match.
+== s8orig: exit=0   | return x switch { 1 or 2 => 1, _ => 0 };
+== s8mut: exit=1   | return x switch { 1 and 2 => 1, _ => 0 };
+  C.cs(6,27): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== b1orig: exit=0   | return x switch { > 5 => 2, 5 => 1, _ => 0 };
+== b1mut: exit=1   | return x switch { >= 5 => 2, 5 => 1, _ => 0 };
+  C.cs(6,38): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== b2orig: exit=0   | return x switch { < 0 => -1, 0 => 0, _ => 1 };
+== b2mut: exit=1   | return x switch { <= 0 => -1, 0 => 0, _ => 1 };
+  C.cs(6,39): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== b3orig: exit=0   | return x switch { 0 => 10, 1 => 11, _ => 12 };
+== b3mut: exit=1   | return x switch { 1 => 10, 1 => 11, _ => 12 };
+  C.cs(6,36): error CS8510: The pattern is unreachable. It has already been handled by a previous arm of the switch expression or it is impossible to match.
+== b4orig: exit=0   | switch (x) { case 0: return 10; case 1: return 11; default: return 12; }
+== b4mut: exit=1   | switch (x) { case 1: return 10; case 1: return 11; default: return 12; }
+  C.cs(6,41): error CS0152: The switch statement contains multiple cases with the label value '1'
+== b5orig: exit=0   | switch (x) { case > 5: return 2; case 5: return 1; default: return 0; }
+== b5mut: exit=1   | switch (x) { case >= 5: return 2; case 5: return 1; default: return 0; }
+  C.cs(6,48): error CS8120: The switch case is unreachable. It has already been handled by a previous case or it is impossible to match.
+== b6mut: exit=0   | return x switch { > 0 => 1, < 0 => 0 };
+  C.cs(6,18): warning CS8509: The switch expression does not handle all possible values of its input type (it is not exhaustive). For example, the pattern '0' is not covered.
+   (TWAE) exit=1
+== b7orig: exit=0   | return x switch { > 0 and < 10 => 1, _ => 0 };
+== b7mut: exit=0   | return x switch { >= 0 and < 10 => 1, _ => 0 };
+== b8orig: exit=0   | return x is > 0 and < 10 ? 1 : 0;
+== b8mut: exit=0   | return x is > 0 or < 10 ? 1 : 0;
+  C.cs(6,16): warning CS8794: An expression of type 'int' always matches the provided pattern.
+   (TWAE) exit=1

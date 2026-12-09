@@ -1,0 +1,12 @@
+  Determining projects to restore...
+  Restored /private/tmp/csharp-proofs/p2/i7/s6mut2/s6mut2.csproj (in 25 ms).
+/private/tmp/csharp-proofs/p2/i7/s6mut2/C.cs(6,18): warning CS8509: The switch expression does not handle all possible values of its input type (it is not exhaustive). For example, the pattern '0' is not covered. [/private/tmp/csharp-proofs/p2/i7/s6mut2/s6mut2.csproj]
+  s6mut2 -> /private/tmp/csharp-proofs/p2/i7/s6mut2/bin/Debug/net9.0/s6mut2.dll
+
+Build succeeded.
+
+/private/tmp/csharp-proofs/p2/i7/s6mut2/C.cs(6,18): warning CS8509: The switch expression does not handle all possible values of its input type (it is not exhaustive). For example, the pattern '0' is not covered. [/private/tmp/csharp-proofs/p2/i7/s6mut2/s6mut2.csproj]
+    1 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:00.68

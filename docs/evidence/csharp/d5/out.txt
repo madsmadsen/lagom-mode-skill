@@ -1,0 +1,65 @@
+$ dotnet test --collect:"XPlat Code Coverage" -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov
+exit=0
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 6 ms - Lib.TestsA.dll (net9.0)
+Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 7 ms - Lib.TestsB.dll (net9.0)
+  /private./Lib.TestsA/TestResults/7c7ccf4a-61e5-4e2b-9d3b-2f3f1d0f05db/coverage.info
+  /private./Lib.TestsB/TestResults/710c1f6a-48e3-42cf-96f3-4e0eaaaba68a/coverage.info
+$ find . -name 'coverage.info'
+./Lib.TestsB/TestResults/710c1f6a-48e3-42cf-96f3-4e0eaaaba68a/coverage.info
+./Lib.TestsA/TestResults/7c7ccf4a-61e5-4e2b-9d3b-2f3f1d0f05db/coverage.info
+     1	namespace Lib;
+     2	public static class Calc
+     3	{
+     4	    public static int Shared(int x)
+     5	    {
+     6	        if (x > 0)
+     7	        {
+     8	            return x * 2;
+     9	        }
+    10	        return 0;
+    11	    }
+    12	
+    13	    public static int OnlyA(int x) => x + 1;
+    14	
+    15	    public static int OnlyB(int x) => x - 1;
+    16	}
+=== ./Lib.TestsB/TestResults/710c1f6a-48e3-42cf-96f3-4e0eaaaba68a/coverage.info
+SF:/private/tmp/csharp-proofs/d5/sol/Lib/Calc.cs
+DA:5,1
+DA:6,1
+DA:7,0
+DA:8,0
+DA:10,1
+DA:11,1
+FN:4,System.Int32 Lib.Calc::Shared(System.Int32)
+FNDA:1,System.Int32 Lib.Calc::Shared(System.Int32)
+DA:5,1
+DA:6,1
+DA:7,0
+DA:8,0
+DA:10,1
+DA:11,1
+BRDA:6,7,0,0
+BRDA:6,7,1,1
+DA:13,0
+DA:15,1
+=== ./Lib.TestsA/TestResults/7c7ccf4a-61e5-4e2b-9d3b-2f3f1d0f05db/coverage.info
+SF:/private/tmp/csharp-proofs/d5/sol/Lib/Calc.cs
+DA:5,1
+DA:6,1
+DA:7,1
+DA:8,1
+DA:10,0
+DA:11,1
+FN:4,System.Int32 Lib.Calc::Shared(System.Int32)
+FNDA:1,System.Int32 Lib.Calc::Shared(System.Int32)
+DA:5,1
+DA:6,1
+DA:7,1
+DA:8,1
+DA:10,0
+DA:11,1
+BRDA:6,7,0,1
+BRDA:6,7,1,0
+DA:13,1
+DA:15,0

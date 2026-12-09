@@ -1,0 +1,24 @@
+SF:/private/tmp/csharp-proofs/d5/sol/Lib/Calc.cs
+FN:4,System.Int32 Lib.Calc::Shared(System.Int32)
+FNDA:1,System.Int32 Lib.Calc::Shared(System.Int32)
+DA:5,1
+DA:6,1
+DA:7,0
+DA:8,0
+DA:10,1
+DA:11,1
+BRDA:6,7,0,0
+BRDA:6,7,1,1
+FN:12,System.Int32 Lib.Calc::OnlyA(System.Int32)
+FNDA:0,System.Int32 Lib.Calc::OnlyA(System.Int32)
+DA:13,0
+FN:14,System.Int32 Lib.Calc::OnlyB(System.Int32)
+FNDA:1,System.Int32 Lib.Calc::OnlyB(System.Int32)
+DA:15,1
+LF:8
+LH:5
+BRF:2
+BRH:1
+FNF:3
+FNH:2
+end_of_record
