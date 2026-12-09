@@ -20,6 +20,7 @@ pub enum Grammar {
     TypeScript,
     Tsx,
     JavaScript,
+    CSharp,
 }
 
 impl Grammar {
@@ -32,6 +33,7 @@ impl Grammar {
             Grammar::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
             Grammar::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Grammar::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
+            Grammar::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
         }
     }
 }

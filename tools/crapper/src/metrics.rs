@@ -148,4 +148,27 @@ mod tests {
             render_edn(&rows)
         );
     }
+
+    // CR-40, R28, D13: the EDN snapshot keeps the leading dot, the double dot, and the space of a C# name.
+    #[test]
+    fn cr_40_csharp_snapshot_keeps_dot_ctor_and_operator_names() {
+        let rows = [
+            entry(".ctor", "Demo.Board", 1, None, None),
+            entry("Board..ctor.Check", "Demo", 2, None, None),
+            entry("operator +", "Demo.Board", 3, None, None),
+        ];
+        let text = render_edn(&rows);
+        assert!(
+            text.contains(":name \".ctor\", :namespace \"Demo.Board\""),
+            "{text}"
+        );
+        assert!(
+            text.contains(":name \"Board..ctor.Check\", :namespace \"Demo\""),
+            "{text}"
+        );
+        assert!(
+            text.contains(":name \"operator +\", :namespace \"Demo.Board\""),
+            "{text}"
+        );
+    }
 }

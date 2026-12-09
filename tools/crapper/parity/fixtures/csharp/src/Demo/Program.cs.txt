@@ -1,0 +1,13 @@
+using Microsoft.AspNetCore.Builder;
+
+var app = WebApplication.Create();
+
+int add(int a) => a + 1;
+
+var twice = (int n) => n * 2;
+
+app.MapGet("/users", (HttpContext req) => req is null ? 0 : 1);
+app.Use(() => 1);
+app.MapGroup("/api").MapGet("/health", () => 1);
+
+Console.WriteLine(add(twice(1)));

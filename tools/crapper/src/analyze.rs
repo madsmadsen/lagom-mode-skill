@@ -365,4 +365,57 @@ mod tests {
         assert!((outer - 6.0 / 7.0 * 100.0).abs() < 0.05, "{outer}");
         assert_eq!(coverage("outer.inner"), Some(0.0));
     }
+
+    // CR-41, AC-53
+    #[test]
+    fn cr_41_csharp_nested_coverage_leaves_the_outer() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("coverage")).unwrap();
+        fs::write(
+            root.join("src/main.cs"),
+            r#"class Board
+{
+    int Outer(int flag)
+    {
+        var total = 0;
+        if (flag > 0)
+        {
+            total += 1;
+        }
+        total += 2;
+        total += 3;
+        int inner(int x)
+        {
+            if (x < 0)
+            {
+                return 0;
+            }
+            return x;
+        }
+        return total + inner(flag);
+    }
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("coverage/lcov.info"),
+            "TN:\nSF:src/main.cs\nDA:5,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nDA:10,1\nDA:11,1\nDA:12,0\nDA:13,0\nDA:14,0\nDA:15,0\nDA:16,0\nDA:17,0\nDA:18,0\nDA:19,0\nDA:20,1\nBRDA:14,0,0,0\nend_of_record\n",
+        )
+        .unwrap();
+        let mut bundle = crate::coverage::load_bundle(root).unwrap();
+        let entries = analyze_files(&[root.join("src/main.cs")], root, Some(&mut bundle), None)
+            .expect("analysis succeeds");
+        let coverage = |name: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .unwrap_or_else(|| panic!("no entry {name}"))
+                .coverage
+        };
+        assert_eq!(coverage("Outer"), Some(100.0));
+        assert_eq!(coverage("Board.Outer.inner"), Some(0.0));
+    }
 }

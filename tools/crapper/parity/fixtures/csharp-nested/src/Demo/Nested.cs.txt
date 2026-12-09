@@ -1,0 +1,21 @@
+namespace Demo
+{
+    public class Board
+    {
+        public Board()
+        {
+            void Check() { }
+            Check();
+        }
+
+        public int Total(int a)
+        {
+            int add(int b)
+            {
+                if (b > 0) { return b + 1; }
+                return b;
+            }
+            return add(a);
+        }
+    }
+}

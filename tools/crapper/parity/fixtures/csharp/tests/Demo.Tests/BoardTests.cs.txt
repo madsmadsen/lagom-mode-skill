@@ -1,0 +1,13 @@
+using Xunit;
+
+namespace Demo.Tests
+{
+    public class BoardTests
+    {
+        [Fact]
+        public void ChooseReturnsOne()
+        {
+            if (1 > 0) { }
+        }
+    }
+}

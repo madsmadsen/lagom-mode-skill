@@ -8,6 +8,8 @@ Stdlib only. Run from tools/crapper/: python3.12 -m unittest parity/test_normali
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -74,6 +76,30 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         after = b"Arguments:\n"
         block = run.PORT_ONLY_HELP[3]
         self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
+
+    def test_csharp_languages_help_block_is_left_out(self):
+        # CR-40: the port reads C#. The original reads no C#.
+        before = b"Rust (.rs), Python (.py).\n"
+        after = b"\nOptions:\n"
+        block = run.PORT_ONLY_HELP[4]
+        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
+
+    def test_csharp_uml_viewer_help_row_is_left_out(self):
+        # CR-40: the port names C# in the uml-viewer table. The original does not.
+        before = b"  Python       dotted module path, or module.Class for methods\n"
+        block = run.PORT_ONLY_HELP[5]
+        self.assertEqual(run.normalize(before + block, MISSING), before)
+
+    def test_port_help_without_port_only_blocks_is_the_recorded_help(self):
+        # CR-40, CR-26, CR-37, CR-38, CR-3, CR-13: every port-only block is removed from the help
+        # of the port, and what remains is the help that the original recorded.
+        binary = os.environ.get("CRAPPER_BIN")
+        if not binary:
+            self.skipTest("CRAPPER_BIN is not set")
+        done = subprocess.run([binary, "--help"], capture_output=True, check=False)
+        self.assertEqual(done.returncode, 0)
+        recorded = (RUN_PATH.with_name("recorded") / "help-long" / "stdout.txt").read_bytes()
+        self.assertEqual(run.normalize(done.stdout, MISSING), recorded)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # crapper
 
-Rust port of [crapper](https://github.com/unclebob/crapper) by Robert C. Martin. It scores each function with the CRAP metric `CRAP = CC² × (1 − coverage)³ + CC` for Clojure, Java, Go, TypeScript (and JavaScript), Rust, and Python. It needs no Python at run time.
+Rust port of [crapper](https://github.com/unclebob/crapper) by Robert C. Martin. It scores each function with the CRAP metric `CRAP = CC² × (1 − coverage)³ + CC` for Clojure, Java, Go, TypeScript (and JavaScript), Rust, Python, and C#. It needs no Python at run time.
 
 Requirements: `docs/prd/crapper.md` (CR-*). License: MIT (`LICENSE`). Copyright (C) 2026 Mads Madsen. crapper is based on crapper by Robert C. Martin, which uses the BSD Zero Clause License.
 
@@ -33,7 +33,9 @@ crapper --root <path> -s <tree>      # project root and source trees
 
 It prints a table on stdout (worst score first) and writes `.metrics/crap.edn`. Exit codes: `0` ok, `1` bad arguments or a file that cannot be read, `2` threshold exceeded. A Git failure under `--changed` returns the exit code of Git.
 
-The `Languages:` line lists the language of each file. Files in `.js`, `.jsx`, `.mjs`, and `.cjs` are listed as `javascript`, and other TypeScript files as `typescript` (CR-27). The snapshot in `.metrics/crap.edn` does not change.
+The `Languages:` line lists the language of each file. Files in `.js`, `.jsx`, `.mjs`, and `.cjs` are listed as `javascript`, and other TypeScript files as `typescript` (CR-27). C# files are listed as `csharp` (CR-40). The snapshot in `.metrics/crap.edn` does not change.
+
+C# follows the TypeScript rules of the port (CR-40, CR-41). A method, a constructor (`.ctor` or `.cctor`), a finalizer (`.dtor`), an operator (`operator +`), a conversion operator (`operator int`), an accessor (`get_X`, `set_X`, `init_X`, `add_X`, `remove_X`, or `Item` for an indexer), an expression-bodied property or indexer (`get_X` or `get_Item`), and a field that holds a lambda are entries. In top-level statements a local function and a bound lambda are entries in the namespace `Program`. A local function and a bound lambda inside an entry are entries of their own, for example `Board.Total.add`. A `.cs` file below a folder named `obj` is left out, and a `.cs` file is a test file when its name ends in `Tests.cs` or `Test.cs` or a path part ends in `.Tests` or `.Test`.
 
 ## Parity with the original
 
@@ -55,5 +57,6 @@ The approved differences from the original are listed in `parity/fixes.toml`. Ea
 - CR-32: In Java, a method of a local class or of an anonymous class that sits in a method body is its own entry, for example `play.Local.tick` and `play.<anon>.run`. Lambdas stay inside. The original ignores these methods. This entry waits for approval in `parity/fixes.toml`.
 - CR-31: In Clojure, a `letfn` binding, a named `(fn name [...])` form, and an inner `defn` inside a `defn` is its own entry, for example `total.positive`. Anonymous `fn` forms and `#(...)` stay inside. The original keeps all of them inside. This entry waits for approval in `parity/fixes.toml`.
 - CR-34: In Clojure, a function in a hidden form of a `defn` is not an entry. A hidden form is the form after a quote or a syntax quote, a `(quote ...)` list, a `(comment ...)` list, and a form that `#_` discards. The hidden form still counts for the complexity of the `defn` around it. `mutator` and `dryer` follow the same rule. This entry waits for approval in `parity/fixes.toml`.
+- CR-40 and CR-41: C# files are scored with the TypeScript rules of the port. A local function and a bound lambda inside an entry are their own entries, for example `Board.Total.add`. The original reads no C#. These entries wait for approval in `parity/fixes.toml`.
 
 The naming corpus (CR-35) is the set of sources and expected rows in `tests/naming/` that `crapper` and `mutator` both check, so `crapper --lines` and `mutator --lines` name the same function. `mutator` keeps a copy of the same files. `NAMING_REGENERATE=1 cargo test --test naming_parity` makes the rows from the scanner of `crapper`, and `ci/naming-corpus.sh check|sync` compares or copies the two copies.

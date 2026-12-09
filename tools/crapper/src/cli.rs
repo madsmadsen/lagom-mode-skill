@@ -38,6 +38,9 @@ and prints a report sorted worst first.
 Languages: Clojure (.clj .cljc .cljs .bb), Java (.java), Go (.go),
 TypeScript and JavaScript (.ts .tsx .mts .cts .js .jsx .mjs .cjs),
 Rust (.rs), Python (.py).
+C# (.cs) uses the TypeScript rules. It skips .cs files below a folder named
+obj, and test files named *Tests.cs or *Test.cs or below a *.Tests or *.Test
+folder.
 
 Options:
   -h, --help                    Print this help and exit.
@@ -91,6 +94,7 @@ uml-viewer joins .metrics/crap.edn on :namespace and :name.
   TypeScript   dotted module path, or module.Class for methods
   Rust         crate::module, or crate::module::Type for methods
   Python       dotted module path, or module.Class for methods
+  C#           Ns.Type, and the method name
 "
     )
 }

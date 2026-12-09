@@ -710,3 +710,25 @@ args = ["--coverage-report", "target/coverage/python/lcov.info"]
 requires = []
 covers = []
 fix = "coverage-report"
+
+# CR-40: C# files, entries, decisions, and routes as the TypeScript rules of the port
+[[run]]
+id = "fix-csharp-language"
+fixture = "csharp"
+args = ["--no-coverage"]
+# The fixture keeps its sources as .txt files, so the quality gates do not score them as source of the port.
+setup = ["mv src/Demo/Board.cs.txt src/Demo/Board.cs", "mv src/Demo/Program.cs.txt src/Demo/Program.cs", "mv tests/Demo.Tests/BoardTests.cs.txt tests/Demo.Tests/BoardTests.cs", "mv src/Demo/obj/Demo.AssemblyInfo.cs.txt src/Demo/obj/Demo.AssemblyInfo.cs", "mv src/Demo/obj/helper.py.txt src/Demo/obj/helper.py"]
+requires = []
+covers = []
+fix = "csharp-language"
+
+# CR-41: C# local functions and bound lambdas on their own rows
+[[run]]
+id = "fix-csharp-nested-functions"
+fixture = "csharp-nested"
+args = ["--no-coverage"]
+# The fixture keeps its C# source as Nested.cs.txt, so the quality gates do not score it as source of the port.
+setup = ["mv src/Demo/Nested.cs.txt src/Demo/Nested.cs"]
+requires = []
+covers = []
+fix = "csharp-nested-functions"

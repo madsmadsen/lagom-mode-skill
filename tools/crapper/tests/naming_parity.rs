@@ -17,6 +17,8 @@
 //! The rows below the header are the entries of the scanner of this crate: name, namespace, first
 //! line, and last line, with tabs between the fields.
 //!
+//! A case with a `.cs` path uses the C# scanner of CR-40 and CR-41.
+//!
 //! To add a case: put the source in `tests/naming/sources/`, add its header line to `expected.txt`
 //! with no rows, run the regeneration below, read the new rows, and copy the corpus to `mutator`
 //! with `ci/naming-corpus.sh sync`. To regenerate the rows after a change of the scanner:
@@ -45,7 +47,7 @@ fn data_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/naming")
 }
 
-const HEADER_NOTE: &str = "# Expected rows of the scanner of crapper (CR-8, CR-21, CR-22, CR-28 to CR-34). The file is the same in crapper and mutator. See naming_parity.rs.";
+const HEADER_NOTE: &str = "# Expected rows of the scanner of crapper (CR-8, CR-21, CR-22, CR-28 to CR-34, CR-40, CR-41). The file is the same in crapper and mutator. See naming_parity.rs.";
 
 fn cases() -> Vec<Case> {
     let text = fs::read_to_string(data_dir().join("expected.txt")).expect("expected.txt");
@@ -78,6 +80,7 @@ fn language_of(path: &str) -> &'static str {
         "go" => "go",
         "java" => "java",
         "clj" | "cljs" | "cljc" => "clojure",
+        "cs" => "csharp",
         _ => "typescript",
     }
 }
