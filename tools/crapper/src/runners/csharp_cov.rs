@@ -1428,28 +1428,32 @@ mod tests {
         assert_eq!(argv[3], "--collect");
         assert!(!argv.contains(&"--no-restore".to_string()));
         assert!(!restore_dir(&root).exists());
+    }
 
-        fs::write(
-            root.join("tests/Demo.Tests/Demo.Tests.csproj"),
-            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.14.2\" />\n  </ItemGroup>\n</Project>\n",
-        )
-        .unwrap();
+    // CR-43: a collector in a Directory.Build.props above the project counts as present, so
+    // the unit gets no install.
+    #[test]
+    fn cr_43_csharp_collector_in_directory_build_props_is_present() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
         write(
             &root,
             "Directory.Build.props",
             "<Project>\n  <ItemGroup>\n    <PackageReference Include=\"coverlet.collector\" Version=\"10.1.1\" />\n  </ItemGroup>\n</Project>\n",
         );
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
         let mut calls = Calls::new();
-        let (done, warnings) =
-            cover_with(&root, &[root.join("src/Demo/Board.cs")], &mut |cmd, cwd| {
-                calls.push((cmd.clone(), cwd.to_path_buf()));
-                write_report(
-                    &raw_of(cmd),
-                    "two",
-                    "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
-                );
-                0
-            });
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, cwd| {
+            calls.push((cmd.clone(), cwd.to_path_buf()));
+            write_report(
+                &raw_of(cmd),
+                "two",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
         assert_eq!(done, Ok(()));
         assert!(warnings.is_empty());
         assert_eq!(calls.len(), 1);
