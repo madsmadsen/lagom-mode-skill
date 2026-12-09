@@ -67,55 +67,39 @@ pub fn functions_in_source(source: &str, path: &str, _project_root: &str) -> Vec
     let mut routes = Vec::new();
     let mut used = HashSet::new();
     for node in descendants(tree.root_node()) {
-        match node.kind() {
-            "method_declaration" => append_named(
-                &mut found,
-                &data,
-                node,
-                field_text(&data, node, "name"),
-                path,
-            ),
-            "constructor_declaration" => {
-                let name = Some(constructor_name(&data, node));
-                append_named(&mut found, &data, node, name, path)
-            }
-            "destructor_declaration" => {
-                append_named(&mut found, &data, node, Some(".dtor".to_string()), path)
-            }
-            "operator_declaration" => {
-                let name = operator_name(&data, node);
-                append_named(&mut found, &data, node, name, path)
-            }
-            "conversion_operator_declaration" => {
-                let name = conversion_name(&data, node);
-                append_named(&mut found, &data, node, name, path)
-            }
-            "accessor_declaration" => {
-                let name = accessor_name(&data, node);
-                append_named(&mut found, &data, node, name, path)
-            }
-            "property_declaration" => {
-                append_expression_bodied(&mut found, &data, node, getter_name(&data, node), path)
-            }
-            "indexer_declaration" => append_expression_bodied(
-                &mut found,
-                &data,
-                node,
-                Some("get_Item".to_string()),
-                path,
-            ),
-            "field_declaration" => append_field(&mut found, &data, node, path),
-            "local_function_statement" => {
-                append_local_function(&mut found, &mut used, &data, node, path)
-            }
-            "variable_declarator" => append_bound_lambda(&mut found, &mut used, &data, node, path),
-            "invocation_expression" => collect_routes(&mut routes, &data, node),
-            _ => {}
+        if node.kind() == "invocation_expression" {
+            collect_routes(&mut routes, &data, node);
+        } else {
+            append_declaration(&mut found, &mut used, &data, node, path);
         }
     }
     append_routes(&mut found, routes, &data, path);
     found.sort_by_key(|(start, _)| *start);
     found.into_iter().map(|(_, function)| function).collect()
+}
+
+fn append_declaration(
+    found: &mut Vec<(usize, Function)>,
+    used: &mut HashSet<String>,
+    data: &[u8],
+    node: Node<'_>,
+    path: &str,
+) {
+    match node.kind() {
+        "method_declaration"
+        | "constructor_declaration"
+        | "destructor_declaration"
+        | "operator_declaration"
+        | "conversion_operator_declaration"
+        | "accessor_declaration" => append_body_member(found, data, node, path),
+        "property_declaration" | "indexer_declaration" | "field_declaration" => {
+            append_property_or_field(found, data, node, path)
+        }
+        "local_function_statement" | "variable_declarator" => {
+            append_nested_declaration(found, used, data, node, path)
+        }
+        _ => {}
+    }
 }
 
 fn children(node: Node<'_>) -> Vec<Node<'_>> {
@@ -276,16 +260,16 @@ fn inside_entry(data: &[u8], node: Node<'_>) -> bool {
     ancestors(node).any(|ancestor| is_entry_node(data, ancestor))
 }
 
-/// One segment of a nested name for an enclosing node.
+/// One segment of a nested name for a type, a member, or a nested entry.
 fn lexical_segment(data: &[u8], node: Node<'_>) -> Option<String> {
+    if TYPE_TYPES.contains(&node.kind()) {
+        return field_text(data, node, "name");
+    }
+    member_name(data, node).or_else(|| nested_segment(data, node))
+}
+
+fn nested_segment(data: &[u8], node: Node<'_>) -> Option<String> {
     match node.kind() {
-        kind if TYPE_TYPES.contains(&kind) => field_text(data, node, "name"),
-        "method_declaration" => field_text(data, node, "name"),
-        "constructor_declaration" => Some(constructor_name(data, node)),
-        "destructor_declaration" => Some(".dtor".to_string()),
-        "operator_declaration" => operator_name(data, node),
-        "conversion_operator_declaration" => conversion_name(data, node),
-        "accessor_declaration" => accessor_name(data, node),
         "property_declaration" if arrow_body(node).is_some() => getter_name(data, node),
         "indexer_declaration" if arrow_body(node).is_some() => Some("get_Item".to_string()),
         "local_function_statement" if has_body(node) => field_text(data, node, "name"),
@@ -384,6 +368,57 @@ fn append_named(
     let namespace = member_namespace(data, node);
     let complexity = complexity_of(data, node);
     push_entry(found, node, &name, &namespace, complexity, path);
+}
+
+/// The own name of an entry that has a body: a method, a constructor, a finalizer, an
+/// operator, a conversion operator, or an accessor.
+fn member_name(data: &[u8], node: Node<'_>) -> Option<String> {
+    match node.kind() {
+        "method_declaration" => field_text(data, node, "name"),
+        "constructor_declaration" => Some(constructor_name(data, node)),
+        "destructor_declaration" => Some(".dtor".to_string()),
+        "operator_declaration" => operator_name(data, node),
+        "conversion_operator_declaration" => conversion_name(data, node),
+        "accessor_declaration" => accessor_name(data, node),
+        _ => None,
+    }
+}
+
+fn append_body_member(found: &mut Vec<(usize, Function)>, data: &[u8], node: Node<'_>, path: &str) {
+    let name = member_name(data, node);
+    append_named(found, data, node, name, path);
+}
+
+fn append_property_or_field(
+    found: &mut Vec<(usize, Function)>,
+    data: &[u8],
+    node: Node<'_>,
+    path: &str,
+) {
+    match node.kind() {
+        "property_declaration" => {
+            append_expression_bodied(found, data, node, getter_name(data, node), path)
+        }
+        "indexer_declaration" => {
+            append_expression_bodied(found, data, node, Some("get_Item".to_string()), path)
+        }
+        "field_declaration" => append_field(found, data, node, path),
+        _ => {}
+    }
+}
+
+fn append_nested_declaration(
+    found: &mut Vec<(usize, Function)>,
+    used: &mut HashSet<String>,
+    data: &[u8],
+    node: Node<'_>,
+    path: &str,
+) {
+    match node.kind() {
+        "local_function_statement" => append_local_function(found, used, data, node, path),
+        "variable_declarator" => append_bound_lambda(found, used, data, node, path),
+        _ => {}
+    }
 }
 
 fn append_expression_bodied(
@@ -510,17 +545,22 @@ fn callee_name<'a>(data: &'a [u8], call: Node<'_>) -> Option<&'a str> {
     Some(node_text(data, name))
 }
 
+const ROUTE_VERBS: &[(&str, &str)] = &[
+    ("Use", "USE"),
+    ("MapGet", "GET"),
+    ("MapPost", "POST"),
+    ("MapPut", "PUT"),
+    ("MapPatch", "PATCH"),
+    ("MapDelete", "DELETE"),
+    ("Map", "MAP"),
+    ("MapMethods", "MAP"),
+];
+
 fn route_verb(data: &[u8], call: Node<'_>) -> Option<&'static str> {
-    match callee_name(data, call)? {
-        "Use" => Some("USE"),
-        "MapGet" => Some("GET"),
-        "MapPost" => Some("POST"),
-        "MapPut" => Some("PUT"),
-        "MapPatch" => Some("PATCH"),
-        "MapDelete" => Some("DELETE"),
-        "Map" | "MapMethods" => Some("MAP"),
-        _ => None,
-    }
+    let name = callee_name(data, call)?;
+    ROUTE_VERBS
+        .iter()
+        .find_map(|(method, verb)| (*method == name).then_some(*verb))
 }
 
 fn route_callbacks(call: Node<'_>) -> Vec<Node<'_>> {
