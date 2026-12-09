@@ -317,7 +317,7 @@ GO_TEST_TIME = re.compile(rb"(\t)\d+\.\d+s(\t)")
 # Help blocks that only the port has. The comparison leaves them out: the original
 # has no --lines option (CR-26), no --coverage-only option (CR-37), no
 # --coverage-report option (CR-38), does not document its exit codes (CR-3, CR-13),
-# and reads no C# (CR-40).
+# and reads no C# (CR-40, CR-42).
 PORT_ONLY_HELP = (
     b"  --lines <n,n,...>             Score only the functions that contain one of\n"
     b"                                these source lines. The report, the snapshot,\n"
@@ -333,6 +333,7 @@ PORT_ONLY_HELP = (
     b"obj, and test files named *Tests.cs or *Test.cs or below a *.Tests or *.Test\n"
     b"folder.\n",
     b"  C#           Ns.Type, and the method name\n",
+    b"  C#           dotnet test with the coverlet collector, per .sln or .slnx\n",
 )
 
 

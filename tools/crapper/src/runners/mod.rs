@@ -9,6 +9,7 @@
 //! Failures are reported and do not stop analysis. A language with no coverage
 //! tool, or a failed run, scores its functions at 0%.
 
+mod csharp_cov;
 mod rustpy;
 mod typescript_cov;
 
@@ -31,7 +32,7 @@ const MAVEN: &[&str] = &[
     "org.jacoco:jacoco-maven-plugin:0.8.12:report",
 ];
 
-const COVERAGE_DIRS: &[&str] = &["typescript", "rust", "go", "python"];
+const COVERAGE_DIRS: &[&str] = &["typescript", "rust", "go", "python", "csharp"];
 
 /// The exit status when the user's `--coverage-command` fails.
 pub(crate) const COMMAND_FAILED_CODE: i32 = 4;
@@ -484,6 +485,7 @@ const COVERAGE_RUNNERS: &[(&str, CoverFn)] = &[
         Ok(())
     }),
     ("typescript", typescript_cov::cover_typescript),
+    ("csharp", csharp_cov::cover_csharp),
     ("python", rustpy::cover_python),
     ("rust", rustpy::cover_rust),
 ];
