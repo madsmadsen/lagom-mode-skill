@@ -557,11 +557,7 @@ fn write_before(guard: &Guard) {
         .map(|file| (&file.relative, file.before.as_deref()))
         .collect();
     let restore = restore_dir(&guard.root);
-    write_copies(
-        &restore.join("before.tmp"),
-        &restore.join("before"),
-        &entries,
-    );
+    write_copies(&restore, "before", &entries);
 }
 
 fn write_after(root: &Path, guard: &Guard) {
@@ -582,21 +578,21 @@ fn write_after(root: &Path, guard: &Guard) {
         .map(|(relative, bytes)| (relative, bytes.as_deref()))
         .collect();
     let restore = restore_dir(root);
-    write_copies(&restore.join("after.tmp"), &restore.join("after"), &refs);
+    write_copies(&restore, "after", &refs);
 }
 
-fn write_copies(tmp: &Path, folder: &Path, entries: &[(&PathBuf, Option<&[u8]>)]) {
-    // Another run can delete the folder during the install window. Do not make it again
-    // without the `pid.txt` of this run (CR-43).
-    let Some(restore) = tmp.parent() else {
-        return;
-    };
+/// Writes the `before/` or `after/` copies. Another run can delete the snapshot folder
+/// during the install window. The folder then stays gone, so no run sees it without the
+/// `pid.txt` of this run (CR-43).
+fn write_copies(restore: &Path, name: &str, entries: &[(&PathBuf, Option<&[u8]>)]) {
     if !restore.is_dir() {
         return;
     }
-    let _ = fs::remove_dir_all(tmp);
-    let _ = fs::remove_dir_all(folder);
-    let _ = fs::create_dir_all(tmp);
+    let tmp = restore.join(format!("{name}.tmp"));
+    let folder = restore.join(name);
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&folder);
+    let _ = fs::create_dir_all(&tmp);
     let mut absent = Vec::new();
     for (relative, bytes) in entries {
         match bytes {
@@ -619,7 +615,7 @@ fn write_copies(tmp: &Path, folder: &Path, entries: &[(&PathBuf, Option<&[u8]>)]
     );
     attempt(
         &format!("Could not store {}", folder.display()),
-        fs::rename(tmp, folder),
+        fs::rename(&tmp, &folder),
     );
 }
 
@@ -879,7 +875,7 @@ fn finish_recovery(root: &Path, restore: &Path, kept: &[PathBuf], notify: &mut d
         // Another run recovered the folder first, so there is no kept folder to name.
         Err(err) if err.kind() == ErrorKind::NotFound => return,
         Err(err) => {
-            attempt(&format!("Could not keep {}", folder.display()), Err(err));
+            notify(&format!("Could not keep {}: {err}", folder.display()));
             return;
         }
     }
@@ -2410,6 +2406,37 @@ mod tests {
             .filter(|name| name.starts_with(&format!("{RESTORE}-kept-")))
             .collect();
         assert!(kept.is_empty(), "{kept:?}");
+    }
+
+    // CR-43: a copy of after/ that is gone is not a file that the run changed: recovery
+    // leaves the file and goes on with the next one.
+    #[test]
+    fn cr_43_csharp_recovery_skips_a_file_whose_after_copy_is_gone() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let first = write(&root, "a/A/ATests.csproj", "edited");
+        let second = write(&root, "b/B/BTests.csproj", "user");
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/a/A/ATests.csproj", "original");
+        write(&folder, "after/a/A/ATests.csproj", "edited");
+        write(&folder, "before/b/B/BTests.csproj", "original");
+        write(&folder, "after/b/B/BTests.csproj", "edited");
+        let mut messages = Vec::new();
+        let after = folder.join("after");
+        recover_with(&root, &mut dead, &mut |message| {
+            messages.push(message.to_string());
+            let _ = fs::remove_dir_all(&after);
+        });
+        assert_eq!(
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                first.display()
+            )]
+        );
+        assert_eq!(fs::read_to_string(&first).unwrap(), "original");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "user");
+        assert!(!folder.exists());
     }
 
     // CR-43: the install copies the project files only after it owns the snapshot folder and
