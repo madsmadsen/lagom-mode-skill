@@ -69,6 +69,7 @@ impl Project {
     fn git(&self, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(&self.root)
+            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .output()
             .expect("run git");

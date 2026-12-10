@@ -60,7 +60,8 @@ CACHE = PARITY / ".cache"
 FORBIDDEN_PARTS = {"test", "tests", "spec"}
 SOURCE_EXTS = {".clj", ".cljc", ".cljs", ".java", ".go", ".ts", ".tsx", ".rs", ".py"}
 COMMENT_PREFIX = {".clj": ";", ".cljc": ";", ".cljs": ";", ".py": "#"}
-GIT = ["git", "-c", "user.email=parity@example.invalid", "-c", "user.name=parity"]
+GIT = ["git", "-c", "user.email=parity@example.invalid", "-c", "user.name=parity",
+       "-c", "commit.gpgsign=false"]
 MAX_DIFF_LINES = 40
 
 Result = namedtuple("Result", "code stdout edn seconds stderr")

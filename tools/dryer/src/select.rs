@@ -262,6 +262,7 @@ mod tests {
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(dir)
+            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .output()
             .unwrap();
