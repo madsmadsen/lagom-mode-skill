@@ -1712,7 +1712,8 @@ mod tests {
     }
 
     // CR-43: an MSTest.Sdk project is a test project with and without a version, so both
-    // get the add; a class library without a test marker gets none.
+    // get the add; a class library without a test marker, a link, and a file that is not
+    // text get none.
     #[test]
     fn cr_43_csharp_mstest_sdk_project_is_a_test_project() {
         let tmp = tempdir().unwrap();
@@ -1730,6 +1731,9 @@ mod tests {
         }
         fs::create_dir_all(root.join("broken")).unwrap();
         std::os::unix::fs::symlink("missing.csproj", root.join("broken/Broken.csproj")).unwrap();
+        // A project file that the port cannot read as text is no test project, so it gets no
+        // add either.
+        fs::write(root.join("broken/NotUtf8.csproj"), [0xff, 0xfe]).unwrap();
         let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
         let mut calls = Calls::new();
         let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
