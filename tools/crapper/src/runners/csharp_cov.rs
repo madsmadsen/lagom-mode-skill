@@ -15,7 +15,7 @@ use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{attempt, clean_dir, coverage_report, exit_warning, run_shell, warn, Cmd};
@@ -870,18 +870,49 @@ fn snapshot_names(before: &Path, absent: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf
     names
 }
 
+/// Whether a copy below `before/` or `after/` names a file that the install copies: a
+/// relative path with no parent step whose last part is `*.csproj`, `packages.lock.json`,
+/// or `Directory.Packages.props`. A name below `above/` is a central package file above the
+/// root. Recovery ignores each other name, so a project that ships a snapshot folder changes
+/// no file that the install does not copy (CR-43).
+fn snapshot_copy_name(mirror: &Path) -> bool {
+    let relative = mirror
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    let last = mirror
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default();
+    relative
+        && if mirror.starts_with(ABOVE) {
+            last == "Directory.Packages.props"
+        } else {
+            last == "Directory.Packages.props"
+                || last == "packages.lock.json"
+                || last.ends_with(".csproj")
+        }
+}
+
 fn walk_files(base: &Path, dir: &Path, found: &mut BTreeSet<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if path.is_dir() {
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
             walk_files(base, &path, found);
         } else if path.file_name().and_then(OsStr::to_str) == Some(ABSENT_FILE) {
             continue;
         } else if let Ok(relative) = path.strip_prefix(base) {
-            found.insert(relative.to_path_buf());
+            if snapshot_copy_name(relative) {
+                found.insert(relative.to_path_buf());
+            }
         }
     }
 }
@@ -892,6 +923,7 @@ fn absent_set(folder: &Path) -> BTreeSet<PathBuf> {
             text.lines()
                 .filter(|line| !line.is_empty())
                 .map(PathBuf::from)
+                .filter(|name| snapshot_copy_name(name))
                 .collect()
         })
         .unwrap_or_default()
@@ -2569,21 +2601,95 @@ mod tests {
     fn cr_43_csharp_runs_recovery_at_the_start_of_every_run() {
         let tmp = tempdir().unwrap();
         let root = resolve(tmp.path());
-        let app = write(&root, "app.py", "def run():\n    return 1\n");
+        write(&root, "app.py", "def run():\n    return 1\n");
+        let props = write(&root, "Directory.Packages.props", "edited");
         let folder = left_snapshot(&root, Some(""));
-        write(&folder, "before/root/app.py", "def run():\n    return 1\n");
-        write(&folder, "after/root/app.py", "def run():\n    return 2\n");
-        fs::write(&app, "def run():\n    return 2\n").unwrap();
+        write(&folder, "before/root/Directory.Packages.props", "original");
+        write(&folder, "after/root/Directory.Packages.props", "edited");
         let code = crate::cli::run(&[
             "--no-coverage".to_string(),
             "--root".to_string(),
             root.display().to_string(),
         ]);
         assert_eq!(code, 0);
+        assert_eq!(fs::read_to_string(&props).unwrap(), "original");
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: recovery restores only the three file names that the install copies, so a
+    // project that ships a snapshot folder cannot make a run write or delete another file.
+    #[test]
+    fn cr_43_csharp_recovery_restores_only_the_snapshot_names() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let project = write(&root, "tests/T/T.csproj", "edited");
+        let foreign = write(&root, "app.py", "user");
+        let notes = write(&root, "notes.txt", "user");
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/root/tests/T/T.csproj", "original");
+        write(&folder, "after/root/tests/T/T.csproj", "edited");
+        write(&folder, "before/root/app.py", "original");
+        write(&folder, "after/root/app.py", "edited");
+        write(&folder, "before/absent.txt", "root/notes.txt");
+        let messages = recover_messages(&root, &mut dead);
         assert_eq!(
-            fs::read_to_string(&app).unwrap(),
-            "def run():\n    return 1\n"
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                project.display()
+            )]
         );
+        assert_eq!(fs::read_to_string(&project).unwrap(), "original");
+        assert_eq!(fs::read_to_string(&foreign).unwrap(), "user");
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "user");
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: a name that is absolute, holds a parent step, or names a file outside the
+    // snapshot names restores no file and deletes no file.
+    #[test]
+    fn cr_43_csharp_recovery_refuses_a_name_outside_the_root() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(&tmp.path().join("repo"));
+        fs::create_dir_all(&root).unwrap();
+        let outside = resolve(&tempdir().unwrap().keep());
+        let victim = write(&outside, "victim.txt", "user");
+        let central = write(&outside, "Directory.Packages.props", "user");
+        let sibling = root.parent().unwrap().join("sibling.txt");
+        fs::write(&sibling, "user").unwrap();
+        let folder = left_snapshot(&root, Some("999"));
+        let absent = format!(
+            "{}\n{}\nroot/../sibling.txt",
+            victim.display(),
+            central.display()
+        );
+        write(&folder, "before/absent.txt", &absent);
+        let rest = victim.strip_prefix("/").unwrap().display();
+        write(&folder, &format!("before/above/{rest}"), "original");
+        write(&folder, &format!("after/above/{rest}"), "edited");
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "user");
+        assert_eq!(fs::read_to_string(&central).unwrap(), "user");
+        assert_eq!(fs::read_to_string(&sibling).unwrap(), "user");
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: recovery does not follow a symbolic link in `before/`, so a hostile folder
+    // cannot make it read or write through the link.
+    #[test]
+    fn cr_43_csharp_recovery_does_not_follow_a_symlink() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let outside = resolve(&tempdir().unwrap().keep());
+        let secret = write(&outside, "Secret.csproj", "outside");
+        let folder = left_snapshot(&root, Some("999"));
+        fs::create_dir_all(folder.join("before/root")).unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("before/root/link")).unwrap();
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert!(!root.join("link").exists());
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "outside");
         assert!(!restore_dir(&root).exists());
     }
 
