@@ -220,7 +220,8 @@ fn typescript_nodes(root: Node) -> Vec<Node> {
 }
 
 /// DR-20 (D2, D12, DR-17): a C# declaration with a body is a form. The expression-bodied
-/// property and indexer are forms too. A lambda or anonymous method that a
+/// property and indexer are forms too, and the form is the whole declaration, so its range
+/// starts at the line of the declaration. A lambda or anonymous method that a
 /// `variable_declarator` binds gives that declarator as the form. A callback stays inside.
 fn csharp_form(node: Node) -> Option<Node> {
     let body = node.child_by_field_name("body");
@@ -235,7 +236,8 @@ fn csharp_form(node: Node) -> Option<Node> {
         | "local_function_statement" => has_body.then_some(node),
         "property_declaration" | "indexer_declaration" => node
             .child_by_field_name("value")
-            .filter(|value| value.kind() == "arrow_expression_clause"),
+            .is_some_and(|value| value.kind() == "arrow_expression_clause")
+            .then_some(node),
         "lambda_expression" | "anonymous_method_expression" => node
             .parent()
             .filter(|parent| parent.kind() == "variable_declarator"),
@@ -1047,13 +1049,15 @@ fn plain() {
         assert_eq!(spans(Language::CSharp, "a.cs", source), vec![(2, 4)]);
     }
 
-    // DR-20 (D2, D12): an expression-bodied method, property, and indexer are forms.
+    // DR-20 (D2, D12): an expression-bodied method, property, and indexer are forms. The form
+    // of a property or an indexer is the whole declaration, so a body on a later line keeps
+    // the start line of the declaration.
     #[test]
     fn dr20_csharp_expression_bodied_method_is_a_form() {
-        let source = "class Board {\n    int Twice(int x) => x * 2;\n    int Size => 3;\n    int this[int i] => i;\n}\n";
+        let source = "class Board {\n    int Twice(int x) => x * 2;\n    int Size =>\n        3;\n    int this[int i] =>\n        i;\n}\n";
         assert_eq!(
             spans(Language::CSharp, "a.cs", source),
-            vec![(2, 2), (3, 3), (4, 4)]
+            vec![(2, 2), (3, 4), (5, 6)]
         );
     }
 
