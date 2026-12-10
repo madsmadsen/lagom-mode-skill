@@ -2406,6 +2406,34 @@ mod tests {
             .filter(|name| name.starts_with(&format!("{RESTORE}-kept-")))
             .collect();
         assert!(kept.is_empty(), "{kept:?}");
+
+        // The same deletion after recovery kept a file: no kept folder exists, and the run
+        // leaves that file and prints nothing about it.
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let user_file = write(&root, "a/A/ATests.csproj", "user");
+        let restored = write(&root, "b/B/BTests.csproj", "edited");
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/a/A/ATests.csproj", "original");
+        write(&folder, "after/a/A/ATests.csproj", "edited");
+        write(&folder, "before/b/B/BTests.csproj", "original");
+        write(&folder, "after/b/B/BTests.csproj", "edited");
+        let mut messages = Vec::new();
+        let gone = folder.clone();
+        recover_with(&root, &mut dead, &mut |message| {
+            messages.push(message.to_string());
+            let _ = fs::remove_dir_all(&gone);
+        });
+        assert_eq!(
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                restored.display()
+            )]
+        );
+        assert_eq!(fs::read_to_string(&user_file).unwrap(), "user");
+        assert_eq!(fs::read_to_string(&restored).unwrap(), "original");
+        assert!(!folder.exists());
     }
 
     // CR-43: a copy of after/ that is gone is not a file that the run changed: recovery
