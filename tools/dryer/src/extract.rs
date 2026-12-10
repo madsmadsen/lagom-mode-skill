@@ -22,6 +22,8 @@ const CFG_TEST: &str = "#[cfg(test)]";
 const TEST_ATTRIBUTE: &str = "#[test]";
 // DR-17: a Go function literal that a name binds is a form only inside one of these.
 const GO_FUNCTIONS: &[&str] = &["function_declaration", "method_declaration"];
+// DR-20 (D12): a C# body is a block or an arrow expression clause.
+const CSHARP_BODIES: &[&str] = &["block", "arrow_expression_clause"];
 
 // DR-14: JavaScript files (JSX included) are parsed with the JavaScript grammar, which accepts JSX.
 fn typescript_grammar(path: &str) -> &'static str {
@@ -44,6 +46,7 @@ fn grammar_for(language: Language, path: &str) -> &'static str {
         Language::Python => "python",
         Language::Rust => "rust",
         Language::TypeScript => typescript_grammar(path),
+        Language::CSharp => "csharp",
         // Clojure is read by clojure::read_source and never reaches the tree-sitter path.
         Language::Clojure => "clojure",
     }
@@ -213,10 +216,40 @@ fn typescript_form(node: Node) -> Option<Node> {
 }
 
 fn typescript_nodes(root: Node) -> Vec<Node> {
-    descendants(root)
-        .into_iter()
-        .filter_map(typescript_form)
-        .collect()
+    forms_where(root, typescript_form)
+}
+
+/// DR-20 (D2, D12, DR-17): a C# declaration with a body is a form. The expression-bodied
+/// property and indexer are forms too. A lambda or anonymous method that a
+/// `variable_declarator` binds gives that declarator as the form. A callback stays inside.
+fn csharp_form(node: Node) -> Option<Node> {
+    let body = node.child_by_field_name("body");
+    let has_body = body.is_some_and(|child| CSHARP_BODIES.contains(&child.kind()));
+    match node.kind() {
+        "method_declaration"
+        | "constructor_declaration"
+        | "destructor_declaration"
+        | "operator_declaration"
+        | "conversion_operator_declaration"
+        | "accessor_declaration"
+        | "local_function_statement" => has_body.then_some(node),
+        "property_declaration" | "indexer_declaration" => node
+            .child_by_field_name("value")
+            .filter(|value| value.kind() == "arrow_expression_clause"),
+        "lambda_expression" | "anonymous_method_expression" => node
+            .parent()
+            .filter(|parent| parent.kind() == "variable_declarator"),
+        _ => None,
+    }
+}
+
+fn csharp_nodes(root: Node) -> Vec<Node> {
+    forms_where(root, csharp_form)
+}
+
+/// The forms of `root` that `form` picks, at any depth.
+fn forms_where(root: Node, form: fn(Node) -> Option<Node>) -> Vec<Node> {
+    descendants(root).into_iter().filter_map(form).collect()
 }
 
 /// DR-15, DR-17: a function is test code when it has a test attribute, or sits in a test module or
@@ -244,6 +277,7 @@ fn pick_nodes<'a>(language: Language, data: &[u8], root: Node<'a>) -> Vec<Node<'
         Language::Python => python_nodes(root),
         Language::TypeScript => typescript_nodes(root),
         Language::Rust => rust_nodes(data, root),
+        Language::CSharp => csharp_nodes(root),
         Language::Clojure => Vec::new(),
     }
 }
@@ -1003,6 +1037,95 @@ fn plain() {
         assert_eq!(
             spans(Language::Python, "a.py", "def alpha(xs):\n    return xs\n"),
             vec![(1, 2)]
+        );
+    }
+
+    // DR-20 (D2): a C# method with a block is a form. An abstract method with `;` is not.
+    #[test]
+    fn dr20_csharp_methods_are_forms() {
+        let source = "class Board {\n    int Count() {\n        return 0;\n    }\n    abstract int Missing();\n}\n";
+        assert_eq!(spans(Language::CSharp, "a.cs", source), vec![(2, 4)]);
+    }
+
+    // DR-20 (D2, D12): an expression-bodied method, property, and indexer are forms.
+    #[test]
+    fn dr20_csharp_expression_bodied_method_is_a_form() {
+        let source = "class Board {\n    int Twice(int x) => x * 2;\n    int Size => 3;\n    int this[int i] => i;\n}\n";
+        assert_eq!(
+            spans(Language::CSharp, "a.cs", source),
+            vec![(2, 2), (3, 3), (4, 4)]
+        );
+    }
+
+    // DR-20 (D2): a constructor and a finalizer with a body are forms.
+    #[test]
+    fn dr20_csharp_constructor_is_a_form() {
+        let source = "class Board {\n    Board(int n) {\n        size = n;\n    }\n    ~Board() {\n        Clean();\n    }\n}\n";
+        assert_eq!(
+            spans(Language::CSharp, "a.cs", source),
+            vec![(2, 4), (5, 7)]
+        );
+    }
+
+    // DR-20 (D2): each accessor with a block or an arrow expression is a form.
+    #[test]
+    fn dr20_csharp_accessor_is_a_form() {
+        let source = "class Board {\n    int Size {\n        get { return size; }\n        set { size = value; }\n    }\n    int Doubled {\n        get => size * 2;\n    }\n}\n";
+        assert_eq!(
+            spans(Language::CSharp, "a.cs", source),
+            vec![(3, 3), (4, 4), (7, 7)]
+        );
+    }
+
+    // DR-20 (D2): an operator and a conversion operator with a body are forms.
+    #[test]
+    fn dr20_csharp_operator_is_a_form() {
+        let source = "class Board {\n    public static Board operator +(Board a, Board b) {\n        return a;\n    }\n    public static implicit operator int(Board a) {\n        return 0;\n    }\n}\n";
+        assert_eq!(
+            spans(Language::CSharp, "a.cs", source),
+            vec![(2, 4), (5, 7)]
+        );
+    }
+
+    // DR-20 (D2, DR-17): a local function with a body is a form at any depth.
+    #[test]
+    fn dr20_csharp_local_function_is_a_form() {
+        let source = "class Board {\n    int Run(int x) {\n        int Outer(int y) {\n            return y + x;\n        }\n        return Outer(x);\n    }\n}\n";
+        assert_eq!(
+            spans(Language::CSharp, "a.cs", source),
+            vec![(2, 7), (3, 5)]
+        );
+    }
+
+    // DR-20 (D2, DR-17): fix nested-csharp-function-own-form. A lambda or an anonymous method
+    // that a declarator binds gives that declarator as the form. A local and a field declarator
+    // both bind one.
+    #[test]
+    fn dr20_csharp_bound_lambda_is_a_form() {
+        let local = "class Board {\n    void Run() {\n        Func<int, int> step = (int x) => {\n            return x + 1;\n        };\n        Func<int, int> make = delegate (int y) {\n            return y + 2;\n        };\n    }\n}\n";
+        assert_eq!(
+            spans(Language::CSharp, "a.cs", local),
+            vec![(2, 9), (3, 5), (6, 8)]
+        );
+        let field = "class Board {\n    Func<int, int> step = (int x) => {\n        return x + 1;\n    };\n}\n";
+        assert_eq!(spans(Language::CSharp, "a.cs", field), vec![(2, 4)]);
+    }
+
+    // DR-20 (DR-17): a callback stays inside its method, so the method is its only form.
+    #[test]
+    fn dr20_csharp_callback_stays_inside() {
+        let source = "class Board {\n    int Run(int[] xs) {\n        return xs.Select(x => x + 1).Count();\n    }\n}\n";
+        assert_eq!(spans(Language::CSharp, "a.cs", source), vec![(2, 4)]);
+    }
+
+    // DR-20 (D17, EVIDENCE §27, §34): each `#if`, `#elif`, and `#else` branch holds real
+    // code, so one local function in each branch gives three forms.
+    #[test]
+    fn dr20_csharp_preprocessor_branches_all_hold_forms() {
+        let source = "class Board {\n    int Run(int x) {\n#if A\n        int Choose(int y) {\n            return y + 1;\n        }\n#elif B\n        int Choose(int y) {\n            return y + 2;\n        }\n#else\n        int Choose(int y) {\n            return y + 3;\n        }\n#endif\n        return Choose(x);\n    }\n}\n";
+        assert_eq!(
+            spans(Language::CSharp, "a.cs", source),
+            vec![(2, 17), (4, 6), (8, 10), (12, 14)]
         );
     }
 }

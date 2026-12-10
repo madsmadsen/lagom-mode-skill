@@ -1,0 +1,17 @@
+class Billing
+{
+    public int Report(List<Item> items, int tax)
+    {
+        Func<List<Item>, int, int> subtotal = (entries, rate) =>
+        {
+            var running = 0;
+            foreach (var entry in entries)
+            {
+                running += entry.Price * entry.Count;
+            }
+            return running + running * rate;
+        };
+        var shown = items.Select(item => item.Price).Count();
+        return subtotal(items, tax) + shown;
+    }
+}

@@ -576,3 +576,84 @@ fn dr18_a_method_does_not_pair_with_the_function_that_holds_it() {
     let report = report_at_0_6(&[fixture_file!("contained-python", "a.py")]);
     assert_eq!(report, NO_CANDIDATES);
 }
+
+// DR-19: fix nullish-assignment-operator. The port keeps `??=`, so a function that holds it no
+// longer pairs with one that holds the dropped `&&=`. The original drops both tokens and prints
+// the pair at score 1.00.
+#[test]
+fn dr19_nullish_assignment_breaks_the_identical_pair() {
+    let project = Project::new();
+    project
+        .write(
+            "src/a.ts",
+            include_str!("../parity/fixtures/nullish-assign/src/a.ts.txt"),
+        )
+        .write(
+            "src/b.ts",
+            include_str!("../parity/fixtures/nullish-assign/src/b.ts.txt"),
+        );
+    let out = project.run(&[
+        "--threshold",
+        "1.0",
+        "--min-lines",
+        "3",
+        "--min-nodes",
+        "10",
+    ]);
+    assert_eq!(text_of(&out), NO_CANDIDATES);
+}
+
+// DR-20: fix csharp-forms. The port reads .cs files and reports the pair of two C# methods.
+// The original prints No source files to analyze.
+#[test]
+fn dr20_csharp_pair_is_reported() {
+    let project = Project::new();
+    project
+        .write(
+            "src/a.cs",
+            include_str!("../parity/fixtures/csharp/src/a.cs.txt"),
+        )
+        .write(
+            "src/b.cs",
+            include_str!("../parity/fixtures/csharp/src/b.cs.txt"),
+        );
+    let out = project.run(&[]);
+    assert_eq!(
+        text_of(&out),
+        "DUPLICATE score=1.00\n  src/a.cs:3-12\n  src/b.cs:3-12\n"
+    );
+}
+
+// DR-20: fixes help-long-names-csharp and help-short-names-csharp. The help text of the
+// original does not name C#.
+#[test]
+fn dr20_help_names_csharp() {
+    let project = Project::new();
+    for flag in ["--help", "-h"] {
+        let out = project.run(&[flag]);
+        let text = text_of(&out);
+        assert!(text.contains("C# (.cs)"), "{flag}: {text}");
+    }
+}
+
+// DR-20: a .cs file below a folder named obj is not compared, and a Python file there is.
+#[test]
+fn dr20_csharp_obj_files_are_left_out() {
+    let project = Project::new();
+    project
+        .write(
+            "src/obj/a.cs",
+            include_str!("../parity/fixtures/csharp/src/a.cs.txt"),
+        )
+        .write(
+            "src/obj/b.cs",
+            include_str!("../parity/fixtures/csharp/src/b.cs.txt"),
+        )
+        .write("src/a.py", A_PY)
+        .write("src/b.py", B_PY);
+    let out = project.run(&[]);
+    assert_eq!(
+        text_of(&out),
+        "DUPLICATE score=0.86\n  src/a.py:1-7\n  src/b.py:1-6\n"
+    );
+}

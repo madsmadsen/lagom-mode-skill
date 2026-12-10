@@ -329,6 +329,38 @@ covers = [
   "row:clojure:anonymous-fn-left-out",
 ]
 
+# DR-19: the original drops the tokens ??= and &&=, so the two functions normalize the same and
+# the case finds a pair at score 1.00. The port keeps ??=, so it prints No duplicate candidates
+# found. The sources are stored as .ts.txt, so the repository gates never score fixture code.
+# The case carries the fix id, so the runner compares the port with
+# parity/expected/nullish-assign-fix/port/, not with the original.
+[[case]]
+name = "nullish-assign-fix"
+fixture = "nullish-assign"
+args = ["--threshold", "1.0", "--min-lines", "3", "--min-nodes", "10"]
+fix = "nullish-assignment-operator"
+
+# DR-20: the original does not read C#. The two methods of this fixture pair at score 1.00 in
+# the port. The sources are stored as .cs.txt, so the repository gates never score fixture code.
+# The case carries the fix id, so the runner compares the port with
+# parity/expected/csharp-forms/port/, not with the original.
+[[case]]
+name = "csharp-forms"
+fixture = "csharp"
+args = []
+fix = "csharp-forms"
+
+# DR-20 (DR-17): a lambda that a declarator binds is its own form and pairs with the method of
+# the second file at 0.61. The outer method scores 0.56, below the threshold. The sources are
+# stored as .cs.txt, so the repository gates never score fixture code. The case carries the fix
+# id, so the runner compares the port with parity/expected/nested-csharp/port/, not with the
+# original.
+[[case]]
+name = "nested-csharp"
+fixture = "nested-csharp"
+args = ["--threshold", "0.6"]
+fix = "nested-csharp-function-own-form"
+
 # DR-18: in the original, a Python method of a class inside a function pairs with that function,
 # which holds it (score 0.87 on this fixture). The port never pairs a form with a form that holds it.
 [[case]]
