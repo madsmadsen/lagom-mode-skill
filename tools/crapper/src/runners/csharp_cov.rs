@@ -352,7 +352,7 @@ impl Guard {
             return;
         };
         for file in &files {
-            restore_snapshot_file(file);
+            restore_snapshot_file(&self.root, file);
         }
         delete_snapshot(&self.root);
     }
@@ -825,28 +825,29 @@ fn recover_with(
 
 fn recover_snapshot(root: &Path, restore: &Path, before: &Path, notify: &mut dyn FnMut(&str)) {
     let after = restore.join("after");
-    let before_absent = absent_set(before);
-    let after_absent = absent_set(&after);
+    let before_absent = absent_set(root, before);
+    let after_absent = absent_set(root, &after);
     let after_present = after.is_dir();
     let mut kept = Vec::new();
-    for relative in snapshot_names(before, &before_absent) {
+    for relative in snapshot_names(root, before, &before_absent) {
         // Another run can recover and delete the folder between the listing and this read.
         let Some(before_bytes) = copy_at(before, &relative, &before_absent) else {
             continue;
         };
-        let current = fs::read(snapshot_dest(root, &relative)).ok();
+        let dest = snapshot_dest(root, &relative);
+        let current = fs::read(&dest).ok();
         if current == before_bytes {
             continue;
         }
         if !after_present {
-            restore_snapshot(root, &relative, before_bytes.as_deref(), notify);
+            restore_snapshot(root, &dest, before_bytes.as_deref(), notify);
             continue;
         }
         let Some(after_bytes) = copy_at(&after, &relative, &after_absent) else {
             continue;
         };
         if current == after_bytes {
-            restore_snapshot(root, &relative, before_bytes.as_deref(), notify);
+            restore_snapshot(root, &dest, before_bytes.as_deref(), notify);
         } else {
             kept.push(relative);
         }
@@ -864,36 +865,51 @@ fn copy_at(folder: &Path, relative: &Path, absent: &BTreeSet<PathBuf>) -> Option
     fs::read(folder.join(relative)).ok().map(Some)
 }
 
-fn snapshot_names(before: &Path, absent: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+fn snapshot_names(root: &Path, before: &Path, absent: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
     let mut names = absent.clone();
-    walk_files(before, before, &mut names);
+    walk_files(root, before, before, &mut names);
     names
 }
 
 /// Whether a copy below `before/` or `after/` names a file that the install copies: a
 /// relative path with no parent step whose last part is `*.csproj`, `packages.lock.json`,
-/// or `Directory.Packages.props`. A name below `above/` is a central package file above the
-/// root. Recovery ignores each other name, so a project that ships a snapshot folder changes
-/// no file that the install does not copy (CR-43).
-fn snapshot_copy_name(mirror: &Path) -> bool {
-    let relative = mirror
+/// or `Directory.Packages.props`. A name below `above/` counts only for a central package
+/// file in a folder above the root, the only file above the root that the add takes.
+/// Recovery ignores each other name, so a project that ships a snapshot folder changes no
+/// file that the install does not copy (CR-43).
+fn snapshot_copy_name(root: &Path, mirror: &Path) -> bool {
+    let plain = mirror
         .components()
         .all(|part| matches!(part, Component::Normal(_)));
     let last = mirror
         .file_name()
         .and_then(OsStr::to_str)
         .unwrap_or_default();
-    relative
-        && if mirror.starts_with(ABOVE) {
-            last == "Directory.Packages.props"
-        } else {
+    if !plain {
+        return false;
+    }
+    match mirror.strip_prefix(ABOVE) {
+        Ok(rest) => is_props_above(root, rest),
+        Err(_) => {
             last == "Directory.Packages.props"
                 || last == "packages.lock.json"
                 || last.ends_with(".csproj")
         }
+    }
 }
 
-fn walk_files(base: &Path, dir: &Path, found: &mut BTreeSet<PathBuf>) {
+/// Whether a path below `above/` is a central package file in a folder above the root. The
+/// add takes the nearest one, so the snapshot folder names no file of another folder, and
+/// recovery cannot write a central package file anywhere on the disk (CR-43).
+fn is_props_above(root: &Path, rest: &Path) -> bool {
+    let path = Path::new("/").join(rest);
+    path.file_name().and_then(OsStr::to_str) == Some("Directory.Packages.props")
+        && path
+            .parent()
+            .is_some_and(|folder| folder != root && root.starts_with(folder))
+}
+
+fn walk_files(root: &Path, base: &Path, dir: &Path, found: &mut BTreeSet<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -906,53 +922,58 @@ fn walk_files(base: &Path, dir: &Path, found: &mut BTreeSet<PathBuf>) {
             continue;
         }
         if file_type.is_dir() {
-            walk_files(base, &path, found);
+            walk_files(root, base, &path, found);
         } else if path.file_name().and_then(OsStr::to_str) == Some(ABSENT_FILE) {
             continue;
         } else if let Ok(relative) = path.strip_prefix(base) {
-            if snapshot_copy_name(relative) {
+            if snapshot_copy_name(root, relative) {
                 found.insert(relative.to_path_buf());
             }
         }
     }
 }
 
-fn absent_set(folder: &Path) -> BTreeSet<PathBuf> {
+fn absent_set(root: &Path, folder: &Path) -> BTreeSet<PathBuf> {
     fs::read_to_string(folder.join(ABSENT_FILE))
         .map(|text| {
             text.lines()
                 .filter(|line| !line.is_empty())
                 .map(PathBuf::from)
-                .filter(|name| snapshot_copy_name(name))
+                .filter(|name| snapshot_copy_name(root, name))
                 .collect()
         })
         .unwrap_or_default()
 }
 
-fn restore_snapshot(
-    root: &Path,
-    mirror: &Path,
-    bytes: Option<&[u8]>,
-    notify: &mut dyn FnMut(&str),
-) {
-    let path = snapshot_dest(root, mirror);
-    put_bytes(&path, bytes);
+fn restore_snapshot(root: &Path, path: &Path, bytes: Option<&[u8]>, notify: &mut dyn FnMut(&str)) {
+    if !not_a_link(path) || !put_bytes(root, path, bytes, false) {
+        return;
+    }
     notify(&format!(
         "Restored {} from an interrupted C# coverage run.",
         path.display()
     ));
 }
 
-fn restore_snapshot_file(file: &SnapshotFile) {
-    put_bytes(&file.path, file.before.as_deref());
+fn restore_snapshot_file(root: &Path, file: &SnapshotFile) {
+    put_bytes(root, &file.path, file.before.as_deref(), true);
 }
 
-fn put_bytes(path: &Path, bytes: Option<&[u8]>) {
+/// Writes the bytes of a restored file, or deletes a file that was absent. It makes only
+/// the folders below the root, one component at a time, so a snapshot name cannot make a
+/// folder outside it. A link counts as a folder only on a path that the install wrote
+/// itself (CR-43).
+fn put_bytes(root: &Path, path: &Path, bytes: Option<&[u8]>, links: bool) -> bool {
+    if let Ok(rest) = path.strip_prefix(root) {
+        if !rest
+            .parent()
+            .is_some_and(|folder| make_dirs_below(root, folder, links))
+        {
+            return false;
+        }
+    }
     match bytes {
         Some(bytes) => {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
             attempt(
                 &format!("Could not restore {}", path.display()),
                 fs::write(path, bytes),
@@ -960,6 +981,35 @@ fn put_bytes(path: &Path, bytes: Option<&[u8]>) {
         }
         None => remove_if_present(path),
     }
+    true
+}
+
+/// Makes each folder below the root on the way to `rest`, one component at a time, so a
+/// name cannot make a folder outside the root. `links` lets a folder of a path that the
+/// install wrote be a link; recovery refuses one, because the write would leave the root.
+fn make_dirs_below(root: &Path, rest: &Path, links: bool) -> bool {
+    let mut path = root.to_path_buf();
+    for part in rest.components() {
+        path.push(part);
+        let ready = match fs::symlink_metadata(&path) {
+            Ok(meta) => meta.is_dir() || (links && path.is_dir()),
+            Err(err) if err.kind() == ErrorKind::NotFound => fs::create_dir(&path).is_ok(),
+            Err(_) => false,
+        };
+        if !ready {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the last part of the path is not a symbolic link. Recovery refuses one, because
+/// a write or a delete through it changes a file that the snapshot never copied (CR-43).
+fn not_a_link(path: &Path) -> bool {
+    !matches!(
+        fs::symlink_metadata(path),
+        Ok(meta) if meta.file_type().is_symlink()
+    )
 }
 
 fn remove_if_present(path: &Path) {
@@ -2183,6 +2233,38 @@ mod tests {
         assert!(!restore_dir(&root).exists());
     }
 
+    // CR-43: the guard puts a project file back through the folder that the install wrote,
+    // also when a folder of the project tree is a link, so the edit never stays.
+    #[test]
+    fn cr_43_csharp_restore_keeps_a_project_file_below_a_linked_folder() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let outside = resolve(&tempdir().unwrap().keep());
+        let project = test_project(&outside, "T/T.csproj");
+        let original = fs::read(&project).unwrap();
+        std::os::unix::fs::symlink(outside.join("T"), root.join("tests")).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&root.join("tests/T.csproj"))]);
+        assert_eq!(fs::read(&project).unwrap(), original);
+    }
+
     // CR-43: another crapper run holds the own snapshot folder, so the claim fails, the temp
     // folder goes, and the warning names the process and the folder.
     #[test]
@@ -2672,6 +2754,124 @@ mod tests {
         assert_eq!(fs::read_to_string(&victim).unwrap(), "user");
         assert_eq!(fs::read_to_string(&central).unwrap(), "user");
         assert_eq!(fs::read_to_string(&sibling).unwrap(), "user");
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: a name below `above/` is accepted only for a central package file in a folder
+    // above the root, so a snapshot folder that a project ships writes and deletes no file
+    // in another folder, and makes no folder on the way.
+    #[test]
+    fn cr_43_csharp_recovery_refuses_a_props_above_a_foreign_folder() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(&tmp.path().join("repo"));
+        fs::create_dir_all(&root).unwrap();
+        let outside = resolve(&tempdir().unwrap().keep());
+        let central = write(&outside, "Directory.Packages.props", "user");
+        let made = outside.join("made/on/the/way/Directory.Packages.props");
+        let folder = left_snapshot(&root, Some("999"));
+        for path in [&central, &made] {
+            let rest = path.strip_prefix("/").unwrap();
+            write(
+                &folder,
+                &format!(
+                    "before/above/{}/Directory.Packages.props",
+                    rest.parent().unwrap().display()
+                ),
+                "original",
+            );
+        }
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(fs::read_to_string(&central).unwrap(), "user");
+        assert!(!made.exists());
+        assert!(!outside.join("made").exists());
+        assert!(!restore_dir(&root).exists());
+
+        let folder = left_snapshot(&root, Some("999"));
+        let rest = central.strip_prefix("/").unwrap();
+        write(
+            &folder,
+            "before/absent.txt",
+            &format!(
+                "above/{}/Directory.Packages.props",
+                rest.parent().unwrap().display()
+            ),
+        );
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(fs::read_to_string(&central).unwrap(), "user");
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: recovery refuses a destination below the root whose last part is a link, so a
+    // project that ships a linked project file cannot make it write outside the root.
+    #[test]
+    fn cr_43_csharp_recovery_refuses_a_symlinked_project_file() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let outside = resolve(&tempdir().unwrap().keep());
+        let target = write(&outside, "Outside.csproj", "outside");
+        fs::create_dir_all(root.join("tests/T")).unwrap();
+        let link = root.join("tests/T/T.csproj");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/root/tests/T/T.csproj", "original");
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "outside");
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: recovery refuses a destination below the root whose folder on the way is a
+    // link, so a name like `root/<link>/Directory.Packages.props` writes no file outside
+    // the root.
+    #[test]
+    fn cr_43_csharp_recovery_refuses_a_props_below_a_linked_folder() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let outside = resolve(&tempdir().unwrap().keep());
+        let target = write(&outside, "Directory.Packages.props", "user");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let folder = left_snapshot(&root, Some("999"));
+        write(
+            &folder,
+            "before/root/link/Directory.Packages.props",
+            "original",
+        );
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "user");
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: recovery makes the folders below the root that are gone, so a project file
+    // whose folder a user deleted comes back.
+    #[test]
+    fn cr_43_csharp_recovery_makes_the_folders_below_the_root() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/root/tests/T/T.csproj", "original");
+        let project = root.join("tests/T/T.csproj");
+        assert!(!project.exists());
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                project.display()
+            )]
+        );
+        assert_eq!(fs::read_to_string(&project).unwrap(), "original");
         assert!(!restore_dir(&root).exists());
     }
 
