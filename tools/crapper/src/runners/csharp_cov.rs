@@ -839,16 +839,21 @@ fn recover_snapshot(root: &Path, restore: &Path, before: &Path, notify: &mut dyn
         if current == before_bytes {
             continue;
         }
-        if !after_present {
-            restore_snapshot(root, &dest, before_bytes.as_deref(), notify);
-            continue;
-        }
-        let Some(after_bytes) = copy_at(&after, &relative, &after_absent) else {
-            continue;
-        };
-        if current == after_bytes {
-            restore_snapshot(root, &dest, before_bytes.as_deref(), notify);
+        // A file that equals its `after/` copy is the file that the killed run wrote. A
+        // `after/` copy that is gone says nothing about the file, so recovery goes on with
+        // the next one.
+        let ours = if after_present {
+            let Some(after_bytes) = copy_at(&after, &relative, &after_absent) else {
+                continue;
+            };
+            current == after_bytes
         } else {
+            true
+        };
+        // A file that recovery cannot restore, because a link on the way would take the write
+        // outside the root, counts as left: the kept folder holds its bytes from before the
+        // run, and the message names it (CR-43, R122).
+        if !ours || !restore_snapshot(root, &dest, before_bytes.as_deref(), notify) {
             kept.push(relative);
         }
     }
@@ -945,14 +950,23 @@ fn absent_set(root: &Path, folder: &Path) -> BTreeSet<PathBuf> {
         .unwrap_or_default()
 }
 
-fn restore_snapshot(root: &Path, path: &Path, bytes: Option<&[u8]>, notify: &mut dyn FnMut(&str)) {
+/// Restores one left file, and returns whether it wrote or deleted it. A destination whose
+/// last part is a link, or whose folder below the root is one, stays as it is: another file
+/// answers to the name, and recovery must not change it through the link (CR-43).
+fn restore_snapshot(
+    root: &Path,
+    path: &Path,
+    bytes: Option<&[u8]>,
+    notify: &mut dyn FnMut(&str),
+) -> bool {
     if !not_a_link(path) || !put_bytes(root, path, bytes, false) {
-        return;
+        return false;
     }
     notify(&format!(
         "Restored {} from an interrupted C# coverage run.",
         path.display()
     ));
+    true
 }
 
 fn restore_snapshot_file(root: &Path, file: &SnapshotFile) {
@@ -1229,6 +1243,18 @@ mod tests {
 
     fn dead(_pid: libc::pid_t) -> bool {
         false
+    }
+
+    /// The single `-kept-` folder of `target/`, which a recovery of a left file leaves.
+    fn kept_folder(root: &Path) -> PathBuf {
+        let kept: Vec<String> = fs::read_dir(root.join("target"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&format!("{RESTORE}-kept-")))
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        root.join("target").join(&kept[0])
     }
 
     /// A left snapshot folder, with `before/`, as a killed run leaves it.
@@ -2519,19 +2545,13 @@ mod tests {
         let messages = recover_messages(&root, &mut dead);
         assert_eq!(fs::read_to_string(&project).unwrap(), "user");
         assert!(!restore_dir(&root).exists());
-        let kept: Vec<String> = fs::read_dir(root.join("target"))
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with(&format!("{RESTORE}-kept-")))
-            .collect();
-        assert_eq!(kept.len(), 1);
+        let kept = kept_folder(&root);
         assert_eq!(
             messages,
             vec![format!(
                 "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
                 project.display(),
-                root.join("target").join(&kept[0]).display()
+                kept.display()
             )]
         );
     }
@@ -2803,7 +2823,9 @@ mod tests {
     }
 
     // CR-43: recovery refuses a destination below the root whose last part is a link, so a
-    // project that ships a linked project file cannot make it write outside the root.
+    // project that ships a linked project file cannot make it write outside the root. The
+    // refused file counts as left: the folder gets the kept name, and the message names the
+    // file and the folder that holds its bytes from before the run.
     #[test]
     fn cr_43_csharp_recovery_refuses_a_symlinked_project_file() {
         let tmp = tempdir().unwrap();
@@ -2816,18 +2838,30 @@ mod tests {
         let folder = left_snapshot(&root, Some("999"));
         write(&folder, "before/root/tests/T/T.csproj", "original");
         let messages = recover_messages(&root, &mut dead);
-        assert!(messages.is_empty(), "{messages:?}");
         assert_eq!(fs::read_to_string(&target).unwrap(), "outside");
         assert!(fs::symlink_metadata(&link)
             .unwrap()
             .file_type()
             .is_symlink());
         assert!(!restore_dir(&root).exists());
+        let kept = kept_folder(&root);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
+                link.display(),
+                kept.display()
+            )]
+        );
+        assert_eq!(
+            fs::read_to_string(kept.join("before/root/tests/T/T.csproj")).unwrap(),
+            "original"
+        );
     }
 
     // CR-43: recovery refuses a destination below the root whose folder on the way is a
     // link, so a name like `root/<link>/Directory.Packages.props` writes no file outside
-    // the root.
+    // the root. The refused file counts as left, with its before copy in the kept folder.
     #[test]
     fn cr_43_csharp_recovery_refuses_a_props_below_a_linked_folder() {
         let tmp = tempdir().unwrap();
@@ -2843,13 +2877,25 @@ mod tests {
             "original",
         );
         let messages = recover_messages(&root, &mut dead);
-        assert!(messages.is_empty(), "{messages:?}");
         assert_eq!(fs::read_to_string(&target).unwrap(), "user");
         assert!(fs::symlink_metadata(&link)
             .unwrap()
             .file_type()
             .is_symlink());
         assert!(!restore_dir(&root).exists());
+        let kept = kept_folder(&root);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
+                link.join("Directory.Packages.props").display(),
+                kept.display()
+            )]
+        );
+        assert_eq!(
+            fs::read_to_string(kept.join("before/root/link/Directory.Packages.props")).unwrap(),
+            "original"
+        );
     }
 
     // CR-43: recovery makes the folders below the root that are gone, so a project file
