@@ -512,3 +512,11 @@ Worktree `/Users/user/src/lagom-mode-skill/.git/lagom/csharp-dryer-W1-r3`, loop 
 - F4 (P3, R39): the replay test renamed a directory whose name ended in `.cs.txt` or `.ts.txt`, while the Python runner renames files only. `copy_dir` now renames files only, as `rename_fixture_sources` does.
 - F1 (P2, R39): the rename rule of `make_copy` and `copy_dir` covers `.ts.txt` as well as `.cs.txt`, because the DR-19 fixture needs it: the item gate scores every changed source file, and a new `.ts` fixture has no `SF:` record in the lcov report, so crapper fails with `no_coverage`. The PRD now states the rule in DR-19 and in DR-20 item 6, with the reason, so a later fixture of that name has a requirement that names the rename.
 - Checks: `cargo test` passes 283 tests, `cargo clippy --all-targets` is clean, `cargo fmt --check` is clean, and `cargo build --release` builds.
+
+### Round 4: the R8 scenario anchor (R8, R39)
+
+Worktree `/Users/user/src/lagom-mode-skill/.git/lagom/csharp-dryer-W1-r4`, loop branch `lagom-mode/csharp-dryer-W1-r4`, source branch `impl/csharp-dryer`, base commit `0bea400`, round 4.
+
+- Why: the precheck of round 3 failed on R8. The scenario anchor `tools/dryer/tests/parity_expected.rs:685-700` no longer held a changed line of the work item, so the map did not show that the work item changed the scenario. The four findings of round 2 were fixed in round 3 and wait for the next review pass.
+- Change: the doc comment of `ac1_dr2_dr3_dr4_every_case_matches_recorded_original` now names the fixture rename of DR-19 and DR-20. The scenario anchor of R8 is `tools/dryer/tests/parity_expected.rs:681-704`, which covers the changed comment lines 683 to 685 and the test. No production code changes.
+- Proof: `cargo test` passes 283 tests, `cargo clippy --all-targets` is clean, `cargo fmt --check` is clean, and `cargo build --release` builds.
