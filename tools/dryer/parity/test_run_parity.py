@@ -1026,18 +1026,25 @@ class Setup(unittest.TestCase):
         self.assertIn("needs at least two source files", str(caught.exception))
 
     # AC-1, DR-20: a fixture source stored as .cs.txt or .ts.txt is a source file in the
-    # copy, so the repository gates never score fixture code.
+    # copy, so the repository gates never score fixture code. A long name proves that only
+    # the `.txt` suffix is dropped. A directory with such a name stays a directory.
     def test_make_copy_drops_txt_from_cs_fixture_files(self):
         fixture = self.base / "fixtures" / "csharp"
         (fixture / "src").mkdir(parents=True)
         (fixture / "src" / "a.cs.txt").write_text("class A { }\n", encoding="utf-8")
         (fixture / "src" / "b.ts.txt").write_text("function f() { }\n", encoding="utf-8")
+        (fixture / "src" / "board.cs.txt").write_text("class B { }\n", encoding="utf-8")
         (fixture / "src" / "notes.txt").write_text("notes\n", encoding="utf-8")
+        (fixture / "nested.cs.txt").mkdir()
+        (fixture / "nested.cs.txt" / "item.cs.txt").write_text("class C { }\n", encoding="utf-8")
         with mock.patch.object(run, "FIXTURES", self.base / "fixtures"):
             proj = run.make_copy("csharp", None, self.base / "copy")
             self.assertTrue((proj / "src" / "a.cs").is_file())
             self.assertTrue((proj / "src" / "b.ts").is_file())
+            self.assertTrue((proj / "src" / "board.cs").is_file())
             self.assertTrue((proj / "src" / "notes.txt").is_file())
+            self.assertTrue((proj / "nested.cs.txt" / "item.cs").is_file())
+            self.assertFalse((proj / "nested.cs").exists())
             self.assertFalse((proj / "src" / "a.cs.txt").exists())
             self.assertFalse((proj / "src" / "b.ts.txt").exists())
 

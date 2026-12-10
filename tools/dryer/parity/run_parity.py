@@ -229,9 +229,12 @@ def fixture_source_name(name):
 
 def rename_fixture_sources(proj):
     for path in sorted(proj.rglob("*")):
+        if not path.is_file():
+            continue
         name = path.name
-        if path.is_file() and fixture_source_name(name) != name:
-            path.rename(path.with_name(fixture_source_name(name)))
+        stem = fixture_source_name(name)
+        if stem != name:
+            path.rename(path.with_name(stem))
 
 
 def make_copy(fixture, git_setup, base):
