@@ -1815,9 +1815,7 @@ mod tests {
     fn cr_43_csharp_snapshot_holds_the_props_above_the_root() {
         let tmp = tempdir().unwrap();
         let repo = resolve(tmp.path());
-        let deep = repo.join("deep");
-        fs::create_dir_all(&deep).unwrap();
-        let root = resolve(&deep.join("src"));
+        let root = repo.join("src");
         fs::create_dir_all(&root).unwrap();
         let root = resolve(&root);
         write(&root, "Demo.sln", "");
