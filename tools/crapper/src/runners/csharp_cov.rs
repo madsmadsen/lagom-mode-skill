@@ -839,16 +839,16 @@ fn recover_snapshot(root: &Path, restore: &Path, before: &Path, notify: &mut dyn
         if current == before_bytes {
             continue;
         }
-        // A file that equals its `after/` copy is the file that the killed run wrote. A
-        // `after/` copy that is gone says nothing about the file, so recovery goes on with
-        // the next one.
-        let ours = if after_present {
-            let Some(after_bytes) = copy_at(&after, &relative, &after_absent) else {
-                continue;
-            };
-            current == after_bytes
-        } else {
-            true
+        let ours = match snapshot_ours(
+            &relative,
+            &after,
+            after_present,
+            &after_absent,
+            current.as_deref(),
+        ) {
+            Some(ours) => ours,
+            // A copy that recovery needs is gone, so recovery goes on with the next file.
+            None => continue,
         };
         // A file that recovery cannot restore, because a link on the way would take the write
         // outside the root, counts as left: the kept folder holds its bytes from before the
@@ -858,6 +858,36 @@ fn recover_snapshot(root: &Path, restore: &Path, before: &Path, notify: &mut dyn
         }
     }
     finish_recovery(root, restore, &kept, notify);
+}
+
+/// Whether the file still holds the bytes that the killed run left. A file below the root is
+/// ours when the folder has no `after/`, or when the file equals its `after/` copy. A file
+/// above the root is ours only when `after/` holds its copy and the file equals it: the
+/// install snapshots above the root only a file that exists and does not remove one, so
+/// recovery neither makes nor deletes a file there (CR-43). `None` means that a copy that
+/// recovery needs is gone.
+fn snapshot_ours(
+    relative: &Path,
+    after: &Path,
+    after_present: bool,
+    after_absent: &BTreeSet<PathBuf>,
+    current: Option<&[u8]>,
+) -> Option<bool> {
+    let after_bytes = if after_present {
+        Some(copy_at(after, relative, after_absent)?)
+    } else {
+        None
+    };
+    if relative.starts_with(ABOVE) {
+        let Some(Some(bytes)) = after_bytes else {
+            return Some(false);
+        };
+        return Some(Some(bytes.as_slice()) == current);
+    }
+    match after_bytes {
+        Some(bytes) => Some(bytes.as_deref() == current),
+        None => Some(true),
+    }
 }
 
 /// The bytes of a saved copy, or `None` when the folder records the file as absent. The
@@ -903,15 +933,11 @@ fn snapshot_copy_name(root: &Path, mirror: &Path) -> bool {
     }
 }
 
-/// Whether a path below `above/` is a central package file in a folder above the root. The
-/// add takes the nearest one, so the snapshot folder names no file of another folder, and
-/// recovery cannot write a central package file anywhere on the disk (CR-43).
+/// Whether a path below `above/` is the central package file that `props_above` returns: the
+/// nearest one above the root, which exists. A snapshot folder can name no other file above
+/// the root, so recovery writes only that file, and makes and deletes none there (CR-43).
 fn is_props_above(root: &Path, rest: &Path) -> bool {
-    let path = Path::new("/").join(rest);
-    path.file_name().and_then(OsStr::to_str) == Some("Directory.Packages.props")
-        && path
-            .parent()
-            .is_some_and(|folder| folder != root && root.starts_with(folder))
+    props_above(root).is_some_and(|props| props == Path::new("/").join(rest))
 }
 
 fn walk_files(root: &Path, base: &Path, dir: &Path, found: &mut BTreeSet<PathBuf>) {
@@ -944,7 +970,9 @@ fn absent_set(root: &Path, folder: &Path) -> BTreeSet<PathBuf> {
             text.lines()
                 .filter(|line| !line.is_empty())
                 .map(PathBuf::from)
-                .filter(|name| snapshot_copy_name(root, name))
+                // The install records no absent file above the root, so a line there changes
+                // no file (CR-43).
+                .filter(|name| !name.starts_with(ABOVE) && snapshot_copy_name(root, name))
                 .collect()
         })
         .unwrap_or_default()
@@ -2819,6 +2847,114 @@ mod tests {
         let messages = recover_messages(&root, &mut dead);
         assert!(messages.is_empty(), "{messages:?}");
         assert_eq!(fs::read_to_string(&central).unwrap(), "user");
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: the install snapshots above the root only a file that exists, so an `above/` name
+    // is restored only from an `after/` copy that the adds left. A folder with no `after/`
+    // keeps the bytes of the file that the adds wrote and gets the kept name (CR-43, F25).
+    #[test]
+    fn cr_43_csharp_recovery_keeps_an_above_props_without_after() {
+        let tmp = tempdir().unwrap();
+        let dir = resolve(tmp.path());
+        let holder = dir.join("holder");
+        let root = holder.join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let root = resolve(&root);
+        let props = write(&holder, "Directory.Packages.props", "edited");
+        let folder = left_snapshot(&root, Some("999"));
+        let rest = props.strip_prefix("/").unwrap();
+        write(
+            &folder,
+            &format!("before/above/{}", rest.display()),
+            "original",
+        );
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(fs::read_to_string(&props).unwrap(), "edited");
+        assert!(!restore_dir(&root).exists());
+        let kept = kept_folder(&root);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
+                props.display(),
+                kept.display()
+            )]
+        );
+    }
+
+    // CR-43: the install records no absent file above the root, so a dead folder that names a
+    // central package file in an ancestor folder where it does not exist leaves it absent
+    // (CR-43, F25).
+    #[test]
+    fn cr_43_csharp_recovery_creates_no_props_above_the_root() {
+        let tmp = tempdir().unwrap();
+        let dir = resolve(tmp.path());
+        let holder = dir.join("holder");
+        let root = holder.join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let root = resolve(&root);
+        let props = holder.join("Directory.Packages.props");
+        let folder = left_snapshot(&root, Some("999"));
+        let rest = props.strip_prefix("/").unwrap();
+        write(
+            &folder,
+            &format!("before/above/{}", rest.display()),
+            "original",
+        );
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert!(!props.exists());
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: a line of the absent list changes no file above the root, because the install
+    // never snapshots an absent file there and makes no folder on the way (CR-43, F25).
+    #[test]
+    fn cr_43_csharp_recovery_keeps_an_above_props_named_absent() {
+        let tmp = tempdir().unwrap();
+        let dir = resolve(tmp.path());
+        let holder = dir.join("holder");
+        let root = holder.join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let root = resolve(&root);
+        let props = write(&holder, "Directory.Packages.props", "user");
+        let folder = left_snapshot(&root, Some("999"));
+        let rest = props.strip_prefix("/").unwrap();
+        write(
+            &folder,
+            "before/absent.txt",
+            &format!("above/{}", rest.display()),
+        );
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(fs::read_to_string(&props).unwrap(), "user");
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: an `above/` name counts only for the nearest central package file above the root,
+    // so a dead folder that names a farther ancestor folder writes no file there (CR-43, F25).
+    #[test]
+    fn cr_43_csharp_recovery_ignores_a_props_above_a_far_folder() {
+        let tmp = tempdir().unwrap();
+        let dir = resolve(tmp.path());
+        let holder = dir.join("holder");
+        let root = holder.join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let root = resolve(&root);
+        let nearest = write(&holder, "Directory.Packages.props", "nearest");
+        let far = dir.join("Directory.Packages.props");
+        let folder = left_snapshot(&root, Some("999"));
+        let rest = far.strip_prefix("/").unwrap();
+        write(
+            &folder,
+            &format!("before/above/{}", rest.display()),
+            "original",
+        );
+        let messages = recover_messages(&root, &mut dead);
+        assert!(messages.is_empty(), "{messages:?}");
+        assert!(!far.exists());
+        assert_eq!(fs::read_to_string(&nearest).unwrap(), "nearest");
         assert!(!restore_dir(&root).exists());
     }
 
