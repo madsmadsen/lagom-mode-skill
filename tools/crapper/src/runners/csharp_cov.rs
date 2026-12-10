@@ -376,6 +376,10 @@ fn install_collector(
     if projects.is_empty() {
         return Install::None;
     }
+    if let Some((project, path)) = linked_change(root, &projects) {
+        notify(&linked_warning(&project, &path));
+        return Install::Skipped;
+    }
     if !claim(root, unit, notify) {
         return Install::Skipped;
     }
@@ -528,6 +532,18 @@ fn snapshot_paths(root: &Path, project: &Path) -> Vec<PathBuf> {
 fn holds_central_packages(dirs: &[PathBuf]) -> bool {
     dirs.iter()
         .any(|dir| dir.join("Directory.Packages.props").is_file())
+}
+
+/// The first file that the adds can change and that is a link, with the project that needs
+/// the add. The add would change the file that the link names, often outside the unit, and
+/// recovery follows no link, so the unit gets no add (CR-43).
+fn linked_change(root: &Path, projects: &[PathBuf]) -> Option<(PathBuf, PathBuf)> {
+    projects.iter().find_map(|project| {
+        snapshot_paths(root, project)
+            .into_iter()
+            .find(|path| is_link(path))
+            .map(|path| (project.clone(), path))
+    })
 }
 
 /// The nearest `Directory.Packages.props` above the project root. The add takes the
@@ -740,8 +756,17 @@ fn install_notice(project: &Path) -> String {
 }
 
 fn add_warning(project: &Path, code: i32) -> String {
+    install_warning(project, &format!("dotnet add package exit {code}"))
+}
+
+fn linked_warning(project: &Path, path: &Path) -> String {
+    install_warning(project, &format!("{} is a symbolic link", path.display()))
+}
+
+/// The warning of an install that runs no add, with the reason in the parentheses (CR-43).
+fn install_warning(project: &Path, reason: &str) -> String {
     format!(
-        "coverlet.collector could not be added to {} (dotnet add package exit {code}). C# coverage will score 0%.",
+        "coverlet.collector could not be added to {} ({reason}). C# coverage will score 0%.",
         project.display()
     )
 }
@@ -1007,7 +1032,7 @@ fn restore_snapshot(
     bytes: Option<&[u8]>,
     notify: &mut dyn FnMut(&str),
 ) -> bool {
-    if !not_a_link(path) || !put_bytes(root, path, bytes) {
+    if is_link(path) || !put_bytes(root, path, bytes) {
         return false;
     }
     notify(&format!(
@@ -1063,10 +1088,9 @@ fn make_dirs_below(root: &Path, rest: &Path) -> bool {
     true
 }
 
-/// Whether the last part of the path is not a symbolic link. Recovery refuses one, because
-/// a write or a delete through it changes a file that the snapshot never copied (CR-43).
-fn not_a_link(path: &Path) -> bool {
-    !matches!(
+/// Whether the path is a symbolic link. `symlink_metadata` reads the name, not its target.
+fn is_link(path: &Path) -> bool {
+    matches!(
         fs::symlink_metadata(path),
         Ok(meta) if meta.file_type().is_symlink()
     )
@@ -2379,6 +2403,74 @@ mod tests {
         assert_eq!(added, vec![project.display().to_string()]);
         assert_eq!(warnings, vec![install_notice(&project)]);
         assert_eq!(fs::read(&target).unwrap(), original);
+    }
+
+    // CR-43: a lock file that is a link stops the install, because the add would change the
+    // file that the link names and recovery follows no link. No add runs, the warning names
+    // the file, and the file that the link names keeps its bytes (F34).
+    #[test]
+    fn cr_43_csharp_install_skips_a_linked_lock_file() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let outside = resolve(&tempdir().unwrap().keep());
+        let target = write(&outside, "packages.lock.json", "{}\n");
+        let original = fs::read(&target).unwrap();
+        let link = root.join("tests/Demo.Tests/packages.lock.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            calls.push((cmd.clone(), root.clone()));
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert!(calls.is_empty());
+        assert_eq!(
+            warnings,
+            vec![format!(
+                "coverlet.collector could not be added to {} ({} is a symbolic link). C# coverage will score 0%.",
+                project.display(),
+                link.display()
+            )]
+        );
+        assert_eq!(fs::read(&target).unwrap(), original);
+        assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: a central package file above the root that is a link stops the install too, so
+    // the add writes through no link and the file that the link names keeps its bytes (F34).
+    #[test]
+    fn cr_43_csharp_install_skips_a_linked_props_above_the_root() {
+        let tmp = tempdir().unwrap();
+        let outer = resolve(tmp.path());
+        let root = outer.join("repo");
+        fs::create_dir_all(&root).unwrap();
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let target = write(&outer, "shared.props", "<Project>\n</Project>\n");
+        let original = fs::read(&target).unwrap();
+        let link = outer.join("Directory.Packages.props");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            calls.push((cmd.clone(), root.clone()));
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert!(calls.is_empty());
+        assert_eq!(
+            warnings,
+            vec![format!(
+                "coverlet.collector could not be added to {} ({} is a symbolic link). C# coverage will score 0%.",
+                project.display(),
+                link.display()
+            )]
+        );
+        assert_eq!(fs::read(&target).unwrap(), original);
+        assert!(!restore_dir(&root).exists());
     }
 
     // CR-43: another crapper run holds the own snapshot folder, so the claim fails, the temp
