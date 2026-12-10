@@ -421,6 +421,9 @@ fn projects_without_collector(root: &Path, unit: &Path) -> Vec<PathBuf> {
     projects
 }
 
+/// Reads the test project files below the unit. The search enters no link to a folder and
+/// keeps no link to a project file: the add would change the file that the link names,
+/// which can sit outside the unit, and recovery refuses a link at the last part (CR-43).
 fn collect_projects(dir: &Path, found: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -434,10 +437,7 @@ fn collect_projects(dir: &Path, found: &mut Vec<PathBuf>) {
             if !skip_project_dir(&path) {
                 collect_projects(&path, found);
             }
-        } else if !(file_type.is_symlink() && path.is_dir())
-            && is_project_file(&path)
-            && is_test_project(&path)
-        {
+        } else if !file_type.is_symlink() && is_project_file(&path) && is_test_project(&path) {
             found.push(path);
         }
     }
@@ -2339,23 +2339,26 @@ mod tests {
         assert_eq!(warnings, vec![install_notice(&project)]);
     }
 
-    // CR-43: the guard puts a project file back through a link at its last part, because
-    // the add changed the file that the link names, so the edit never stays.
+    // CR-43: the project search keeps no project file that is a link, so the add never
+    // changes the file that the link names, one project gets one add, and a killed run
+    // leaves no name that recovery refuses and blames on the user (F32).
     #[test]
-    fn cr_43_csharp_restore_keeps_a_linked_project_file() {
+    fn cr_43_csharp_project_search_skips_a_linked_project_file() {
         let tmp = tempdir().unwrap();
         let root = resolve(tmp.path());
         write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
         let outside = resolve(&tempdir().unwrap().keep());
         let target = test_project(&outside, "T.csproj");
         let original = fs::read(&target).unwrap();
         fs::create_dir_all(root.join("tests")).unwrap();
-        let link = root.join("tests/T.csproj");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
+        std::os::unix::fs::symlink(&project, root.join("tests/Alias.csproj")).unwrap();
+        std::os::unix::fs::symlink(&target, root.join("tests/Outside.csproj")).unwrap();
         let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut added = Vec::new();
         let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
             if is_add(cmd) {
-                append(&link, "<!-- coverlet.collector -->\n");
+                added.push(argv_of(cmd)[2].clone());
                 return 0;
             }
             if is_restore(cmd) {
@@ -2369,7 +2372,8 @@ mod tests {
             0
         });
         assert_eq!(done, Ok(()));
-        assert_eq!(warnings, vec![install_notice(&link)]);
+        assert_eq!(added, vec![project.display().to_string()]);
+        assert_eq!(warnings, vec![install_notice(&project)]);
         assert_eq!(fs::read(&target).unwrap(), original);
     }
 
