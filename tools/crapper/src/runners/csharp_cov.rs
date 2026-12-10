@@ -29,6 +29,7 @@ const RESTORE: &str = ".crapper-csharp-restore";
 const MUTATOR_RESTORE: &str = ".mutator-csharp-restore";
 const PID_FILE: &str = "pid.txt";
 const ABSENT_FILE: &str = "absent.txt";
+const ROOT: &str = "root";
 const ABOVE: &str = "above";
 
 pub(crate) fn cover_csharp(root: &Path, files: &[PathBuf]) -> Result<(), String> {
@@ -330,8 +331,8 @@ enum Install {
 }
 
 /// A file of the snapshot, with the bytes from before the adds. `mirror` is the name of
-/// its `before/` and `after/` copy: the path below the root, or the path of a file above
-/// the root below `above/` (CR-43).
+/// its `before/` and `after/` copy: the path below the root below `root/`, or the path of a
+/// file above the root below `above/` (CR-43).
 struct SnapshotFile {
     path: PathBuf,
     mirror: PathBuf,
@@ -559,21 +560,22 @@ fn snapshot_file(root: &Path, path: PathBuf) -> SnapshotFile {
     }
 }
 
-/// The name of a copy below `before/` and `after/`: the path below the root, or the
-/// absolute path of a file above the root without its leading `/`, below `above/` (CR-43).
+/// The name of a copy below `before/` and `after/`: the path below the root below `root/`,
+/// or the absolute path of a file above the root without its leading `/` below `above/`,
+/// so that the two name spaces never meet (CR-43).
 fn mirror_of(root: &Path, path: &Path) -> PathBuf {
-    if let Ok(relative) = path.strip_prefix(root) {
-        return relative.to_path_buf();
+    match path.strip_prefix(root) {
+        Ok(relative) => Path::new(ROOT).join(relative),
+        Err(_) => Path::new(ABOVE).join(path.strip_prefix("/").unwrap_or(path)),
     }
-    Path::new(ABOVE).join(path.strip_prefix("/").unwrap_or(path))
 }
 
-/// The path that a copy name restores: the root and the name, or the absolute path of a
-/// file below `above/` (CR-43).
+/// The path that a copy name restores: the root and the name below `root/`, or the absolute
+/// path of a file below `above/` (CR-43).
 fn snapshot_dest(root: &Path, mirror: &Path) -> PathBuf {
     match mirror.strip_prefix(ABOVE) {
         Ok(rest) => Path::new("/").join(rest),
-        Err(_) => root.join(mirror),
+        Err(_) => root.join(mirror.strip_prefix(ROOT).unwrap_or(mirror)),
     }
 }
 
@@ -606,7 +608,7 @@ fn write_before(guard: &Guard) {
         .map(|file| (file.mirror.as_path(), file.before.as_deref()))
         .collect();
     let restore = restore_dir(&guard.root);
-    write_copies(&restore, "before", &entries);
+    write_copies(&restore, "before", &entries, &mut || {});
 }
 
 fn write_after(guard: &Guard) {
@@ -622,28 +624,38 @@ fn write_after(guard: &Guard) {
         .map(|(mirror, bytes)| (*mirror, bytes.as_deref()))
         .collect();
     let restore = restore_dir(&guard.root);
-    write_copies(&restore, "after", &refs);
+    write_copies(&restore, "after", &refs, &mut || {});
 }
 
-/// Writes the `before/` or `after/` copies. Another run can delete the snapshot folder
-/// during the install window. The folder then stays gone, so no run sees it without the
-/// `pid.txt` of this run (CR-43).
-fn write_copies(restore: &Path, name: &str, entries: &[(&Path, Option<&[u8]>)]) {
-    if !restore.is_dir() {
+/// Writes the `before/` or `after/` copies. Another run can delete or claim the snapshot
+/// folder during the install window. The folder then stays gone, and no copy makes it again
+/// without the `pid.txt` of this run (CR-43). `window` runs before the temporary folder is
+/// made and before each copy, so that a test can delete the folder in that window.
+fn write_copies(
+    restore: &Path,
+    name: &str,
+    entries: &[(&Path, Option<&[u8]>)],
+    window: &mut dyn FnMut(),
+) {
+    if !owns(restore) {
         return;
     }
     let tmp = restore.join(format!("{name}.tmp"));
     let folder = restore.join(name);
     let _ = fs::remove_dir_all(&tmp);
     let _ = fs::remove_dir_all(&folder);
-    let _ = fs::create_dir_all(&tmp);
+    window();
+    if fs::create_dir(&tmp).is_err() {
+        return;
+    }
     let mut absent = Vec::new();
     for (relative, bytes) in entries {
+        window();
         match bytes {
             Some(bytes) => {
                 let path = tmp.join(relative);
-                if let Some(parent) = path.parent() {
-                    let _ = fs::create_dir_all(parent);
+                if !make_dirs(&tmp, relative) {
+                    return;
                 }
                 attempt(
                     &format!("Could not copy {}", path.display()),
@@ -661,6 +673,25 @@ fn write_copies(restore: &Path, name: &str, entries: &[(&Path, Option<&[u8]>)]) 
         &format!("Could not store {}", folder.display()),
         fs::rename(&tmp, &folder),
     );
+}
+
+/// Whether the folder is still the snapshot folder of this run. Another run renames it away
+/// and makes its own, so a copy must not write into that one (CR-43).
+fn owns(restore: &Path) -> bool {
+    restore.is_dir() && read_pid(&restore.join(PID_FILE)) == Some(own_pid())
+}
+
+/// Makes the folders of one copy below `tmp`, one component at a time, so that a snapshot
+/// folder that another run deleted stays gone. `create_dir_all` would make it again (CR-43).
+fn make_dirs(tmp: &Path, relative: &Path) -> bool {
+    let mut path = tmp.to_path_buf();
+    for part in relative.parent().into_iter().flat_map(Path::components) {
+        path.push(part);
+        if fs::create_dir(&path).is_err() && !path.is_dir() {
+            return false;
+        }
+    }
+    true
 }
 
 fn add_command(project: &Path) -> Cmd {
@@ -1728,7 +1759,7 @@ mod tests {
                 let before = restore_dir(&root).join("before");
                 assert!(before.is_dir());
                 assert!(!restore_dir(&root).join("after").is_dir());
-                let snapshot = before.join("a/ATests/ATests.csproj");
+                let snapshot = before.join("root/a/ATests/ATests.csproj");
                 assert_eq!(fs::read(&snapshot).unwrap(), first_original);
                 append(&first, "<!-- coverlet.collector -->\n");
                 append(&second, "<!-- coverlet.collector -->\n");
@@ -2260,10 +2291,14 @@ mod tests {
         let project = write(&root, "tests/T/T.csproj", "original");
         let lock = root.join("tests/T/packages.lock.json");
         let folder = left_snapshot(&root, Some("999"));
-        write(&folder, "before/tests/T/T.csproj", "original");
-        write(&folder, "after/tests/T/T.csproj", "edited");
-        write(&folder, "before/absent.txt", "tests/T/packages.lock.json");
-        write(&folder, "after/tests/T/packages.lock.json", "created");
+        write(&folder, "before/root/tests/T/T.csproj", "original");
+        write(&folder, "after/root/tests/T/T.csproj", "edited");
+        write(
+            &folder,
+            "before/absent.txt",
+            "root/tests/T/packages.lock.json",
+        );
+        write(&folder, "after/root/tests/T/packages.lock.json", "created");
         fs::write(&project, "edited").unwrap();
         fs::write(&lock, "created").unwrap();
         let messages = recover_messages(&root, &mut dead);
@@ -2285,7 +2320,7 @@ mod tests {
         assert!(!restore_dir(&root).exists());
 
         let folder = left_snapshot(&root, Some("999"));
-        write(&folder, "before/tests/T/T.csproj", "original");
+        write(&folder, "before/root/tests/T/T.csproj", "original");
         write(&folder, "after.tmp/notes.txt", "half\n");
         fs::write(&project, "edited").unwrap();
         let messages = recover_messages(&root, &mut dead);
@@ -2366,8 +2401,8 @@ mod tests {
         let root = resolve(tmp.path());
         let project = write(&root, "tests/T/T.csproj", "user");
         let folder = left_snapshot(&root, Some("999"));
-        write(&folder, "before/tests/T/T.csproj", "original");
-        write(&folder, "after/tests/T/T.csproj", "edited");
+        write(&folder, "before/root/tests/T/T.csproj", "original");
+        write(&folder, "after/root/tests/T/T.csproj", "edited");
         let messages = recover_messages(&root, &mut dead);
         assert_eq!(fs::read_to_string(&project).unwrap(), "user");
         assert!(!restore_dir(&root).exists());
@@ -2397,10 +2432,10 @@ mod tests {
         let project = write(&root, "tests/T/T.csproj", "original");
         let props = write(&root, "Directory.Packages.props", "original");
         let folder = left_snapshot(&root, Some("999"));
-        write(&folder, "before/tests/T/T.csproj", "original");
-        write(&folder, "after/tests/T/T.csproj", "edited");
-        write(&folder, "before/Directory.Packages.props", "original");
-        write(&folder, "after/Directory.Packages.props", "edited");
+        write(&folder, "before/root/tests/T/T.csproj", "original");
+        write(&folder, "after/root/tests/T/T.csproj", "edited");
+        write(&folder, "before/root/Directory.Packages.props", "original");
+        write(&folder, "after/root/Directory.Packages.props", "edited");
         fs::write(&props, "edited").unwrap();
         let messages = recover_messages(&root, &mut dead);
         assert_eq!(
@@ -2424,8 +2459,8 @@ mod tests {
             let root = resolve(tmp.path());
             let project = write(&root, "tests/T/T.csproj", "edited");
             let folder = left_snapshot(&root, pid);
-            write(&folder, "before/tests/T/T.csproj", "original");
-            write(&folder, "after/tests/T/T.csproj", "edited");
+            write(&folder, "before/root/tests/T/T.csproj", "original");
+            write(&folder, "after/root/tests/T/T.csproj", "edited");
             let mut calls = 0;
             let messages = recover_messages(&root, &mut |_| {
                 calls += 1;
@@ -2451,8 +2486,8 @@ mod tests {
         let root = resolve(tmp.path());
         let project = write(&root, "tests/T/T.csproj", "edited");
         let folder = left_snapshot(&root, Some("1"));
-        write(&folder, "before/tests/T/T.csproj", "original");
-        write(&folder, "after/tests/T/T.csproj", "edited");
+        write(&folder, "before/root/tests/T/T.csproj", "original");
+        write(&folder, "after/root/tests/T/T.csproj", "edited");
         let mut seen = Vec::new();
         let messages = recover_messages(&root, &mut |pid| {
             seen.push(pid);
@@ -2536,8 +2571,8 @@ mod tests {
         let root = resolve(tmp.path());
         let app = write(&root, "app.py", "def run():\n    return 1\n");
         let folder = left_snapshot(&root, Some(""));
-        write(&folder, "before/app.py", "def run():\n    return 1\n");
-        write(&folder, "after/app.py", "def run():\n    return 2\n");
+        write(&folder, "before/root/app.py", "def run():\n    return 1\n");
+        write(&folder, "after/root/app.py", "def run():\n    return 2\n");
         fs::write(&app, "def run():\n    return 2\n").unwrap();
         let code = crate::cli::run(&[
             "--no-coverage".to_string(),
@@ -2562,10 +2597,10 @@ mod tests {
         let first = write(&root, "a/A/ATests.csproj", "edited");
         let second = write(&root, "b/B/BTests.csproj", "user");
         let folder = left_snapshot(&root, Some("999"));
-        write(&folder, "before/a/A/ATests.csproj", "original");
-        write(&folder, "after/a/A/ATests.csproj", "edited");
-        write(&folder, "before/b/B/BTests.csproj", "original");
-        write(&folder, "after/b/B/BTests.csproj", "edited");
+        write(&folder, "before/root/a/A/ATests.csproj", "original");
+        write(&folder, "after/root/a/A/ATests.csproj", "edited");
+        write(&folder, "before/root/b/B/BTests.csproj", "original");
+        write(&folder, "after/root/b/B/BTests.csproj", "edited");
         let mut messages = Vec::new();
         let gone = folder.clone();
         recover_with(&root, &mut dead, &mut |message| {
@@ -2597,10 +2632,10 @@ mod tests {
         let user_file = write(&root, "a/A/ATests.csproj", "user");
         let restored = write(&root, "b/B/BTests.csproj", "edited");
         let folder = left_snapshot(&root, Some("999"));
-        write(&folder, "before/a/A/ATests.csproj", "original");
-        write(&folder, "after/a/A/ATests.csproj", "edited");
-        write(&folder, "before/b/B/BTests.csproj", "original");
-        write(&folder, "after/b/B/BTests.csproj", "edited");
+        write(&folder, "before/root/a/A/ATests.csproj", "original");
+        write(&folder, "after/root/a/A/ATests.csproj", "edited");
+        write(&folder, "before/root/b/B/BTests.csproj", "original");
+        write(&folder, "after/root/b/B/BTests.csproj", "edited");
         let mut messages = Vec::new();
         let gone = folder.clone();
         recover_with(&root, &mut dead, &mut |message| {
@@ -2628,10 +2663,10 @@ mod tests {
         let first = write(&root, "a/A/ATests.csproj", "edited");
         let second = write(&root, "b/B/BTests.csproj", "user");
         let folder = left_snapshot(&root, Some("999"));
-        write(&folder, "before/a/A/ATests.csproj", "original");
-        write(&folder, "after/a/A/ATests.csproj", "edited");
-        write(&folder, "before/b/B/BTests.csproj", "original");
-        write(&folder, "after/b/B/BTests.csproj", "edited");
+        write(&folder, "before/root/a/A/ATests.csproj", "original");
+        write(&folder, "after/root/a/A/ATests.csproj", "edited");
+        write(&folder, "before/root/b/B/BTests.csproj", "original");
+        write(&folder, "after/root/b/B/BTests.csproj", "edited");
         let mut messages = Vec::new();
         let after = folder.join("after");
         recover_with(&root, &mut dead, &mut |message| {
@@ -2728,5 +2763,99 @@ mod tests {
         assert_eq!(seen, vec![false]);
         assert_eq!(fs::read(&project).unwrap(), original);
         assert!(!folder.exists());
+    }
+
+    // CR-43: a copy never makes the snapshot folder again when another run deletes it during
+    // the copy writes, so no run can take the new folder for a dead run's folder.
+    #[test]
+    fn cr_43_csharp_snapshot_copy_does_not_make_the_folder_again() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let restore = restore_dir(&root);
+        let first = Path::new("root/tests/T/T.csproj");
+        let second = Path::new("root/tests/L/L.csproj");
+        let entries: [(&Path, Option<&[u8]>); 2] =
+            [(first, Some(b"original")), (second, Some(b"original"))];
+        let leftovers = || -> Vec<String> {
+            fs::read_dir(root.join("target"))
+                .unwrap()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with(RESTORE))
+                .collect()
+        };
+
+        // The folder goes before its temporary folder is made.
+        fs::create_dir_all(&restore).unwrap();
+        fs::write(restore.join(PID_FILE), own_pid().to_string()).unwrap();
+        let mut windows = 0;
+        write_copies(&restore, "before", &entries, &mut || {
+            windows += 1;
+            if windows == 1 {
+                fs::remove_dir_all(&restore).unwrap();
+            }
+        });
+        assert_eq!(windows, 1);
+        assert!(!restore.exists());
+        assert!(leftovers().is_empty());
+
+        // The folder goes after the first copy, so the second copy makes no folder again.
+        fs::create_dir_all(&restore).unwrap();
+        fs::write(restore.join(PID_FILE), own_pid().to_string()).unwrap();
+        let mut windows = 0;
+        write_copies(&restore, "before", &entries, &mut || {
+            windows += 1;
+            if windows == 3 {
+                fs::remove_dir_all(&restore).unwrap();
+            }
+        });
+        assert_eq!(windows, 3);
+        assert!(!restore.exists());
+        assert!(leftovers().is_empty());
+    }
+
+    // CR-43: a project in a folder named `above` below the root comes back at its own path,
+    // and a central package file above the root comes back at its absolute path, because the
+    // copies of the two name spaces sit below `root/` and `above/`.
+    #[test]
+    fn cr_43_csharp_recovery_restores_a_file_in_a_folder_named_above() {
+        let tmp = tempdir().unwrap();
+        let repo = resolve(tmp.path());
+        let root = repo.join("src");
+        fs::create_dir_all(&root).unwrap();
+        let root = resolve(&root);
+        let project = write(&root, "above/Tests/Tests.csproj", "edited");
+        let below = write(&root, "Directory.Packages.props", "edited");
+        let above = write(&repo, "Directory.Packages.props", "edited");
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/root/above/Tests/Tests.csproj", "original");
+        write(&folder, "after/root/above/Tests/Tests.csproj", "edited");
+        write(&folder, "before/root/Directory.Packages.props", "original");
+        write(&folder, "after/root/Directory.Packages.props", "edited");
+        let rest = above.strip_prefix("/").unwrap().display();
+        write(&folder, &format!("before/above/{rest}"), "original");
+        write(&folder, &format!("after/above/{rest}"), "edited");
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(
+            messages,
+            vec![
+                format!(
+                    "Restored {} from an interrupted C# coverage run.",
+                    above.display()
+                ),
+                format!(
+                    "Restored {} from an interrupted C# coverage run.",
+                    below.display()
+                ),
+                format!(
+                    "Restored {} from an interrupted C# coverage run.",
+                    project.display()
+                ),
+            ]
+        );
+        assert_eq!(fs::read_to_string(&project).unwrap(), "original");
+        assert_eq!(fs::read_to_string(&below).unwrap(), "original");
+        assert_eq!(fs::read_to_string(&above).unwrap(), "original");
+        assert!(!restore_dir(&root).exists());
     }
 }
