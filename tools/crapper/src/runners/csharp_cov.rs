@@ -426,12 +426,18 @@ fn collect_projects(dir: &Path, found: &mut Vec<PathBuf>) {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if path.is_dir() {
+        if file_type.is_dir() {
             if !skip_project_dir(&path) {
                 collect_projects(&path, found);
             }
-        } else if is_project_file(&path) && is_test_project(&path) {
+        } else if !(file_type.is_symlink() && path.is_dir())
+            && is_project_file(&path)
+            && is_test_project(&path)
+        {
             found.push(path);
         }
     }
@@ -580,16 +586,19 @@ fn snapshot_dest(root: &Path, mirror: &Path) -> PathBuf {
 }
 
 /// Claim the own snapshot folder with one rename, so that no run ever sees it without its
-/// `pid.txt`. A folder that already exists belongs to another crapper run (CR-43).
+/// `pid.txt`. A folder that already exists belongs to another crapper run (CR-43). A
+/// temporary folder that the run cannot make gives its real error, not the warning of
+/// another run (CR-43).
 fn claim(root: &Path, unit: &Path, notify: &mut dyn FnMut(&str)) -> bool {
-    let target = root.join("target");
-    let _ = fs::create_dir_all(&target);
-    let pid = own_pid();
-    let tmp = tmp_restore(root, pid);
-    let _ = fs::remove_dir_all(old_restore(root, pid));
-    let _ = fs::remove_dir_all(&tmp);
-    let _ = fs::create_dir(&tmp);
-    let _ = fs::write(tmp.join(PID_FILE), pid.to_string());
+    let tmp = tmp_restore(root, own_pid());
+    if let Err(err) = make_claim_folder(root, &tmp) {
+        let _ = fs::remove_dir_all(&tmp);
+        notify(&format!(
+            "Could not make the C# snapshot folder {}: {err}",
+            restore_dir(root).display()
+        ));
+        return false;
+    }
     if fs::rename(&tmp, restore_dir(root)).is_ok() {
         return true;
     }
@@ -597,6 +606,17 @@ fn claim(root: &Path, unit: &Path, notify: &mut dyn FnMut(&str)) -> bool {
     let holder = read_pid(&restore_dir(root).join(PID_FILE));
     notify(&crapper_busy_warning(root, unit, holder));
     false
+}
+
+/// Makes the own `.tmp-<pid>` folder with its `pid.txt`. Only a dead run with this process
+/// ID can have left the folders that it deletes (CR-43).
+fn make_claim_folder(root: &Path, tmp: &Path) -> std::io::Result<()> {
+    let pid = own_pid();
+    fs::create_dir_all(root.join("target"))?;
+    let _ = fs::remove_dir_all(old_restore(root, pid));
+    let _ = fs::remove_dir_all(tmp);
+    fs::create_dir(tmp)?;
+    fs::write(tmp.join(PID_FILE), pid.to_string())
 }
 
 fn write_before(guard: &Guard) {
@@ -728,7 +748,7 @@ fn add_warning(project: &Path, code: i32) -> String {
 
 fn crapper_busy_warning(root: &Path, unit: &Path, pid: Option<libc::pid_t>) -> String {
     format!(
-        "Another crapper run (process {}) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}.",
+        "Another crapper run (process {}) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}/.",
         process_name(pid),
         root.display(),
         unit.display(),
@@ -738,7 +758,7 @@ fn crapper_busy_warning(root: &Path, unit: &Path, pid: Option<libc::pid_t>) -> S
 
 fn mutator_busy_warning(root: &Path, unit: &Path, pid: libc::pid_t) -> String {
     format!(
-        "A mutator run (process {}) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}.",
+        "A mutator run (process {}) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}/.",
         pid,
         root.display(),
         unit.display(),
@@ -2286,21 +2306,23 @@ mod tests {
         assert!(!restore_dir(&root).exists());
     }
 
-    // CR-43: the guard puts a project file back through the folder that the install wrote,
-    // also when a folder of the project tree is a link, so the edit never stays.
+    // CR-43: the project search does not go into a link to a folder, so a link back to the
+    // unit ends, and a test project behind a link gets no add while the real one gets one.
     #[test]
-    fn cr_43_csharp_restore_keeps_a_project_file_below_a_linked_folder() {
+    fn cr_43_csharp_project_search_does_not_follow_a_link() {
         let tmp = tempdir().unwrap();
         let root = resolve(tmp.path());
         write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
         let outside = resolve(&tempdir().unwrap().keep());
-        let project = test_project(&outside, "T/T.csproj");
-        let original = fs::read(&project).unwrap();
-        std::os::unix::fs::symlink(outside.join("T"), root.join("tests")).unwrap();
+        test_project(&outside, "Other/Other.csproj");
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("tests/again")).unwrap();
         let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut added = Vec::new();
         let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
             if is_add(cmd) {
-                append(&project, "<!-- coverlet.collector -->\n");
+                added.push(argv_of(cmd)[2].clone());
                 return 0;
             }
             if is_restore(cmd) {
@@ -2314,8 +2336,42 @@ mod tests {
             0
         });
         assert_eq!(done, Ok(()));
-        assert_eq!(warnings, vec![install_notice(&root.join("tests/T.csproj"))]);
-        assert_eq!(fs::read(&project).unwrap(), original);
+        assert_eq!(added, vec![project.display().to_string()]);
+        assert_eq!(warnings, vec![install_notice(&project)]);
+    }
+
+    // CR-43: the guard puts a project file back through a link at its last part, because
+    // the add changed the file that the link names, so the edit never stays.
+    #[test]
+    fn cr_43_csharp_restore_keeps_a_linked_project_file() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let outside = resolve(&tempdir().unwrap().keep());
+        let target = test_project(&outside, "T.csproj");
+        let original = fs::read(&target).unwrap();
+        fs::create_dir_all(root.join("tests")).unwrap();
+        let link = root.join("tests/T.csproj");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                append(&link, "<!-- coverlet.collector -->\n");
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&link)]);
+        assert_eq!(fs::read(&target).unwrap(), original);
     }
 
     // CR-43: another crapper run holds the own snapshot folder, so the claim fails, the temp
@@ -2347,9 +2403,71 @@ mod tests {
         assert_eq!(done, Ok(()));
         assert!(calls.is_empty());
         assert!(!checked);
-        assert_eq!(warnings, vec![crapper_busy_warning(&root, &root, Some(1))]);
+        assert_eq!(
+            warnings,
+            vec![format!(
+                "Another crapper run (process 1) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}/.",
+                root.display(),
+                root.display(),
+                restore_dir(&root).display()
+            )]
+        );
         assert_eq!(fs::read_to_string(holder.join(PID_FILE)).unwrap(), "1");
         assert!(!tmp_restore(&root, own_pid()).exists());
+    }
+
+    // CR-43: a holder folder without a readable pid.txt counts as another run, names
+    // `unknown`, and skips the unit with no add.
+    #[test]
+    fn cr_43_csharp_install_warns_unknown_for_a_folder_without_a_pid() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let holder = restore_dir(&root);
+        fs::create_dir_all(&holder).unwrap();
+        fs::write(holder.join(PID_FILE), "").unwrap();
+        let mut calls = Calls::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            calls.push((cmd.clone(), root.clone()));
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert!(calls.is_empty());
+        assert_eq!(
+            warnings,
+            vec![format!(
+                "Another crapper run (process unknown) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}/.",
+                root.display(),
+                root.display(),
+                restore_dir(&root).display()
+            )]
+        );
+    }
+
+    // CR-43: a claim that cannot make its temporary folder reports the real error, not the
+    // warning of another crapper run, and the unit is skipped.
+    #[test]
+    fn cr_43_csharp_claim_failure_names_the_real_error() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        fs::create_dir_all(root.join("target")).unwrap();
+        fs::write(tmp_restore(&root, own_pid()), "stuck").unwrap();
+        let mut warnings = Vec::new();
+        let claimed = claim(&root, &root, &mut |message| {
+            warnings.push(message.to_string())
+        });
+        assert!(!claimed);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with(&format!(
+                "Could not make the C# snapshot folder {}: ",
+                restore_dir(&root).display()
+            )),
+            "{warnings:?}"
+        );
+        assert!(!restore_dir(&root).exists());
     }
 
     // CR-43: a live mutator run holds its snapshot folder, so the own folder goes in the
@@ -2385,7 +2503,15 @@ mod tests {
         );
         assert_eq!(done, Ok(()));
         assert!(calls.is_empty());
-        assert_eq!(warnings, vec![mutator_busy_warning(&root, &root, 777)]);
+        assert_eq!(
+            warnings,
+            vec![format!(
+                "A mutator run (process 777) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}/.",
+                root.display(),
+                root.display(),
+                mutator_restore(&root).display()
+            )]
+        );
         assert!(!restore_dir(&root).exists());
         let leftovers: Vec<String> = fs::read_dir(root.join("target"))
             .unwrap()
