@@ -993,8 +993,7 @@ fn make_dirs_below(root: &Path, rest: &Path, links: bool) -> bool {
         path.push(part);
         let ready = match fs::symlink_metadata(&path) {
             Ok(meta) => meta.is_dir() || (links && path.is_dir()),
-            Err(err) if err.kind() == ErrorKind::NotFound => fs::create_dir(&path).is_ok(),
-            Err(_) => false,
+            Err(_) => fs::create_dir(&path).is_ok(),
         };
         if !ready {
             return false;
