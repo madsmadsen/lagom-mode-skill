@@ -1,0 +1,4 @@
+export function update(current: Value, next: Value) {
+  current ??= next;
+  return record(current);
+}

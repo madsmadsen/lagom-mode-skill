@@ -143,3 +143,48 @@ original_behavior = "On this fixture, with --threshold 0.6, the original prints 
 changed_behavior = "The port never pairs two forms of one file when the line range of one holds the line range of the other (DR-18). On this fixture it prints No duplicate candidates found."
 test = "tests/cli.rs::dr18_a_method_does_not_pair_with_the_function_that_holds_it"
 approved_by = "Mads Madsen"
+
+[[fix]]
+id = "nullish-assignment-operator"
+requirement = "DR-19"
+fixture = "nullish-assign-fix"
+upstream = "https://github.com/unclebob/dryer/pull/9"
+original_behavior = "On the fixture nullish-assign, with --threshold 1.0 --min-lines 3 --min-nodes 10, the original drops the tokens ??= and &&= and prints DUPLICATE score=1.00 for src/a.ts:1-4 and src/b.ts:1-4."
+changed_behavior = "The port keeps the operator ??= (DR-19). On this fixture it prints No duplicate candidates found. The operator &&= stays out, because no upstream source names it and C# has no &&=."
+test = "src/astnorm.rs::dr19_typescript_nullish_assignment_keeps_its_operator, tests/cli.rs::dr19_nullish_assignment_breaks_the_identical_pair"
+
+[[fix]]
+id = "csharp-forms"
+requirement = "DR-20"
+fixture = "csharp-forms"
+upstream = "https://github.com/unclebob/dryer/pull/9"
+original_behavior = "The original at the pinned commit does not read C#. On the fixture csharp it prints No source files to analyze. and writes no snapshot."
+changed_behavior = "The port reads .cs files as language csharp with the TypeScript rules of the port (DR-20). On this fixture it prints DUPLICATE score=1.00 for src/a.cs:3-12 and src/b.cs:3-12."
+test = "tests/cli.rs::dr20_csharp_pair_is_reported, src/extract.rs::dr20_csharp_methods_are_forms"
+
+[[fix]]
+id = "nested-csharp-function-own-form"
+requirement = "DR-20"
+fixture = "nested-csharp"
+upstream = "https://github.com/unclebob/dryer/pull/9"
+original_behavior = "The original at the pinned commit does not read C#. On the fixture nested-csharp it prints No source files to analyze. and writes no snapshot."
+changed_behavior = "The port compares a lambda that a variable declarator binds as its own form (DR-17, DR-20). On this fixture, with --threshold 0.6, it prints DUPLICATE score=0.61 for src/a.cs:5-13 and src/b.cs:3-11."
+test = "src/extract.rs::dr20_csharp_bound_lambda_is_a_form"
+
+[[fix]]
+id = "help-long-names-csharp"
+requirement = "DR-20"
+fixture = "help-long"
+upstream = "https://github.com/unclebob/dryer/pull/9"
+original_behavior = "The help text of the original lists the languages Clojure, Java, Go, TypeScript, Rust, and Python and does not name C# or the extension .cs."
+changed_behavior = "The help text of the port also names C# and lists .cs, because the port reads this file kind (DR-20)."
+test = "tests/cli.rs::dr20_help_names_csharp"
+
+[[fix]]
+id = "help-short-names-csharp"
+requirement = "DR-20"
+fixture = "help-short"
+upstream = "https://github.com/unclebob/dryer/pull/9"
+original_behavior = "The help text of the original lists the languages Clojure, Java, Go, TypeScript, Rust, and Python and does not name C# or the extension .cs."
+changed_behavior = "The help text of the port also names C# and lists .cs, because the port reads this file kind (DR-20)."
+test = "tests/cli.rs::dr20_help_names_csharp"

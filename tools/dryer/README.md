@@ -52,7 +52,9 @@ Arguments:
 - `path`: A file or directory to compare. A test file that you name stays in the scan. A test directory that you name yields no file.
 - `filter`: When the argument is not a path, dryer compares only the source files whose path contains this text.
 
-Languages: Clojure (`.clj .cljc .cljs .cljd .bb`), Java (`.java`), Go (`.go`), TypeScript (`.ts .tsx .mts .cts`), JavaScript (`.js .jsx .mjs .cjs`), Rust (`.rs`), and Python (`.py`). Dryer reads JavaScript files as language `typescript`. Clojure compares every top-level form except `ns`. The other languages compare functions and methods. A named function inside another function is its own form (DR-17). Clojure does this inside a top-level `defn` or `defn-`. A form compares only with forms in the same language. A form never pairs with a form of the same file that holds it (DR-18).
+Languages: Clojure (`.clj .cljc .cljs .cljd .bb`), Java (`.java`), Go (`.go`), TypeScript (`.ts .tsx .mts .cts`), JavaScript (`.js .jsx .mjs .cjs`), Rust (`.rs`), Python (`.py`), and C# (`.cs`). Dryer reads JavaScript files as language `typescript`. Clojure compares every top-level form except `ns`. The other languages compare functions and methods. A named function inside another function is its own form (DR-17). Clojure does this inside a top-level `defn` or `defn-`. A form compares only with forms in the same language. A form never pairs with a form of the same file that holds it (DR-18).
+
+C# compares methods, constructors, finalizers, operators, conversion operators, and accessors with a block or an expression body, and expression-bodied properties and indexers (DR-20). A local function with a body, and a lambda or anonymous method that a name binds, is its own form. A `.cs` file below a folder named `obj` is left out, and a `.cs` file is a test file when its name ends in `Tests.cs` or `Test.cs`, or when a path part ends in `.Tests` or `.Test` (DR-6).
 
 Exit codes:
 
@@ -72,6 +74,8 @@ The snapshot is `.metrics/dry.edn`. It uses EDN, the Clojure data format. The sa
 
 - The port needs no Python at run time. Python runs only in the parity runner (see below).
 - The port runs the scan on a worker thread and exits `70` when that thread does not start or when it panics (DR-13). The original runs on its main thread and never exits `70`. A panic also prints the message of the default Rust panic hook on standard error.
+- The port reads C# (`.cs`) files with the TypeScript rules of the port (DR-20). It keeps the operator `??=` for TypeScript and C#, where the original drops it (DR-19).
+- The parity fixtures store C# and the nullish-assignment TypeScript sources as `.cs.txt` and `.ts.txt`. The runner renames them to `.cs` and `.ts` in the copy, so the repository gates never score fixture code.
 - The file `parity/fixes.toml` lists each difference from the original. The port leaves a Rust function out when it is test code (DR-15). A function is test code when an enclosing `mod` is named `tests`, when an enclosing `mod` has `#[cfg(test)]`, or when the function has `#[test]` or `#[cfg(test)]`. The original skips a function only in a `mod` named `tests`.
 - When the port cannot read a source file, it prints a warning and goes on (DR-16). The original stops with a Python traceback and exit code `1`.
 - The port compares each named function that another function holds as its own form (DR-17). The original leaves it out. These are named functions:

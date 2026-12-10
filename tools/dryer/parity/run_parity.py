@@ -221,6 +221,19 @@ def apply_git_setup(root, mode):
     shutil.copyfile(unstaged, unstaged.with_name("changed_new" + unstaged.suffix))
 
 
+def fixture_source_name(name):
+    """DR-19, DR-20: a fixture source stored as `<name>.txt` is a source file in the copy."""
+    stem = name[:-len(".txt")] if name.endswith(".txt") else name
+    return stem if stem.endswith((".cs", ".ts")) else name
+
+
+def rename_fixture_sources(proj):
+    for path in sorted(proj.rglob("*")):
+        name = path.name
+        if path.is_file() and fixture_source_name(name) != name:
+            path.rename(path.with_name(fixture_source_name(name)))
+
+
 def make_copy(fixture, git_setup, base):
     proj = base / "proj"
     check_path(proj)
@@ -228,6 +241,7 @@ def make_copy(fixture, git_setup, base):
     if not src.is_dir():
         raise SystemExit(f"fixture not found: {src}")
     shutil.copytree(src, proj)
+    rename_fixture_sources(proj)
     if git_setup:
         apply_git_setup(proj, git_setup)
     return proj

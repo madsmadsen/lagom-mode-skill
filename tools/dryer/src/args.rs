@@ -69,7 +69,7 @@ pub fn help_text() -> String {
         r#"Usage: dryer [options] [path-or-filter ...]
 
 Find candidate duplicate code in Clojure, Java, Go, TypeScript, JavaScript,
-Rust, and Python. Each form is normalized — call and method names, operators,
+C#, Rust, and Python. Each form is normalized — call and method names, operators,
 and tree shape stay; local names, field names, and literals do not — and
 compared with the other forms of the same language. The score is Jaccard
 similarity of those structural fingerprints, the same score as dry4clj.
@@ -77,7 +77,7 @@ similarity of those structural fingerprints, the same score as dry4clj.
 Prints a report and writes .metrics/dry.edn.
 
 Languages: Clojure (.clj .cljc .cljs .cljd .bb), Java (.java), Go (.go),
-TypeScript (.ts .tsx .mts .cts), JavaScript (.js .jsx .mjs .cjs), Rust (.rs),
+TypeScript (.ts .tsx .mts .cts), JavaScript (.js .jsx .mjs .cjs), C# (.cs), Rust (.rs),
 Python (.py).
 
 Options:
@@ -104,7 +104,7 @@ Arguments:
 
 With no paths, source files under the project root are compared. Directories
 named {skipped} are skipped, as are *_test.go, *.test.cts,
-*.spec.cts, *.spec.ts, test_*.py, and *_test.py files.
+*.spec.cts, *.spec.ts, test_*.py, *_test.py, *Tests.cs, and *Test.cs files.
 
 Clojure compares every top-level form except ns. The other languages compare
 functions and methods. A form is only compared with forms in the same language.
@@ -333,7 +333,7 @@ mod tests {
     const GOLDEN_HELP: &str = r#"Usage: dryer [options] [path-or-filter ...]
 
 Find candidate duplicate code in Clojure, Java, Go, TypeScript, JavaScript,
-Rust, and Python. Each form is normalized — call and method names, operators,
+C#, Rust, and Python. Each form is normalized — call and method names, operators,
 and tree shape stay; local names, field names, and literals do not — and
 compared with the other forms of the same language. The score is Jaccard
 similarity of those structural fingerprints, the same score as dry4clj.
@@ -341,7 +341,7 @@ similarity of those structural fingerprints, the same score as dry4clj.
 Prints a report and writes .metrics/dry.edn.
 
 Languages: Clojure (.clj .cljc .cljs .cljd .bb), Java (.java), Go (.go),
-TypeScript (.ts .tsx .mts .cts), JavaScript (.js .jsx .mjs .cjs), Rust (.rs),
+TypeScript (.ts .tsx .mts .cts), JavaScript (.js .jsx .mjs .cjs), C# (.cs), Rust (.rs),
 Python (.py).
 
 Options:
@@ -368,7 +368,7 @@ Arguments:
 
 With no paths, source files under the project root are compared. Directories
 named .clj-kondo, .git, .hg, .idea, .metrics, .svn, .venv, __pycache__, __tests__, build, coverage, dist, node_modules, out, spec, specs, target, test, testdata, tests, vendor, and venv are skipped, as are *_test.go, *.test.cts,
-*.spec.cts, *.spec.ts, test_*.py, and *_test.py files.
+*.spec.cts, *.spec.ts, test_*.py, *_test.py, *Tests.cs, and *Test.cs files.
 
 Clojure compares every top-level form except ns. The other languages compare
 functions and methods. A form is only compared with forms in the same language.

@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 1.0
+  :language "csharp"
+  :left {:file "src/a.cs", :start-line 3, :end-line 12}
+  :right {:file "src/b.cs", :start-line 3, :end-line 12}
+  :left-nodes 101
+  :right-nodes 101}
+]}

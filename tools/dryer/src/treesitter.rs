@@ -9,6 +9,7 @@ use tree_sitter::{Language, Node, Parser, Tree};
 
 fn language_for(grammar: &str) -> Option<Language> {
     match grammar {
+        "csharp" => Some(tree_sitter_c_sharp::LANGUAGE.into()),
         "java" => Some(tree_sitter_java::LANGUAGE.into()),
         "go" => Some(tree_sitter_go::LANGUAGE.into()),
         "python" => Some(tree_sitter_python::LANGUAGE.into()),
@@ -94,6 +95,7 @@ mod tests {
     #[test]
     fn dr8_parse_produces_a_root_for_each_grammar() {
         let samples = [
+            ("csharp", "class A { int F() { return 1; } }"),
             ("java", "class A { int f() { return 1; } }"),
             ("go", "package demo\nfunc f() int { return 1 }\n"),
             ("python", "def f():\n    return 1\n"),

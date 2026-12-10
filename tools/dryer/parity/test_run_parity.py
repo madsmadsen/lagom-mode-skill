@@ -28,7 +28,7 @@ AC-1: load_cases reads parity/coverage.toml and rejects a case that lacks a
 name, a fixture, or args, a duplicate name, and a selected name that no case
 has.
 
-Fifty-seven tests run. Some of them fail on the runner before this change, and
+Fifty-eight tests run. Some of them fail on the runner before this change, and
 some pass there too: the two median tests only check that median_seconds
 reports the middle sample, and that function did not change. Several tests
 pin behavior that an earlier commit added, such as the result of run 1 and the
@@ -1024,6 +1024,22 @@ class Setup(unittest.TestCase):
         with self.assertRaises(SystemExit) as caught:
             run.apply_git_setup(self.base, "changed")
         self.assertIn("needs at least two source files", str(caught.exception))
+
+    # AC-1, DR-20: a fixture source stored as .cs.txt or .ts.txt is a source file in the
+    # copy, so the repository gates never score fixture code.
+    def test_make_copy_drops_txt_from_cs_fixture_files(self):
+        fixture = self.base / "fixtures" / "csharp"
+        (fixture / "src").mkdir(parents=True)
+        (fixture / "src" / "a.cs.txt").write_text("class A { }\n", encoding="utf-8")
+        (fixture / "src" / "b.ts.txt").write_text("function f() { }\n", encoding="utf-8")
+        (fixture / "src" / "notes.txt").write_text("notes\n", encoding="utf-8")
+        with mock.patch.object(run, "FIXTURES", self.base / "fixtures"):
+            proj = run.make_copy("csharp", None, self.base / "copy")
+            self.assertTrue((proj / "src" / "a.cs").is_file())
+            self.assertTrue((proj / "src" / "b.ts").is_file())
+            self.assertTrue((proj / "src" / "notes.txt").is_file())
+            self.assertFalse((proj / "src" / "a.cs.txt").exists())
+            self.assertFalse((proj / "src" / "b.ts.txt").exists())
 
     # AC-1: a fixture that does not exist stops the case, and a fixture that
     # exists is copied to a fresh directory with its setup applied.

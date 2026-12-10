@@ -26,6 +26,7 @@ const EXTENSIONS: &[(&str, Language)] = &[
     (".cjs", Language::TypeScript),
     (".rs", Language::Rust),
     (".py", Language::Python),
+    (".cs", Language::CSharp),
 ];
 
 // DR-6: directories that the walk never enters.
@@ -76,6 +77,8 @@ const TEST_SUFFIXES: &[&str] = &[
     ".test.cjs",
     ".spec.cjs",
     "_test.py",
+    "Tests.cs",
+    "Test.cs",
 ];
 
 // DR-5, DR-14: a `.d.ts` declaration is never analyzed, and the suffix is looked up
@@ -98,6 +101,22 @@ pub fn is_test_file(path: &Path) -> bool {
         || path
             .components()
             .any(|part| is_test_dir_part(part.as_os_str()))
+        || is_csharp_test_path(path)
+}
+
+/// DR-20 (D10): a `.cs` file is a test file when a path part ends in `.Tests` or `.Test`.
+/// No other file kind reads this rule. The names `Tests.cs` and `Test.cs` are in
+/// `TEST_SUFFIXES`, so only a `.cs` file can match them.
+fn is_csharp_test_path(path: &Path) -> bool {
+    if language_of(path) != Some(Language::CSharp) {
+        return false;
+    }
+    path.components().any(|part| match part {
+        Component::Normal(name) => name
+            .to_str()
+            .is_some_and(|text| text.ends_with(".Tests") || text.ends_with(".Test")),
+        _ => false,
+    })
 }
 
 pub fn is_skip_dir_name(name: &str) -> bool {
@@ -140,14 +159,19 @@ fn walk(root: &Path) -> Vec<PathBuf> {
         Ok(meta) if meta.is_file() => vec![root.to_path_buf()],
         Ok(meta) if meta.is_dir() => {
             let mut found = Vec::new();
-            walk_dir(root, &mut found);
+            walk_dir(root, &mut found, false);
             found
         }
         _ => Vec::new(),
     }
 }
 
-fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>) {
+// DR-20 (D14): a `.cs` file below a folder named `obj` is generated build output.
+fn csharp_below_obj(path: &Path, below_obj: bool) -> bool {
+    below_obj && language_of(path) == Some(Language::CSharp)
+}
+
+fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>, below_obj: bool) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -160,14 +184,19 @@ fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>) {
             continue;
         }
         if !kind.is_dir() {
-            keep_file(path, found);
+            keep_file(path, found, below_obj);
         } else if !skipped_dir(&entry.file_name().to_string_lossy()) {
-            walk_dir(&path, found);
+            let child_obj =
+                below_obj || entry.file_name().to_str().is_some_and(|name| name == "obj");
+            walk_dir(&path, found, child_obj);
         }
     }
 }
 
-fn keep_file(path: PathBuf, found: &mut Vec<PathBuf>) {
+fn keep_file(path: PathBuf, found: &mut Vec<PathBuf>, below_obj: bool) {
+    if csharp_below_obj(&path, below_obj) {
+        return;
+    }
     if language_of(&path).is_some() && !is_test_file(&path) {
         found.push(path);
     }
@@ -419,6 +448,75 @@ mod tests {
                 resolve(&proj.join("src/c.mjs")),
                 resolve(&proj.join("src/d.cjs"))
             ]
+        );
+    }
+
+    // DR-20, R35 (D14): a `.cs` file below a folder named `obj` is left out.
+    #[test]
+    fn dr20_csharp_obj_is_skipped() {
+        let (_tmp, proj) = project();
+        for rel in [
+            "src/Demo/Board.cs",
+            "src/Demo/obj/Demo.AssemblyInfo.cs",
+            "src/Demo/obj/nested/More.cs",
+        ] {
+            write(&proj, rel);
+        }
+        let found = iter_source_files(std::slice::from_ref(&proj));
+        assert_eq!(found, vec![resolve(&proj.join("src/Demo/Board.cs"))]);
+    }
+
+    // DR-20, R35 (D14): the `obj` rule applies to C# files only.
+    #[test]
+    fn dr20_csharp_obj_rule_leaves_other_languages_alone() {
+        let (_tmp, proj) = project();
+        for rel in [
+            "src/Demo/obj/helper.py",
+            "src/Demo/obj/helper.go",
+            "src/Demo/obj/Board.cs",
+        ] {
+            write(&proj, rel);
+        }
+        let mut expected = vec![
+            resolve(&proj.join("src/Demo/obj/helper.go")),
+            resolve(&proj.join("src/Demo/obj/helper.py")),
+        ];
+        expected.sort_by_key(|path| posix(path));
+        assert_eq!(iter_source_files(std::slice::from_ref(&proj)), expected);
+    }
+
+    // DR-20, R36 (D10): a `.cs` file is a test file by its name or by a path part that ends
+    // in `.Tests` or `.Test`. No other language reads these rules.
+    #[test]
+    fn dr20_csharp_files_and_test_files() {
+        for name in [
+            "src/Demo/BoardTests.cs",
+            "src/Demo/BoardTest.cs",
+            "tests/Board.cs",
+            "tests/Demo.Tests/Board.cs",
+            "src/Demo.Tests/Board.cs",
+            "src/Demo.Test/Board.cs",
+        ] {
+            assert!(is_test_file(Path::new(name)), "{name}");
+        }
+        for name in [
+            "src/Demo/Board.cs",
+            "src/Demo/Testing.cs",
+            "src/Demo/Contest.cs",
+        ] {
+            assert!(!is_test_file(Path::new(name)), "{name}");
+        }
+        for name in [
+            "src/FooTests.py",
+            "src/Demo.Tests/board.py",
+            "src/Demo.Test/board.go",
+            "src/BoardTest.java",
+        ] {
+            assert!(!is_test_file(Path::new(name)), "{name}");
+        }
+        assert_eq!(
+            language_of(Path::new("src/Demo/Board.cs")),
+            Some(Language::CSharp)
         );
     }
 

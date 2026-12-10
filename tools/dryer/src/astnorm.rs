@@ -60,6 +60,9 @@ const LITERALS: &[&str] = &[
     "null_literal",
     "boolean_literal",
     "template_string",
+    "real_literal",
+    "verbatim_string_literal",
+    "interpolated_string_expression",
     "regex",
     "regex_literal",
 ];
@@ -67,7 +70,7 @@ const LITERALS: &[&str] = &[
 const OPERATORS: &[&str] = &[
     "+", "-", "*", "/", "%", "**", "==", "!=", "<", ">", "<=", ">=", "===", "!==", "&&", "||", "&",
     "|", "^", "<<", ">>", ">>>", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=",
-    ">>>=", "!", "~", "++", "--", "and", "or", "not", "??", "?.", "=", ":=", "=>", "?",
+    ">>>=", "!", "~", "++", "--", "and", "or", "not", "??", "??=", "?.", "=", ":=", "=>", "?",
 ];
 
 const CALLS: &[&str] = &[
@@ -76,6 +79,8 @@ const CALLS: &[&str] = &[
     "method_invocation",
     "object_creation_expression",
     "new_expression",
+    "invocation_expression",
+    "implicit_object_creation_expression",
 ];
 
 const ATTRIBUTES: &[&str] = &[
@@ -84,12 +89,18 @@ const ATTRIBUTES: &[&str] = &[
     "selector_expression",
     "field_access",
     "field_expression",
+    "member_access_expression",
+    "member_binding_expression",
 ];
 
-const SCOPED: &[&str] = &["scoped_identifier", "scoped_type_identifier"];
+const SCOPED: &[&str] = &[
+    "scoped_identifier",
+    "scoped_type_identifier",
+    "qualified_name",
+];
 
 const ARG_LISTS: &[&str] = &["argument_list", "arguments"];
-const TYPE_ARGS: &[&str] = &["type_arguments", "type_parameters"];
+const TYPE_ARGS: &[&str] = &["type_arguments", "type_argument_list"];
 
 /// Which rule a node is normalized under. Python modes: "norm", "callee".
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -132,7 +143,7 @@ fn symbol_named(node: Node, data: &[u8]) -> Norm {
 }
 
 fn is_path(node: Node) -> bool {
-    SCOPED.contains(&node.kind()) || node.kind() == "generic_type"
+    SCOPED.contains(&node.kind()) || matches!(node.kind(), "generic_type" | "generic_name")
 }
 
 fn value(node: Node, mode: Mode, head: bool, data: &[u8]) -> Option<Norm> {
@@ -471,6 +482,69 @@ mod tests {
         .expect("norm");
         assert!(contains_subtree(&string, &Norm::Kw("literal")));
         assert!(contains_subtree(&number, &Norm::Kw("literal")));
+    }
+
+    // DR-19: the operator `??=` stays as a leaf, so a form that holds it differs from one
+    // that holds `&&=`. The original drops both tokens.
+    #[test]
+    fn dr19_typescript_nullish_assignment_keeps_its_operator() {
+        let norm = first_norm(
+            "typescript",
+            "function_declaration",
+            "function f(a, b) { a ??= b }\n",
+        )
+        .expect("norm");
+        assert!(contains_subtree(&norm, &sym("??=")));
+    }
+
+    // DR-20: C# takes the operator `??=` through the same table (DR-19).
+    #[test]
+    fn dr20_csharp_null_assignment_keeps_its_operator() {
+        let norm = first_norm(
+            "csharp",
+            "method_declaration",
+            "class A { void F(int a, int b) { a ??= b; } }\n",
+        )
+        .expect("norm");
+        assert!(contains_subtree(&norm, &sym("??=")));
+    }
+
+    // DR-20 (D2, M7): an interpolated string is a literal, as a template string is for
+    // TypeScript. Two forms that differ only in its text normalize identically.
+    #[test]
+    fn dr20_csharp_interpolated_string_is_a_literal() {
+        let left = first_norm(
+            "csharp",
+            "method_declaration",
+            "class A { string F(int x) { return $\"left {x}\"; } }\n",
+        );
+        let right = first_norm(
+            "csharp",
+            "method_declaration",
+            "class A { string F(int x) { return $\"right {x}\"; } }\n",
+        );
+        assert_eq!(left, right);
+        let norm = left.expect("norm");
+        assert!(contains_subtree(&norm, &Norm::Kw("literal")));
+    }
+
+    // DR-20 (D2): the PR 9 node names of C# normalize as their TypeScript rules do. A call
+    // keeps its name through a generic name and a qualified name, a member access in callee
+    // position keeps its name, and every literal collapses to one marker.
+    #[test]
+    fn dr20_csharp_normalization_keeps_calls_names_and_literals() {
+        let norm = first_norm(
+            "csharp",
+            "method_declaration",
+            "class Demo {\n    object F(int a) {\n        var q = new System.Collections.Generic.List<Item>();\n        var v = @\"text\";\n        var d = 1.5;\n        var m = Call<int>(a);\n        m.Add(a);\n        return m;\n    }\n}\n",
+        )
+        .expect("norm");
+        assert!(contains_subtree(&norm, &sym("Call")));
+        assert!(contains_subtree(&norm, &sym("List")));
+        assert!(contains_subtree(&norm, &sym("Add")));
+        assert!(contains_subtree(&norm, &Norm::Kw("literal")));
+        let pr = crate::shape::pr(&norm);
+        assert!(pr.contains("[:type_argument_list"), "{pr}");
     }
 
     // DR-9: Go, Rust, Python, and TypeScript samples each normalize to a list.

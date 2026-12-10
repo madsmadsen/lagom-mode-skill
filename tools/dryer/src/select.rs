@@ -152,6 +152,12 @@ pub fn tracked_source(path: &Path, root: Option<&Path>) -> bool {
     if parts.iter().any(|part| SKIP_DIRS.contains(&part.as_str())) {
         return false;
     }
+    // DR-20 (D14): a `.cs` file below a folder named `obj` is generated build output.
+    if language_of(path) == Some(crate::model::Language::CSharp)
+        && parts.iter().any(|part| part == "obj")
+    {
+        return false;
+    }
     if language_of(path).is_none() {
         return false;
     }
@@ -396,6 +402,29 @@ mod tests {
         assert!(!tracked_source(
             &tmp.path().join("elsewhere/src/a.py"),
             Some(dir.as_path())
+        ));
+    }
+
+    // DR-20 (D14): the `obj` rule applies to a changed C# file and to no other language.
+    #[test]
+    fn dr20_csharp_obj_rule_applies_to_tracked_source() {
+        let tmp = TempDir::new().unwrap();
+        let dir = proj(&tmp);
+        for name in [
+            "src/Demo/Board.cs",
+            "src/Demo/obj/Board.cs",
+            "src/Demo/obj/helper.py",
+        ] {
+            write(&dir, name, "x = 1\n");
+        }
+        assert!(tracked_source(&dir.join("src/Demo/Board.cs"), Some(&dir)));
+        assert!(!tracked_source(
+            &dir.join("src/Demo/obj/Board.cs"),
+            Some(&dir)
+        ));
+        assert!(tracked_source(
+            &dir.join("src/Demo/obj/helper.py"),
+            Some(&dir)
         ));
     }
 

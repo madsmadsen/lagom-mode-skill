@@ -1,0 +1,12 @@
+class Shipping
+{
+    public int Sum(List<Item> entries, int rate)
+    {
+        var running = 0;
+        foreach (var entry in entries)
+        {
+            running += entry.Price * entry.Count;
+        }
+        return running + running * rate;
+    }
+}

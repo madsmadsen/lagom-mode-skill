@@ -1,0 +1,13 @@
+class Billing
+{
+    public int Render(List<Item> items, int tax)
+    {
+        var subtotal = 0;
+        foreach (var item in items)
+        {
+            subtotal += item.Price * item.Count;
+        }
+        var result = subtotal + subtotal * tax;
+        return result;
+    }
+}

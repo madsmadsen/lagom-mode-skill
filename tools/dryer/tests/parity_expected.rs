@@ -257,13 +257,22 @@ fn apply_changed_setup(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// DR-19, DR-20: a fixture source that is stored as `<name>.txt` loses the `.txt` in the copy.
+fn fixture_source_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
+    let text = name.to_string_lossy();
+    match text.strip_suffix(".txt") {
+        Some(stem) if stem.ends_with(".cs") || stem.ends_with(".ts") => stem.into(),
+        _ => name.to_os_string(),
+    }
+}
+
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
     let entries = fs::read_dir(from).map_err(|e| format!("cannot read {}: {e}", from.display()))?;
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let src = entry.path();
-        let dst = to.join(entry.file_name());
+        let dst = to.join(fixture_source_name(&entry.file_name()));
         if src.is_dir() {
             copy_dir(&src, &dst)?;
         } else {
