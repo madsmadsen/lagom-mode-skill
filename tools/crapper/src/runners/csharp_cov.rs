@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::Write;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -370,7 +371,6 @@ fn install_collector(
     if projects.is_empty() {
         return Install::None;
     }
-    let files = snapshot_files(root, &projects);
     if !claim(root, unit, notify) {
         return Install::Skipped;
     }
@@ -381,7 +381,7 @@ fn install_collector(
     }
     let mut guard = Guard {
         root: root.to_path_buf(),
-        files: Some(files),
+        files: Some(snapshot_files(root, &projects)),
     };
     write_before(&guard);
     for project in &projects {
@@ -586,6 +586,14 @@ fn write_after(root: &Path, guard: &Guard) {
 }
 
 fn write_copies(tmp: &Path, folder: &Path, entries: &[(&PathBuf, Option<&[u8]>)]) {
+    // Another run can delete the folder during the install window. Do not make it again
+    // without the `pid.txt` of this run (CR-43).
+    let Some(restore) = tmp.parent() else {
+        return;
+    };
+    if !restore.is_dir() {
+        return;
+    }
     let _ = fs::remove_dir_all(tmp);
     let _ = fs::remove_dir_all(folder);
     let _ = fs::create_dir_all(tmp);
@@ -751,12 +759,22 @@ fn recover_snapshot(root: &Path, restore: &Path, before: &Path, notify: &mut dyn
     let after_present = after.is_dir();
     let mut kept = Vec::new();
     for relative in snapshot_names(before, &before_absent) {
-        let before_bytes = copy_at(before, &relative, &before_absent);
+        // Another run can recover and delete the folder between the listing and this read.
+        let Some(before_bytes) = copy_at(before, &relative, &before_absent) else {
+            continue;
+        };
         let current = fs::read(root.join(&relative)).ok();
         if current == before_bytes {
             continue;
         }
-        if !after_present || current == copy_at(&after, &relative, &after_absent) {
+        if !after_present {
+            restore_snapshot(root, &relative, before_bytes.as_deref(), notify);
+            continue;
+        }
+        let Some(after_bytes) = copy_at(&after, &relative, &after_absent) else {
+            continue;
+        };
+        if current == after_bytes {
             restore_snapshot(root, &relative, before_bytes.as_deref(), notify);
         } else {
             kept.push(relative);
@@ -765,12 +783,14 @@ fn recover_snapshot(root: &Path, restore: &Path, before: &Path, notify: &mut dyn
     finish_recovery(root, restore, &kept, notify);
 }
 
-/// The copy of a snapshot file, or `None` when the folder records it as absent.
-fn copy_at(folder: &Path, relative: &Path, absent: &BTreeSet<PathBuf>) -> Option<Vec<u8>> {
+/// The bytes of a saved copy, or `None` when the folder records the file as absent. The
+/// outer `None` means that the copy itself is gone, because another run recovered the
+/// folder, so recovery goes on with the next file (CR-43).
+fn copy_at(folder: &Path, relative: &Path, absent: &BTreeSet<PathBuf>) -> Option<Option<Vec<u8>>> {
     if absent.contains(relative) {
-        return None;
+        return Some(None);
     }
-    fs::read(folder.join(relative)).ok()
+    fs::read(folder.join(relative)).ok().map(Some)
 }
 
 fn snapshot_names(before: &Path, absent: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
@@ -854,10 +874,15 @@ fn finish_recovery(root: &Path, restore: &Path, kept: &[PathBuf], notify: &mut d
         return;
     }
     let folder = kept_restore(root);
-    attempt(
-        &format!("Could not keep {}", folder.display()),
-        fs::rename(restore, &folder),
-    );
+    match fs::rename(restore, &folder) {
+        Ok(()) => {}
+        // Another run recovered the folder first, so there is no kept folder to name.
+        Err(err) if err.kind() == ErrorKind::NotFound => return,
+        Err(err) => {
+            attempt(&format!("Could not keep {}", folder.display()), Err(err));
+            return;
+        }
+    }
     for relative in kept {
         notify(&format!(
             "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
@@ -2346,5 +2371,124 @@ mod tests {
             "def run():\n    return 1\n"
         );
         assert!(!restore_dir(&root).exists());
+    }
+
+    // CR-43: another run recovers the same dead folder and deletes it in the middle of this
+    // recovery. A copy that is gone is not a file that did not exist: the run leaves the
+    // file, goes on with the next one, and names no kept folder that is gone.
+    #[test]
+    fn cr_43_csharp_recovery_goes_on_when_the_folder_is_deleted() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let first = write(&root, "a/A/ATests.csproj", "edited");
+        let second = write(&root, "b/B/BTests.csproj", "user");
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, "before/a/A/ATests.csproj", "original");
+        write(&folder, "after/a/A/ATests.csproj", "edited");
+        write(&folder, "before/b/B/BTests.csproj", "original");
+        write(&folder, "after/b/B/BTests.csproj", "edited");
+        let mut messages = Vec::new();
+        let gone = folder.clone();
+        recover_with(&root, &mut dead, &mut |message| {
+            messages.push(message.to_string());
+            let _ = fs::remove_dir_all(&gone);
+        });
+        assert_eq!(
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                first.display()
+            )]
+        );
+        assert_eq!(fs::read_to_string(&first).unwrap(), "original");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "user");
+        assert!(!folder.exists());
+        let kept: Vec<String> = fs::read_dir(root.join("target"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&format!("{RESTORE}-kept-")))
+            .collect();
+        assert!(kept.is_empty(), "{kept:?}");
+    }
+
+    // CR-43: the install copies the project files only after it owns the snapshot folder and
+    // has read the mutator folder, so a run that restores during that time is not kept.
+    #[test]
+    fn cr_43_csharp_install_takes_the_before_copy_after_the_live_check() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let original = fs::read_to_string(&project).unwrap();
+        fs::write(&project, format!("{original}<!-- other run -->\n")).unwrap();
+        write(&root, "target/.mutator-csharp-restore/pid.txt", "424242");
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut checked = Vec::new();
+        let (done, warnings) = cover_with_check(
+            &root,
+            &[board],
+            &mut |cmd, _: &Path| {
+                if is_add(cmd) {
+                    append(&project, "<!-- coverlet.collector -->\n");
+                    return 0;
+                }
+                if is_restore(cmd) {
+                    return 0;
+                }
+                write_report(
+                    &raw_of(cmd),
+                    "one",
+                    "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+                );
+                0
+            },
+            &mut |pid| {
+                checked.push(pid);
+                // The dead run restores the project files while this run waits for the folder.
+                fs::write(&project, &original).unwrap();
+                false
+            },
+        );
+        assert_eq!(done, Ok(()));
+        assert_eq!(checked, vec![424242]);
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert_eq!(fs::read_to_string(&project).unwrap(), original);
+    }
+
+    // CR-43: a run that recovers the folder during the install window deletes it, and the
+    // install does not make it again without the pid.txt of its run.
+    #[test]
+    fn cr_43_csharp_install_does_not_recreate_a_deleted_snapshot_folder() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let original = fs::read(&project).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let folder = restore_dir(&root);
+        let mut seen = Vec::new();
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                append(&project, "<!-- coverlet.collector -->\n");
+                fs::remove_dir_all(&folder).unwrap();
+                return 0;
+            }
+            if is_restore(cmd) {
+                seen.push(folder.exists());
+                return 0;
+            }
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert_eq!(seen, vec![false]);
+        assert_eq!(fs::read(&project).unwrap(), original);
+        assert!(!folder.exists());
     }
 }
