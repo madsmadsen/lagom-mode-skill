@@ -377,7 +377,10 @@ fn install_collector(
         return Install::None;
     }
     if let Some((project, path)) = linked_change(root, &projects) {
-        notify(&linked_warning(&project, &path));
+        notify(&install_warning(
+            &project,
+            &format!("{} is a symbolic link", path.display()),
+        ));
         return Install::Skipped;
     }
     if !claim(root, unit, notify) {
@@ -398,7 +401,10 @@ fn install_collector(
         let code = exec(&add_command(project), unit);
         if code != 0 {
             write_after(&guard);
-            notify(&add_warning(project, code));
+            notify(&install_warning(
+                project,
+                &format!("dotnet add package exit {code}"),
+            ));
             guard.restore();
             return Install::Skipped;
         }
@@ -753,14 +759,6 @@ fn install_notice(project: &Path) -> String {
         "Installing coverlet.collector in {} so dotnet test can write LCOV. The project files are restored before the test run.",
         project.display()
     )
-}
-
-fn add_warning(project: &Path, code: i32) -> String {
-    install_warning(project, &format!("dotnet add package exit {code}"))
-}
-
-fn linked_warning(project: &Path, path: &Path) -> String {
-    install_warning(project, &format!("{} is a symbolic link", path.display()))
 }
 
 /// The warning of an install that runs no add, with the reason in the parentheses (CR-43).
