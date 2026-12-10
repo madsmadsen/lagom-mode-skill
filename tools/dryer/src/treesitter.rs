@@ -107,6 +107,7 @@ mod tests {
             let tree = parse(grammar, source.as_bytes());
             assert!(!tree.root_node().has_error(), "{grammar}");
         }
+        assert!(language_for("cobol").is_none());
     }
 
     // DR-14: the javascript grammar parses JSX without error nodes.
