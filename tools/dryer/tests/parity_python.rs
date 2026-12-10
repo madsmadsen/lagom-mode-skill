@@ -5,9 +5,10 @@
 //! `tests/parity_expected.rs` replays the recorded results and needs no Python, which
 //! keeps AC-8 true for a host with no Python. The Python tests of `run_side` then need a
 //! check of their own, so this file runs them. A host with no `python3.12` skips them with
-//! a printed note. The guest scripts install python3.12, so they run the tests.
+//! a printed note. The guest scripts install python3.12, so they run the tests. The run
+//! prints one line for each Python test, so the log of `cargo test` names each of them.
 
-use std::io;
+use std::io::{self, Write};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -31,14 +32,31 @@ fn ran_tests(stderr: &str) -> Option<usize> {
     line["Ran ".len()..].split_whitespace().next()?.parse().ok()
 }
 
-/// Reads a pipe to its end in its own thread, so a full pipe cannot block the child.
-fn drain(pipe: Option<impl io::Read + Send + 'static>) -> thread::JoinHandle<String> {
+/// Reads a pipe to its end in its own thread, so a full pipe cannot block the child. With
+/// `echo`, each chunk also goes to the real stderr, which bypasses the capture of a passing
+/// test, so the lines of the child appear in the log of `cargo test`.
+fn drain(pipe: Option<impl io::Read + Send + 'static>, echo: bool) -> thread::JoinHandle<String> {
     thread::spawn(move || {
-        let mut text = String::new();
+        let mut bytes = Vec::new();
         if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_string(&mut text);
+            let mut buf = [0u8; 8192];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if echo {
+                            let mut stderr = io::stderr();
+                            let _ = stderr.write_all(&buf[..n]);
+                            let _ = stderr.flush();
+                        }
+                        bytes.extend_from_slice(&buf[..n]);
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
         }
-        text
+        String::from_utf8_lossy(&bytes).into_owned()
     })
 }
 
@@ -49,8 +67,8 @@ fn run(command: &mut Command) -> Run {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawning the parity tests");
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let stdout = drain(child.stdout.take(), false);
+    let stderr = drain(child.stderr.take(), true);
     let started = Instant::now();
     let status = loop {
         match child.try_wait().expect("polling the parity tests") {
@@ -92,8 +110,12 @@ fn dr_nfr_2_ac_10_the_python_tests_of_the_parity_runner_pass() {
         Err(err) => panic!("running python3.12 -V: {err}"),
     }
     let mut command = Command::new("python3.12");
+    // `-v` makes unittest name each test on stderr, which the run echoes into the log of
+    // `cargo test`. A case name then proves itself there, for example
+    // `test_make_copy_drops_txt_from_cs_fixture_files` (DR-20, R39).
     command
         .args(["-m", "unittest", "discover", "-s", ".", "-p", "test_*.py"])
+        .arg("-v")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("PYTHONDONTWRITEBYTECODE", "1");
     let run = run(&mut command);

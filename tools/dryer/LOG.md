@@ -493,3 +493,11 @@ Worktree `/Users/user/src/lagom-mode-skill/.git/lagom/csharp-dryer-W1-r1`, loop 
   - Rule 3 (crapper): each of the eight runs exits 0, and each `.sf` holds 14 `SF:` records, among them every changed file.
   - Rule 4 (mutator): each of the eight runs exits 0, no checked form has `:uncovered` above 0, no log has a `No coverage data for` line, and no outcome is a survivor.
   - Rule 5: the linter gate is not configured.
+
+### Round 2: the Python case names in the log of `cargo test` (R8, R39)
+
+Worktree `/Users/user/src/lagom-mode-skill/.git/lagom/csharp-dryer-W1-r2`, loop branch `lagom-mode/csharp-dryer-W1-r2`, round 2.
+
+- Why: the precheck of W1 found that `test_make_copy_drops_txt_from_cs_fixture_files` is on no line of the log of X6 (`cd tools/dryer && cargo test`). The harness of `tests/parity_python.rs` piped the output of `unittest` into a string that only a failed test printed, so a passing Python suite left no test name in the log.
+- Change: the harness runs `unittest discover` with `-v` and copies the stderr of the child to the stderr of the test process. A passing test then shows one line for each Python test in the log of `cargo test`.
+- Proof: `cargo test` passes 283 tests, and its log holds the line `test_make_copy_drops_txt_from_cs_fixture_files (parity.test_run_parity.Setup.test_make_copy_drops_txt_from_cs_fixture_files) ... ok`. `cargo clippy --all-targets` and `cargo fmt --check` are clean.
