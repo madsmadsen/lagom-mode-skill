@@ -169,12 +169,14 @@ id = "csharp-language"
 issue = "https://github.com/unclebob/crapper/pull/18 and https://github.com/unclebob/crapper/pull/6 (CR-40)"
 behavior = "The port reads C# (.cs) files with the TypeScript rules of CR-8, CR-11, and CR-21. A method, a constructor (.ctor or .cctor), a finalizer (.dtor), an operator (operator +), a conversion operator (operator int), an accessor (get_X, set_X, init_X, add_X, remove_X, or Item for an indexer), an expression-bodied property or indexer (get_X or get_Item), and a field that holds a lambda are entries. In top-level statements a local function and a bound lambda are entries in the namespace Program. A local function and a bound lambda inside an entry are entries of their own. The namespace is the declared namespace plus the type names, for example Ns.Outer.Inner. The decisions in every branch of an #if, #elif, and #else block count. A Use call gives USE, MapGet to MapDelete give GET to DELETE, and Map and MapMethods give MAP. The path is the first string, verbatim, raw, or interpolated string argument, else the path of a MapGroup call earlier in the chain. A .cs file below a folder named obj is left out, and a .cs file is a test file when its name ends in Tests.cs or Test.cs or a path part ends in .Tests or .Test. The original reads no C#."
 fixture = "csharp"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "csharp-nested-functions"
 description = "Difference from the original, not from an upstream issue (CR-41). The original reads no C#, so it gives no C# nested entry."
 behavior = "In C#, a local function with a body inside an entry is its own entry, and so is a lambda or an anonymous method that a declarator of a local declaration statement binds. The name lists the enclosing types and entries, outermost first, then the own name, joined by dots, for example Board.Total.add or Board..ctor.Check. The namespace is the declared namespace without the type names, and the empty string when the file declares no namespace. A repeated name takes the lowest free #N suffix, starting at #2, in a claim list apart from the route labels. A local function keeps its own complexity and its own lines, and its decisions do not count for the enclosing entry. A callback stays inside its entry, and a route lambda stays a route entry."
 fixture = "csharp-nested"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "csharp-coverage"
@@ -182,6 +184,7 @@ issue = "https://github.com/unclebob/crapper/pull/18 (CR-42)"
 description = "Difference from the original, not from an upstream issue (CR-42). The original runs no C# coverage, because it reads no C#."
 behavior = "The port runs `dotnet test <solution> --collect \"XPlat Code Coverage\" --results-directory <report folder>/raw -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=lcov` once in the nearest folder that holds one `.sln` or `.slnx` file of a selected C# file, and merges each `<report folder>/raw/<GUID>/coverage.info` into one `lcov.info` for the solution (D5). The merged report adds the hits of each `DA` line and each integer `BRDA` branch, keeps each `SF` path as coverlet wrote it, and holds only `SF`, `DA`, `BRDA`, and `end_of_record` lines. The port deletes `raw` after the merge. A folder with no solution file warns `No .sln or .slnx; skipping C# coverage.` and runs nothing. A folder with two or more solution files, `.sln` and `.slnx` counted together, warns and skips that folder. A non-zero exit gives the C# exit warning of CR-13 and the coverage is still read. When `raw` holds no `coverage.info`, the port warns that the unit will score 0% and writes no `lcov.info` (D19)."
 fixture = "csharp-coverage"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "csharp-collector-install"
@@ -189,3 +192,4 @@ issue = "https://github.com/unclebob/crapper/pull/18 (CR-43)"
 description = "Difference from the original, not from an upstream issue (CR-43). The original runs no C# coverage, so it never installs the collector."
 behavior = "The port adds `coverlet.collector` to each test project of a C# unit that lacks it. A test project is a `*.csproj` that names `Microsoft.NET.Test.Sdk` or whose `<Project>` element has `Sdk=\"MSTest.Sdk`, with or without a version. The collector is present when the project file or a `Directory.Build.props` up to the project root names `coverlet.collector`. The port snapshots the project file, `packages.lock.json` beside it, and each `Directory.Packages.props` up to the project root, then runs `dotnet add <project> package coverlet.collector` with no version, `dotnet restore <solution>`, restores each file byte for byte from a drop guard, and runs `dotnet test <solution> --no-restore` with the collector arguments. A failed add warns and skips the unit. A failed restore warns, puts the files back, and skips the unit. The snapshot folder is `<root>/target/.crapper-csharp-restore/`, and the next crapper run restores a folder that a killed run left. The port reads only `pid.txt` of `<root>/target/.mutator-csharp-restore/` and backs off while that process is live."
 fixture = "csharp-collector-install"
+approved_by = "Mads Madsen"

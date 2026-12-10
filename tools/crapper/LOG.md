@@ -793,3 +793,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Docs: CR-43 item 1 and the README state that the project search keeps no project file that is a link. CR-43 item 2 and the README state the stop on a linked lock file or central package file, and the warning.
 - Tests: `cr_43_csharp_install_skips_a_linked_lock_file` and `cr_43_csharp_install_skips_a_linked_props_above_the_root`. Each fails on the code before this change with one add, one restore, and one test call, and passes now with no call and with the bytes of the file that the link names unchanged.
 - Checks: `cargo test -- --skip ac_24_fixes_entries_approved` 671 passed, `cargo clippy --all-targets` no issues, `cargo fmt --check` clean.
+
+## 2026-12-10: Approve the four C# fixes entries (CR-40, CR-41, CR-42, CR-43)
+
+- Reason: Mads Madsen approved the csharp-language, csharp-nested-functions, csharp-coverage and csharp-collector-install entries. The plan csharp-crapper landed on master with the entries unapproved, as its criterion X79 requires, so the approval is a separate commit after the landing.
+- Change: `approved_by = "Mads Madsen"` on the four entries of `parity/fixes.toml`.
+- Checks: `cargo test` passed with no skip, and `ac_24_fixes_entries_approved` passes.
