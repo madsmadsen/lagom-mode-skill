@@ -2766,7 +2766,8 @@ mod tests {
     }
 
     // CR-43: a copy never makes the snapshot folder again when another run deletes it during
-    // the copy writes, so no run can take the new folder for a dead run's folder.
+    // the copy writes, so no run can take the new folder for a dead run's folder. It writes
+    // nothing into the folder of another run either.
     #[test]
     fn cr_43_csharp_snapshot_copy_does_not_make_the_folder_again() {
         let tmp = tempdir().unwrap();
@@ -2774,8 +2775,12 @@ mod tests {
         let restore = restore_dir(&root);
         let first = Path::new("root/tests/T/T.csproj");
         let second = Path::new("root/tests/L/L.csproj");
-        let entries: [(&Path, Option<&[u8]>); 2] =
-            [(first, Some(b"original")), (second, Some(b"original"))];
+        let third = Path::new("root/tests/M/MTests.csproj");
+        let entries: [(&Path, Option<&[u8]>); 3] = [
+            (first, Some(b"original")),
+            (second, Some(b"original")),
+            (third, Some(b"original")),
+        ];
         let leftovers = || -> Vec<String> {
             fs::read_dir(root.join("target"))
                 .unwrap()
@@ -2799,7 +2804,7 @@ mod tests {
         assert!(!restore.exists());
         assert!(leftovers().is_empty());
 
-        // The folder goes after the first copy, so the second copy makes no folder again.
+        // The folder goes after the first copy, so no later copy makes it again.
         fs::create_dir_all(&restore).unwrap();
         fs::write(restore.join(PID_FILE), own_pid().to_string()).unwrap();
         let mut windows = 0;
@@ -2812,6 +2817,16 @@ mod tests {
         assert_eq!(windows, 3);
         assert!(!restore.exists());
         assert!(leftovers().is_empty());
+
+        // The folder belongs to another run, so no copy writes into it.
+        fs::create_dir_all(&restore).unwrap();
+        fs::write(restore.join(PID_FILE), "999").unwrap();
+        let mut windows = 0;
+        write_copies(&restore, "before", &entries, &mut || windows += 1);
+        assert_eq!(windows, 0);
+        assert!(restore.join(PID_FILE).is_file());
+        assert!(!restore.join("before").exists());
+        assert!(!restore.join("before.tmp").exists());
     }
 
     // CR-43: a project in a folder named `above` below the root comes back at its own path,
