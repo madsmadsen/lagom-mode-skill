@@ -29,6 +29,7 @@ const RESTORE: &str = ".crapper-csharp-restore";
 const MUTATOR_RESTORE: &str = ".mutator-csharp-restore";
 const PID_FILE: &str = "pid.txt";
 const ABSENT_FILE: &str = "absent.txt";
+const ABOVE: &str = "above";
 
 pub(crate) fn cover_csharp(root: &Path, files: &[PathBuf]) -> Result<(), String> {
     cover_csharp_with(root, files, &mut run_shell, &mut warn, &mut live_process)
@@ -328,9 +329,12 @@ enum Install {
     Skipped,
 }
 
-/// A file of the snapshot, with the bytes from before the adds.
+/// A file of the snapshot, with the bytes from before the adds. `mirror` is the name of
+/// its `before/` and `after/` copy: the path below the root, or the path of a file above
+/// the root below `above/` (CR-43).
 struct SnapshotFile {
-    relative: PathBuf,
+    path: PathBuf,
+    mirror: PathBuf,
     before: Option<Vec<u8>>,
 }
 
@@ -347,7 +351,7 @@ impl Guard {
             return;
         };
         for file in &files {
-            restore_snapshot_file(&self.root, file);
+            restore_snapshot_file(file);
         }
         delete_snapshot(&self.root);
     }
@@ -388,13 +392,13 @@ fn install_collector(
         notify(&install_notice(project));
         let code = exec(&add_command(project), unit);
         if code != 0 {
-            write_after(root, &guard);
+            write_after(&guard);
             notify(&add_warning(project, code));
             guard.restore();
             return Install::Skipped;
         }
     }
-    write_after(root, &guard);
+    write_after(&guard);
     let code = exec(&restore_command(solution), unit);
     if code != 0 {
         guard.restore();
@@ -497,16 +501,39 @@ fn ancestor_dirs(start: &Path, root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// The files that the adds can change: the project file, the lock file beside it, and
-/// each central package file up to the project root (CR-43).
+/// The files that the adds can change: the project file, the lock file beside it, each
+/// central package file up to the project root, and the nearest central package file above
+/// the root when the range up to the root holds none (CR-43).
 fn snapshot_paths(root: &Path, project: &Path) -> Vec<PathBuf> {
     let mut paths = vec![project.to_path_buf()];
     let folder = project.parent().unwrap_or(root);
     paths.push(folder.join("packages.lock.json"));
-    for dir in ancestor_dirs(folder, root) {
+    let dirs = ancestor_dirs(folder, root);
+    for dir in &dirs {
         paths.push(dir.join("Directory.Packages.props"));
     }
+    if !holds_central_packages(&dirs) {
+        paths.extend(props_above(root));
+    }
     paths
+}
+
+fn holds_central_packages(dirs: &[PathBuf]) -> bool {
+    dirs.iter()
+        .any(|dir| dir.join("Directory.Packages.props").is_file())
+}
+
+/// The nearest `Directory.Packages.props` above the project root. The add takes the
+/// nearest central package file above the project, with no stop at the root (EVIDENCE §4).
+fn props_above(root: &Path) -> Option<PathBuf> {
+    let mut current = root.parent()?.to_path_buf();
+    loop {
+        let candidate = current.join("Directory.Packages.props");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        current = current.parent()?.to_path_buf();
+    }
 }
 
 fn snapshot_files(root: &Path, projects: &[PathBuf]) -> Vec<SnapshotFile> {
@@ -518,14 +545,36 @@ fn snapshot_files(root: &Path, projects: &[PathBuf]) -> Vec<SnapshotFile> {
     paths.dedup();
     paths
         .into_iter()
-        .filter_map(|path| snapshot_file(root, path))
+        .map(|path| snapshot_file(root, path))
         .collect()
 }
 
-fn snapshot_file(root: &Path, path: PathBuf) -> Option<SnapshotFile> {
-    let relative = path.strip_prefix(root).ok()?.to_path_buf();
+fn snapshot_file(root: &Path, path: PathBuf) -> SnapshotFile {
+    let mirror = mirror_of(root, &path);
     let before = fs::read(&path).ok();
-    Some(SnapshotFile { relative, before })
+    SnapshotFile {
+        path,
+        mirror,
+        before,
+    }
+}
+
+/// The name of a copy below `before/` and `after/`: the path below the root, or the
+/// absolute path of a file above the root without its leading `/`, below `above/` (CR-43).
+fn mirror_of(root: &Path, path: &Path) -> PathBuf {
+    if let Ok(relative) = path.strip_prefix(root) {
+        return relative.to_path_buf();
+    }
+    Path::new(ABOVE).join(path.strip_prefix("/").unwrap_or(path))
+}
+
+/// The path that a copy name restores: the root and the name, or the absolute path of a
+/// file below `above/` (CR-43).
+fn snapshot_dest(root: &Path, mirror: &Path) -> PathBuf {
+    match mirror.strip_prefix(ABOVE) {
+        Ok(rest) => Path::new("/").join(rest),
+        Err(_) => root.join(mirror),
+    }
 }
 
 /// Claim the own snapshot folder with one rename, so that no run ever sees it without its
@@ -549,42 +598,37 @@ fn claim(root: &Path, unit: &Path, notify: &mut dyn FnMut(&str)) -> bool {
 }
 
 fn write_before(guard: &Guard) {
-    let entries: Vec<(&PathBuf, Option<&[u8]>)> = guard
+    let entries: Vec<(&Path, Option<&[u8]>)> = guard
         .files
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .map(|file| (&file.relative, file.before.as_deref()))
+        .map(|file| (file.mirror.as_path(), file.before.as_deref()))
         .collect();
     let restore = restore_dir(&guard.root);
     write_copies(&restore, "before", &entries);
 }
 
-fn write_after(root: &Path, guard: &Guard) {
-    let entries: Vec<(PathBuf, Option<Vec<u8>>)> = guard
+fn write_after(guard: &Guard) {
+    let entries: Vec<(&Path, Option<Vec<u8>>)> = guard
         .files
         .as_deref()
         .unwrap_or_default()
         .iter()
-        .map(|file| {
-            (
-                file.relative.clone(),
-                fs::read(root.join(&file.relative)).ok(),
-            )
-        })
+        .map(|file| (file.mirror.as_path(), fs::read(&file.path).ok()))
         .collect();
-    let refs: Vec<(&PathBuf, Option<&[u8]>)> = entries
+    let refs: Vec<(&Path, Option<&[u8]>)> = entries
         .iter()
-        .map(|(relative, bytes)| (relative, bytes.as_deref()))
+        .map(|(mirror, bytes)| (*mirror, bytes.as_deref()))
         .collect();
-    let restore = restore_dir(root);
+    let restore = restore_dir(&guard.root);
     write_copies(&restore, "after", &refs);
 }
 
 /// Writes the `before/` or `after/` copies. Another run can delete the snapshot folder
 /// during the install window. The folder then stays gone, so no run sees it without the
 /// `pid.txt` of this run (CR-43).
-fn write_copies(restore: &Path, name: &str, entries: &[(&PathBuf, Option<&[u8]>)]) {
+fn write_copies(restore: &Path, name: &str, entries: &[(&Path, Option<&[u8]>)]) {
     if !restore.is_dir() {
         return;
     }
@@ -759,7 +803,7 @@ fn recover_snapshot(root: &Path, restore: &Path, before: &Path, notify: &mut dyn
         let Some(before_bytes) = copy_at(before, &relative, &before_absent) else {
             continue;
         };
-        let current = fs::read(root.join(&relative)).ok();
+        let current = fs::read(snapshot_dest(root, &relative)).ok();
         if current == before_bytes {
             continue;
         }
@@ -824,11 +868,11 @@ fn absent_set(folder: &Path) -> BTreeSet<PathBuf> {
 
 fn restore_snapshot(
     root: &Path,
-    relative: &Path,
+    mirror: &Path,
     bytes: Option<&[u8]>,
     notify: &mut dyn FnMut(&str),
 ) {
-    let path = root.join(relative);
+    let path = snapshot_dest(root, mirror);
     put_bytes(&path, bytes);
     notify(&format!(
         "Restored {} from an interrupted C# coverage run.",
@@ -836,8 +880,8 @@ fn restore_snapshot(
     ));
 }
 
-fn restore_snapshot_file(root: &Path, file: &SnapshotFile) {
-    put_bytes(&root.join(&file.relative), file.before.as_deref());
+fn restore_snapshot_file(file: &SnapshotFile) {
+    put_bytes(&file.path, file.before.as_deref());
 }
 
 fn put_bytes(path: &Path, bytes: Option<&[u8]>) {
@@ -882,7 +926,7 @@ fn finish_recovery(root: &Path, restore: &Path, kept: &[PathBuf], notify: &mut d
     for relative in kept {
         notify(&format!(
             "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
-            root.join(relative).display(),
+            snapshot_dest(root, relative).display(),
             folder.display()
         ));
     }
@@ -1762,6 +1806,147 @@ mod tests {
         assert_eq!(warnings, vec![install_notice(&project)]);
         assert_eq!(fs::read(&upper).unwrap(), upper_original);
         assert_eq!(fs::read(&top).unwrap(), top_original);
+    }
+
+    // CR-43: the add walks above the project root for a central package file, so the
+    // snapshot holds the nearest Directory.Packages.props above the root under `above/`,
+    // and the guard puts its bytes back.
+    #[test]
+    fn cr_43_csharp_snapshot_holds_the_props_above_the_root() {
+        let tmp = tempdir().unwrap();
+        let repo = resolve(tmp.path());
+        let deep = repo.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        let root = resolve(&deep.join("src"));
+        fs::create_dir_all(&root).unwrap();
+        let root = resolve(&root);
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Tests/Tests.csproj");
+        let above = write(
+            &repo,
+            "Directory.Packages.props",
+            "<Project>\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n",
+        );
+        let original = fs::read(&above).unwrap();
+        let mirror = restore_dir(&root)
+            .join("before/above")
+            .join(above.strip_prefix("/").unwrap());
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                assert_eq!(fs::read(&mirror).unwrap(), original);
+                append(&project, "<!-- coverlet.collector -->\n");
+                drop_final_newline(&above);
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            assert_eq!(fs::read(&above).unwrap(), original);
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert_eq!(fs::read(&above).unwrap(), original);
+    }
+
+    // CR-43: a central package file up to the root is the nearest one that the add takes, so
+    // no file above the root joins the snapshot.
+    #[test]
+    fn cr_43_csharp_snapshot_stops_at_a_props_below_the_root() {
+        let tmp = tempdir().unwrap();
+        let repo = resolve(tmp.path());
+        let root = repo.join("src");
+        fs::create_dir_all(&root).unwrap();
+        let root = resolve(&root);
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Tests/Tests.csproj");
+        let props = write(
+            &root,
+            "Directory.Packages.props",
+            "<Project>\n  <ItemGroup>\n  </ItemGroup>\n</Project>\n",
+        );
+        let above = write(&repo, "Directory.Packages.props", "above");
+        let original = fs::read(&props).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let (done, warnings) = cover_with(&root, &[board], &mut |cmd, _: &Path| {
+            if is_add(cmd) {
+                assert!(!restore_dir(&root).join("before/above").exists());
+                append(&props, "<!-- coverlet.collector -->\n");
+                return 0;
+            }
+            if is_restore(cmd) {
+                return 0;
+            }
+            assert_eq!(fs::read(&props).unwrap(), original);
+            write_report(
+                &raw_of(cmd),
+                "one",
+                "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+            );
+            0
+        });
+        assert_eq!(done, Ok(()));
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert_eq!(fs::read(&props).unwrap(), original);
+        assert_eq!(fs::read_to_string(&above).unwrap(), "above");
+    }
+
+    // CR-43: recovery restores a file above the root from the `above/` mirror of its
+    // absolute path, and the message names that absolute path.
+    #[test]
+    fn cr_43_csharp_next_run_restores_a_props_above_the_root() {
+        let tmp = tempdir().unwrap();
+        let repo = resolve(tmp.path());
+        let root = repo.join("src");
+        fs::create_dir_all(&root).unwrap();
+        let root = resolve(&root);
+        let above = write(&repo, "Directory.Packages.props", "edited");
+        let folder = left_snapshot(&root, Some("999"));
+        let mirror = format!(
+            "before/above/{}",
+            above.strip_prefix("/").unwrap().display()
+        );
+        write(&folder, &mirror, "original");
+        let after = format!("after/above/{}", above.strip_prefix("/").unwrap().display());
+        write(&folder, &after, "edited");
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                above.display()
+            )]
+        );
+        assert_eq!(fs::read_to_string(&above).unwrap(), "original");
+        assert!(!restore_dir(&root).exists());
+
+        let folder = left_snapshot(&root, Some("999"));
+        write(&folder, &mirror, "original");
+        write(&folder, &after, "edited");
+        fs::write(&above, "user").unwrap();
+        let messages = recover_messages(&root, &mut dead);
+        assert_eq!(fs::read_to_string(&above).unwrap(), "user");
+        let kept: Vec<String> = fs::read_dir(root.join("target"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&format!("{RESTORE}-kept-")))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "{} changed after an interrupted C# coverage run. It is not restored. Its bytes from before that run are in {}.",
+                above.display(),
+                root.join("target").join(&kept[0]).display()
+            )]
+        );
     }
 
     // CR-43: the lock file beside the project file joins the snapshot, because the add
