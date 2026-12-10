@@ -1007,7 +1007,7 @@ fn restore_snapshot(
     bytes: Option<&[u8]>,
     notify: &mut dyn FnMut(&str),
 ) -> bool {
-    if !not_a_link(path) || !put_bytes(root, path, bytes, false) {
+    if !not_a_link(path) || !put_bytes(root, path, bytes) {
         return false;
     }
     notify(&format!(
@@ -1018,18 +1018,17 @@ fn restore_snapshot(
 }
 
 fn restore_snapshot_file(root: &Path, file: &SnapshotFile) {
-    put_bytes(root, &file.path, file.before.as_deref(), true);
+    put_bytes(root, &file.path, file.before.as_deref());
 }
 
 /// Writes the bytes of a restored file, or deletes a file that was absent. It makes only
 /// the folders below the root, one component at a time, so a snapshot name cannot make a
-/// folder outside it. A link counts as a folder only on a path that the install wrote
-/// itself (CR-43).
-fn put_bytes(root: &Path, path: &Path, bytes: Option<&[u8]>, links: bool) -> bool {
+/// folder outside it (CR-43).
+fn put_bytes(root: &Path, path: &Path, bytes: Option<&[u8]>) -> bool {
     if let Ok(rest) = path.strip_prefix(root) {
         if !rest
             .parent()
-            .is_some_and(|folder| make_dirs_below(root, folder, links))
+            .is_some_and(|folder| make_dirs_below(root, folder))
         {
             return false;
         }
@@ -1047,14 +1046,14 @@ fn put_bytes(root: &Path, path: &Path, bytes: Option<&[u8]>, links: bool) -> boo
 }
 
 /// Makes each folder below the root on the way to `rest`, one component at a time, so a
-/// name cannot make a folder outside the root. `links` lets a folder of a path that the
-/// install wrote be a link; recovery refuses one, because the write would leave the root.
-fn make_dirs_below(root: &Path, rest: &Path, links: bool) -> bool {
+/// name cannot make a folder outside the root. A link is no folder: the write would leave
+/// the root (CR-43).
+fn make_dirs_below(root: &Path, rest: &Path) -> bool {
     let mut path = root.to_path_buf();
     for part in rest.components() {
         path.push(part);
         let ready = match fs::symlink_metadata(&path) {
-            Ok(meta) => meta.is_dir() || (links && path.is_dir()),
+            Ok(meta) => meta.is_dir(),
             Err(_) => fs::create_dir(&path).is_ok(),
         };
         if !ready {
