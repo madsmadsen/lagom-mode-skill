@@ -274,10 +274,10 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let src = entry.path();
-        let dst = to.join(fixture_source_name(&entry.file_name()));
         if src.is_dir() {
-            copy_dir(&src, &dst)?;
+            copy_dir(&src, &to.join(entry.file_name()))?;
         } else {
+            let dst = to.join(fixture_source_name(&entry.file_name()));
             fs::copy(&src, &dst).map_err(|e| format!("cannot copy {}: {e}", src.display()))?;
         }
     }

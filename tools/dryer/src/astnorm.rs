@@ -100,7 +100,7 @@ const SCOPED: &[&str] = &[
 ];
 
 const ARG_LISTS: &[&str] = &["argument_list", "arguments"];
-const TYPE_ARGS: &[&str] = &["type_arguments", "type_argument_list"];
+const TYPE_ARGS: &[&str] = &["type_arguments", "type_parameters", "type_argument_list"];
 
 /// Which rule a node is normalized under. Python modes: "norm", "callee".
 #[derive(Clone, Copy, PartialEq, Eq)]

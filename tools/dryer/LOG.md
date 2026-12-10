@@ -501,3 +501,14 @@ Worktree `/Users/user/src/lagom-mode-skill/.git/lagom/csharp-dryer-W1-r2`, loop 
 - Why: the precheck of W1 found that `test_make_copy_drops_txt_from_cs_fixture_files` is on no line of the log of X6 (`cd tools/dryer && cargo test`). The harness of `tests/parity_python.rs` piped the output of `unittest` into a string that only a failed test printed, so a passing Python suite left no test name in the log.
 - Change: the harness runs `unittest discover` with `-v` and copies the stderr of the child to the stderr of the test process. A passing test then shows one line for each Python test in the log of `cargo test`.
 - Proof: `cargo test` passes 283 tests, and its log holds the line `test_make_copy_drops_txt_from_cs_fixture_files (parity.test_run_parity.Setup.test_make_copy_drops_txt_from_cs_fixture_files) ... ok`. `cargo clippy --all-targets` and `cargo fmt --check` are clean.
+
+### Round 3: the open findings of W1 (F1 to F4; R37, R38, R39)
+
+Worktree `/Users/user/src/lagom-mode-skill/.git/lagom/csharp-dryer-W1-r3`, loop branch `lagom-mode/csharp-dryer-W1-r3`, round 3.
+
+- Why: the bugs and scope passes of round 2 left four open findings. F1 and F3 block the result, and F2 and F4 stay open findings of the work item.
+- F3 (P2, R37): the picker of an expression-bodied property or indexer returned the `arrow_expression_clause` child, so the form left out the declaration and its range started on the line of the arrow. It now returns the whole declaration. The test `dr20_csharp_expression_bodied_method_is_a_form` puts the body of the property and of the indexer on the next line, so it fails on the old range and checks the start line of the declaration.
+- F2 (P3, D2 item 3): `TYPE_ARGS` had replaced `type_parameters` with `type_argument_list`. It now holds `type_arguments`, `type_parameters`, and `type_argument_list`. No call node of the other grammars has a type parameter child, so no output of another language changes. `type_parameter_list` stays out (R16).
+- F4 (P3, R39): the replay test renamed a directory whose name ended in `.cs.txt` or `.ts.txt`, while the Python runner renames files only. `copy_dir` now renames files only, as `rename_fixture_sources` does.
+- F1 (P2, R39): the rename rule of `make_copy` and `copy_dir` covers `.ts.txt` as well as `.cs.txt`, because the DR-19 fixture needs it: the item gate scores every changed source file, and a new `.ts` fixture has no `SF:` record in the lcov report, so crapper fails with `no_coverage`. The PRD now states the rule in DR-19 and in DR-20 item 6, with the reason, so a later fixture of that name has a requirement that names the rename.
+- Checks: `cargo test` passes 283 tests, `cargo clippy --all-targets` is clean, `cargo fmt --check` is clean, and `cargo build --release` builds.
