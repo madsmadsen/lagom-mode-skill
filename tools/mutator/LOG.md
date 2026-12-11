@@ -1024,3 +1024,119 @@ No diagnostic: 5 of 9 pairs. CS8121: 4 of 9 pairs. Whether a pair compiles depen
 ## 2026-12-11: the C# rules after the tests (MU-42, AC-40)
 
 - Checks so far: `cargo test --test mu42_csharp_sites` (26 tests). The base probe on the plan branch code failed 16 of the 26 cases.
+
+## 2026-12-11: the C# test command (MU-43, AC-41)
+
+- Why: `Language::CSharp` has a placeholder that runs `dotnet test` in the project root. MU-43 runs the
+  default command in the nearest folder that holds a `*.sln` or `*.slnx` file, as `npm test` runs at
+  the nearest `package.json` else the root.
+- What: `plan` calls a new `nearest_extension`, which is the walk of `nearest` for a file extension.
+  It tries `sln` and `slnx` and falls back to the root.
+- Proof: `tests/mu43_csharp_test_command.rs` checks a solution in a subfolder, a lone `.slnx`, and a
+  root with no solution. Plain `dotnet test` finds a lone `.slnx` (`docs/evidence/csharp/EVIDENCE.md`
+  §28).
+
+### C# proof: worker tree (docs/evidence/csharp/EVIDENCE.md §2, §11, §19, §22, §32)
+
+#### §2: a `.cs` copy under `target/mutation-workers` breaks a root SDK build
+
+```
+== 1 baseline                                    exit=0  Build succeeded. 0 Error(s)
+== 2 .cs copy under target/mutation-workers/run-1/worker-0   exit=1  Build FAILED. 2 Error(s)
+     error CS0101: The namespace 'App' already contains a definition for 'Board'
+     error CS0111: Type 'Board' already defines a member called 'Size'
+== 3 same copy moved to target/.csharp/mutation-workers/run-1/worker-0   exit=0
+== 4 worker also holds App.csproj; build inside worker   exit=0  (worker now has bin/ and obj/)
+== 4b root build with the built worker under the dot path  exit=0
+== 5 same built worker moved to target/mutation-workers   exit=1
+     error CS0579: Duplicate 'global::System.Runtime.Versioning.TargetFrameworkAttribute'
+```
+
+Under `target/.csharp/` the root build passes, also with a built worker inside. That is D16.
+
+#### §11: the in-tree worker row
+
+```
+in-tree worker: sln + project folders only, copied to root/target/.csharp/mutation-workers/run-1/worker-0 (cold)
+                                             exit=0    Passed! 1/1
+```
+
+For an in-tree worker MSBuild and NuGet walk up to the root files, so the worker needs no copy of
+`Directory.Build.props`, `Directory.Packages.props`, `global.json`, or `nuget.config`.
+
+#### §19: both worker variants
+
+Variant A, the MU-44 layout: real project folders, copied `*.csproj` and `Sol.sln`, real empty
+`bin/` and `obj/`, no `TestResults`, one real mutated file.
+
+```
+$ cd <worker> && dotnet test Sol.sln
+exit=1   Lib.TestsB.BTests.Zero [FAIL]   Expected: 0   Actual: 1
+worker Lib/bin is a real directory; root Lib/bin/Debug/net9.0/Lib.dll mtime unchanged
+root Lib.TestsA/obj/project.assets.json mentions target/.csharp: 0
+(control) original bytes: exit=0   Passed! 2/2
+```
+
+Variant B, today's layout (linked project folders, linked `bin` and `obj`):
+
+```
+$ cd <worker> && dotnet test Sol.sln
+exit=1   Could not load file or assembly 'xunit.abstractions'   (no test ran)
+root Lib.TestsB/obj/project.assets.json changed by the worker run: yes
+```
+
+The B failure crashes before any test, so its exit 1 counts as a kill whatever the mutant is.
+
+#### §22: cases 3 and 5
+
+```
+== 3 worker: dotnet build Sol.sln              exit=1  <root>/Directory.Build.targets ... (root folder)
+== 5 worker with its own copy                  exit=1  <root>/target/.csharp/.../worker-0/Directory.Build.targets ...
+```
+
+A worker under `<root>/target/.csharp/` imports the root `Directory.Build.targets` by walk-up. A copy
+in the worker replaces the root file and moves `$(MSBuildThisFileDirectory)` into the worker, so the
+port copies no root file.
+
+#### §32: variants A and B, and the two-worker rounds
+
+Layout: `Lib.csproj`, `Calc.cs` and `Sol.sln` at the root, the xunit project in `Tests/`. The root
+project file needs `<Compile Remove="Tests/**" />`, else it compiles the test sources and fails with
+CS0246.
+
+```
+######## A: MU-44 for the root AND each folder below it
+worker tree: f ./Calc.cs f ./Lib.csproj f ./Sol.sln d ./Tests ... d ./bin d ./obj
+$ cd <worker> && dotnet test Sol.sln                   exit=1   Tests.CalcTests.Zero [FAIL]
+root obj/project.assets.json changed: no; root bin/Debug/net9.0/Lib.dll rewritten: no
+(control) original bytes: exit=0   Passed! 2/2
+$ cd <root> && dotnet test        (Lib.csproj and Sol.sln in one folder)   exit=1
+MSBUILD : error MSB1011: Specify which project or solution file to use ...
+
+######## B: root csproj/sln copied, root bin/obj LINKED
+$ cd <worker> && dotnet test Sol.sln                   exit=1   Failed! 1/2
+root obj/project.assets.json changed: yes; mentions mutation-workers: 3
+root bin/Debug/net9.0/Lib.dll rewritten: yes
+B with two workers at once: worker-1 holds the ORIGINAL bytes
+round 1 worker-1 exit=0 Passed! 2/2
+round 2 worker-1 exit=1 Failed! 1/2
+round 3 worker-1 exit=1 Failed! 1/2
+round 4 worker-1 exit=0 Passed! 2/2
+```
+
+Variant B lets a surviving mutant count as killed when two workers share the root `bin` and `obj`, so
+the root `bin` and `obj` become real empty folders too. That is MU-44.
+
+## 2026-12-11: the C# worker tree (MU-44, AC-42)
+
+- Why: today's C# worker links `bin`, `obj`, and each test project folder. Its first test run rewrites
+  the root `obj/project.assets.json` and crashes before a test (`docs/evidence/csharp/EVIDENCE.md` §19,
+  variant B). The run tree also sits under `target/mutation-workers`, which an SDK project compiles
+  (§2).
+- What: a C# file makes the root and each project folder real, gives each folder with a `*.csproj` an
+  empty real `bin` and `obj`, copies the project and solution files, leaves the root MSBuild and NuGet
+  files to walk-up, and places the run folder below `target/.csharp/mutation-workers`. The rules apply
+  only to a `.cs` file. `bin` and `obj` stay out of SKIP_LINK.
+- Proof: `tests/mu44_csharp_workers.rs` builds each layout inline and checks the worker tree. The help
+  sentence is checked by the two help cases, and `tests/mu43_csharp_test_command.rs` and
+  `tests/mu44_csharp_workers.rs` run under the W3 test command.

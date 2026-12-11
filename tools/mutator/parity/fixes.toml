@@ -324,7 +324,7 @@ requirement = "MU-41"
 description = """The short help text of the original names its six languages. The port reads C# too, so the
 port adds C# to the language list of `-h` and the C# row of the coverage table. The parity run
 `flag-help-short` compares the two texts and names this difference."""
-changed_behavior = "The short help text names C# in the language list and the coverage table."
+changed_behavior = "The short help text names C# in the language list, the coverage table, and the run folder target/.csharp/mutation-workers."
 fixture = "tests/mu41_csharp.rs (project built inline)"
 test = "tests/mu41_csharp.rs::mu_41_csharp_help_names_the_language"
 changes_snapshot_keys_or_shape = false
@@ -336,7 +336,7 @@ requirement = "MU-41"
 description = """The long help text of the original names its six languages. The port reads C# too, so the
 port adds C# to the language list of `--help` and the C# row of the coverage table. The parity run
 `flag-help-long` compares the two texts and names this difference."""
-changed_behavior = "The long help text names C# in the language list and the coverage table."
+changed_behavior = "The long help text names C# in the language list, the coverage table, and the run folder target/.csharp/mutation-workers."
 fixture = "tests/mu41_csharp.rs (project built inline)"
 test = "tests/mu41_csharp.rs::mu_41_csharp_help_names_the_language"
 changes_snapshot_keys_or_shape = false
@@ -352,5 +352,30 @@ ported rules with a shell script as the test command."""
 changed_behavior = "A C# file gets sites for the common row of TypeScript. `a ?? b` becomes `b`, and no site sits before a throw expression. `a?.b` and `a?[i]` lose the `?`. `??=` and the other compound assignments give no site. `x is null` gains `not`, a `not` pattern loses it, `and` and `or` swap in a pattern except where the mutant would not compile, and a relational pattern flips. A literal that never runs gives no site, and every preprocessor branch keeps its sites. The help text and the rule list do not change."
 fixture = "fixtures/csharp"
 test = "tests/mu42_csharp_sites.rs::mu_42_csharp_common_row_is_applied"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "csharp-default-test-command"
+requirement = "MU-43"
+description = """The original has no C# default test command. The port runs `dotnet test` as an
+argument vector, with no filter, in the nearest folder above the source file that holds a `*.sln` or
+`*.slnx` file, else in the project root."""
+changed_behavior = "A C# file without `--test-command` runs `dotnet test` at the nearest solution folder, or in the project root when no folder holds a solution file."
+fixture = "tests/mu43_csharp_test_command.rs (project built inline)"
+test = "tests/mu43_csharp_test_command.rs::mu_43_csharp_runs_dotnet_test_at_the_solution"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "csharp-worker-isolation"
+requirement = "MU-44"
+description = """The original has no C# worker layout. The port makes the root and each folder that
+holds a `*.csproj` file real in each worker, gives each such folder an empty real `bin` and `obj`,
+copies the project and solution files, leaves the root MSBuild and NuGet files to walk-up, and
+places the run folder of a C# file below `target/.csharp/mutation-workers` (D16)."""
+changed_behavior = "A C# worker builds each project into its own `bin` and `obj`, and the root build output stays untouched. `bin` and `obj` do not join SKIP_LINK, so a Python or shell project keeps its `bin`."
+fixture = "tests/mu44_csharp_workers.rs (project built inline)"
+test = "tests/mu44_csharp_workers.rs::mu_44_csharp_worker_has_its_own_obj_and_bin"
 changes_snapshot_keys_or_shape = false
 approved = false

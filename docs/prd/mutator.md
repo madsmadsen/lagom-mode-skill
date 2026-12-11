@@ -197,6 +197,27 @@ The original imports code from a crapper checkout for the work in this section. 
   11. A site in every branch of an `#if`, an `#elif`, and an `#else` block counts (D17). A branch that the build does not compile has no `DA` line, so the port reports the sites of that branch as uncovered sites (MU-16).
   This behavior differs from the original, and `tools/mutator/parity/fixes.toml` lists it.
 
+- MU-43: The default test command of a C# file is `dotnet test` as an argument vector, with no filter, as `npm test` has none. These rules hold:
+  1. The command runs in the nearest folder above the source file that holds a `*.sln` or `*.slnx` file, else in the project root. `npm test` runs at the nearest `package.json`, else in the root.
+  2. Plain `dotnet test` finds a lone `.slnx` file.
+  3. A folder with two solution files gives MSB1011 and exit 1. A folder with no project or solution file gives MSB1003 and exit 1. Both stop before any test runs.
+  4. The README names both codes and tells the user to pass `--test-command "dotnet test <path>.sln"` with the real path.
+  This behavior differs from the original, and `tools/mutator/parity/fixes.toml` lists it.
+
+- MU-44: A C# run isolates each worker from the root build output. These rules hold:
+  1. When the selected file is a C# file, the root and each folder below it that holds a `*.csproj` file are real folders in each worker. The worker root is always a real folder. The search skips SKIP_DIRS, `bin`, and `obj`.
+  2. In each folder that holds a `*.csproj` file, the root too when it holds one, the worker links no child named `bin` or `obj` and makes an empty real `bin` and `obj`. Each worker builds each project, the test projects and a project at the root too, into its own `bin` and `obj`.
+  3. A root with no `*.csproj` file keeps its links to `bin` and `obj`, as for every other language, because such a root can keep scripts in `bin/`.
+  4. The worker copies each `*.csproj` of the folders of rule 1, and each `*.sln` and `*.slnx` of the root and of the folder where the test command runs.
+  5. For a C# run, the worker neither links nor copies the root files named `global.json`, `Directory.Build.props`, `Directory.Build.targets`, `Directory.Packages.props`, and `NuGet.config`, in any letter case. The worker walks up to the root originals, because a copy would replace the root file and move `$(MSBuildThisFileDirectory)` into the worker.
+  6. The same names in a folder below the root that the worker makes real are copies. Such a folder is a project folder, a folder on the mutated path, or the folder where the test command runs.
+  7. The worker does not link `TestResults` at the root and in the folder where the test command runs.
+  8. `bin` and `obj` do not join SKIP_LINK, because that list applies to every language and a Python or shell project can keep code in `bin/`.
+  9. The run folder of a C# file is below `target/.csharp/mutation-workers`. The run folder of every other language is below `target/mutation-workers`. The help text says so.
+  10. Each worker restores its own NuGet packages, because its `obj` folders start empty. So a worker needs the same feed access as a root build. The README says so.
+  11. A project at the root with its tests in a subfolder needs `<Compile Remove="Tests/**" />` in the root project file, with the real folder name. Without it the root project also compiles the test sources and fails with CS0246. A root that holds a `*.csproj` and a `*.sln` gives MSB1011 for plain `dotnet test`, so the user passes `--test-command "dotnet test <name>.sln"` with the real name.
+  This behavior differs from the original, and `tools/mutator/parity/fixes.toml` lists it.
+
 ### 5.4 Upstream fixes
 
 Each requirement in this section comes from an open issue of the original, and differs from the original at the pinned commit. Each one has an entry in `tools/mutator/parity/fixes.toml` (MU-PB-3) and a test (MU-PB-4).
@@ -354,6 +375,23 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     8. A relational pattern flips, and a literal in a const field or local, an enum value, an attribute argument, or a parameter default gives no site, while a static readonly initializer and an instance field initializer keep their sites.
     9. A scan binds the sites of a nested function to the nested form, and a scan of `class C { bool Outer(int a) { bool inner(int b) { return b > 1; } return a > 2; } }` gives the forms `C.Outer.inner` and `Outer`.
     10. A site in each branch of `#if`, `#elif`, and `#else` counts, and a branch with no `DA` line is an uncovered site.
+
+41. AC-41 (MU-43): The test file is `tools/mutator/tests/mu43_csharp_test_command.rs`. Each case checks one rule of MU-43. No case runs `dotnet`.
+    1. The command is the argument vector `dotnet test` with no filter, and it runs in the nearest folder that holds a `*.sln` file. A plain file in a nearer folder does not win.
+    2. A folder with one `.slnx` file and no `.sln` file is the folder of the command.
+    3. A root with no solution file is the folder of the command.
+
+42. AC-42 (MU-44): The test file is `tools/mutator/tests/mu44_csharp_workers.rs`. Each case checks one rule of MU-44. The case `mu_44_csharp_worker_tree_is_under_a_dot_folder` in `tools/mutator/src/runner.rs` checks the run folder of rule 9.
+    1. The root and each folder that holds a `*.csproj` file are real folders in the worker. Each of them gets an empty real `bin` and `obj`, and the project file is a copy.
+    2. Two test project folders each get their own `bin` and `obj`.
+    3. A project at the root gets its own `bin` and `obj`, and a project file under `obj` gives no project folder.
+    4. The worker copies each `*.csproj` of a project folder and each `*.sln` and `*.slnx` of the root and of the test-command folder. A solution file in another project folder stays a link.
+    5. The root MSBuild and NuGet files are absent from the worker, in any letter case.
+    6. The same names in a project folder, a folder on the mutated path, and the test-command folder are copies.
+    7. `TestResults` at the root and in the test-command folder is not linked.
+    8. A Python worker links `bin`, and a C# root with no project file links its `bin` of scripts.
+    9. The run folder of a C# file is below `target/.csharp/mutation-workers`, the run folder of a Python file is below `target/mutation-workers`, and `worker_home` finds both.
+    10. Both help forms name the run folder of a C# file.
 
 ## 9. Risks
 

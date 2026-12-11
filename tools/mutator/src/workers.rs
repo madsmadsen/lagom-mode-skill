@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 //! Port of src/mutator/workers.py.
 //!
-//! Each worker is a directory under target/mutation-workers. Project files are linked in. The file
-//! under test is a private copy, so workers can mutate it at the same time without touching the
-//! original tree. The overlay is removed when the file's mutants finish.
+//! Each worker is a directory under target/mutation-workers, or under
+//! target/.csharp/mutation-workers for a C# file. Project files are linked in. The file under test
+//! is a private copy, so workers can mutate it at the same time without touching the original
+//! tree. The overlay is removed when the file's mutants finish.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsStr;
@@ -22,7 +23,9 @@ use std::time::Duration;
 
 use regex::Regex;
 
+use crate::discover::SKIP_DIRS;
 use crate::engine::timeout_for;
+use crate::fs_util::holds_extension;
 use crate::model::{Site, Status};
 use crate::runner::{Command, CommandResult, CommandRunner};
 use crate::sites::apply_site;
@@ -53,6 +56,20 @@ const SKIP_LINK: &[&str] = &[
 // link them, or the workers share the output of the project. A project-specific output name is not
 // listed here.
 const OUTPUT_DIRS: &[&str] = &["test-results", "playwright-report"];
+
+// The root MSBuild and NuGet files of a C# project. A C# worker leaves them to the root project
+// files: it neither links nor copies them, so MSBuild and NuGet walk up to the originals (MU-44).
+// The names match in any letter case.
+const CSHARP_ROOT_FILES: &[&str] = &[
+    "global.json",
+    "Directory.Build.props",
+    "Directory.Build.targets",
+    "Directory.Packages.props",
+    "NuGet.config",
+];
+
+// The build output folders that each C# project folder builds into (MU-44).
+const CSHARP_OUTPUTS: &[&str] = &["bin", "obj"];
 
 const CONFIGS: &[&str] = &[
     "deps.edn",
@@ -146,10 +163,24 @@ pub fn worker_count(site_count: usize, requested: Option<usize>) -> usize {
     site_count.min(cap).min(limit).max(1)
 }
 
-/// Creates a fresh `target/mutation-workers/run-<unique>` directory under `root`.
-pub fn new_run_dir(root: &Path) -> io::Result<PathBuf> {
-    let parent = root.join("target").join("mutation-workers");
-    fs::create_dir_all(&parent)?;
+/// Whether a relative source path names a C# file.
+fn is_csharp(relative: &str) -> bool {
+    Path::new(relative).extension().and_then(OsStr::to_str) == Some("cs")
+}
+
+/// The parent folder of the run directories. A C# run uses `target/.csharp/mutation-workers`, so the
+/// SDK project at the root leaves the worker tree out of its compile glob (D16, MU-44).
+pub fn run_dir_parent(root: &Path, relative: &str) -> PathBuf {
+    if is_csharp(relative) {
+        root.join("target").join(".csharp").join("mutation-workers")
+    } else {
+        root.join("target").join("mutation-workers")
+    }
+}
+
+/// Creates a fresh `run-<unique>` directory under `parent`.
+pub fn new_run_dir(parent: &Path) -> io::Result<PathBuf> {
+    fs::create_dir_all(parent)?;
     let directory = parent.join(format!("run-{}", unique_suffix()));
     fs::create_dir(&directory)?;
     Ok(directory)
@@ -425,15 +456,193 @@ fn build_worker(
     relative: &str,
     original: &[u8],
     copies: &BTreeSet<String>,
+    cwd: &Path,
 ) -> io::Result<()> {
-    let first = relative.split('/').next().unwrap_or_default();
     fs::create_dir_all(worker)?;
     copy_configs(worker, root, relative)?;
+    if is_csharp(relative) {
+        return build_csharp_worker(worker, root, relative, original, cwd);
+    }
+    let first = relative.split('/').next().unwrap_or_default();
     link_children(worker, root, &[first])?;
     overlay(worker, root, relative, original)?;
     copies
         .iter()
         .try_for_each(|copy| copy_importer(worker, root, copy))
+}
+
+/// Whether `name` has this file extension, as in `has_extension(name, "csproj")`.
+fn has_extension(name: &OsStr, extension: &str) -> bool {
+    Path::new(name).extension().and_then(OsStr::to_str) == Some(extension)
+}
+
+/// Whether `name` is one of the root MSBuild and NuGet files, in any letter case (MU-44).
+fn is_root_msbuild_name(name: &OsStr) -> bool {
+    CSHARP_ROOT_FILES.iter().any(|known| {
+        name.to_str()
+            .is_some_and(|text| text.eq_ignore_ascii_case(known))
+    })
+}
+
+/// Whether the search enters a directory: it skips SKIP_DIRS, `bin`, and `obj` (MU-44).
+fn keep_project_dir(name: &OsStr) -> bool {
+    !SKIP_DIRS
+        .iter()
+        .chain(CSHARP_OUTPUTS)
+        .any(|known| OsStr::new(known) == name)
+}
+
+/// The folders at `root` and below that hold a `*.csproj` file, as posix paths relative to the root.
+/// The empty path names the root. The search skips SKIP_DIRS, `bin`, and `obj` (MU-44).
+fn project_folders(root: &Path) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(dir) = pending.pop() {
+        let real = root.join(&dir);
+        if holds_extension(&real, &["csproj"]) {
+            found.insert(posix(&dir));
+        }
+        let Ok(entries) = fs::read_dir(&real) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if keep_project_dir(&name) && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(dir.join(name));
+            }
+        }
+    }
+    found
+}
+
+/// Removes the links to the root MSBuild and NuGet files of a C# worker, so MSBuild and NuGet walk
+/// up to the originals (MU-44).
+fn remove_csharp_root_files(worker: &Path, root: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(root)? {
+        let name = entry?.file_name();
+        if is_root_msbuild_name(&name) {
+            let link = worker.join(&name);
+            if link.is_symlink() {
+                fs::remove_file(&link)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Makes `relative` a real folder in the worker, with a real folder for each parent (MU-44).
+fn make_real(worker: &Path, root: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let mut real = root.to_path_buf();
+    let mut current = worker.to_path_buf();
+    for segment in relative.components() {
+        real.push(segment);
+        current.push(segment);
+        prepare_dir(&current, &real)?;
+    }
+    Ok(current)
+}
+
+/// The folder where the test command runs, as a posix path below the root, when it lies inside the
+/// root. The empty path names the root (MU-44).
+fn command_folder(root: &Path, cwd: &Path) -> Option<String> {
+    let root = root.canonicalize().ok()?;
+    let cwd = cwd.canonicalize().ok()?;
+    cwd.strip_prefix(&root).ok().map(posix)
+}
+
+/// The folder of a posix file path, as a posix path. The empty path names the root.
+fn parent_dir(relative: &str) -> String {
+    Path::new(relative).parent().map(posix).unwrap_or_default()
+}
+
+/// Makes `relative` a real folder in the worker. A project folder gets an empty real `bin` and `obj`
+/// (MU-44). The root and the folder of the test command drop their link to `TestResults`.
+fn prepare_csharp_folder(
+    worker: &Path,
+    root: &Path,
+    relative: &str,
+    project: bool,
+    solution: bool,
+) -> io::Result<()> {
+    let dir = make_real(worker, root, Path::new(relative))?;
+    if project {
+        for name in CSHARP_OUTPUTS {
+            let path = dir.join(*name);
+            if path.is_symlink() {
+                fs::remove_file(&path)?;
+            }
+            fs::create_dir_all(&path)?;
+        }
+    }
+    if solution {
+        let results = dir.join("TestResults");
+        if results.is_symlink() {
+            fs::remove_file(&results)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the C# files of one real folder: the project files of a project folder, the solution files
+/// of the root and of the test-command folder, and the MSBuild and NuGet files of a folder below the
+/// root (MU-44).
+fn copy_csharp_files(
+    worker: &Path,
+    root: &Path,
+    relative: &str,
+    project: bool,
+    solution: bool,
+) -> io::Result<()> {
+    let nested = !relative.is_empty();
+    for entry in fs::read_dir(root.join(relative))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let copy = (project && has_extension(&name, "csproj"))
+            || (solution && (has_extension(&name, "sln") || has_extension(&name, "slnx")))
+            || (nested && is_root_msbuild_name(&name));
+        if copy {
+            copy_importer(worker, root, &posix(&Path::new(relative).join(&name)))?;
+        }
+    }
+    Ok(())
+}
+
+/// Builds a worker of a C# file (MU-44). The root and each folder that holds a `*.csproj` file are
+/// real, and each project folder builds into its own `bin` and `obj`. The root MSBuild and NuGet
+/// files stay out of the worker, so MSBuild and NuGet walk up to the originals.
+fn build_csharp_worker(
+    worker: &Path,
+    root: &Path,
+    relative: &str,
+    original: &[u8],
+    cwd: &Path,
+) -> io::Result<()> {
+    let first = relative.split('/').next().unwrap_or_default();
+    let projects = project_folders(root);
+    let command = command_folder(root, cwd);
+    link_children(worker, root, &[first])?;
+    remove_csharp_root_files(worker, root)?;
+    overlay(worker, root, relative, original)?;
+    let mut folders = projects.clone();
+    if let Some(folder) = &command {
+        folders.insert(folder.clone());
+    }
+    folders.insert(parent_dir(relative));
+    for folder in folders.clone() {
+        for ancestor in Path::new(&folder).ancestors() {
+            folders.insert(posix(ancestor));
+        }
+    }
+    for folder in &folders {
+        let project = projects.contains(folder);
+        let solution = folder.is_empty() || command.as_deref() == Some(folder.as_str());
+        prepare_csharp_folder(worker, root, folder, project, solution)?;
+        copy_csharp_files(worker, root, folder, project, solution)?;
+    }
+    Ok(())
 }
 
 /// The names of the JavaScript and TypeScript files that lie directly in `dir`. A link is not a
@@ -520,12 +729,13 @@ pub fn create_workers(
     relative: &str,
     original: &[u8],
     count: usize,
+    cwd: &Path,
 ) -> io::Result<Vec<PathBuf>> {
     let copies = copied_files(root, relative)?;
     (0..count)
         .map(|index| -> io::Result<PathBuf> {
             let worker = base.join(format!("worker-{index}"));
-            build_worker(&worker, root, relative, original, &copies)?;
+            build_worker(&worker, root, relative, original, &copies, cwd)?;
             Ok(worker)
         })
         .collect()
@@ -869,10 +1079,13 @@ pub fn run_mutants(
     }
     let text =
         str::from_utf8(original).unwrap_or_else(|error| panic!("{file_key} is not UTF-8: {error}"));
-    let run = RunDir(or_fail(new_run_dir(root), "run directory"));
     let relative = or_fail(relative_key(root, source), "source path");
+    let run = RunDir(or_fail(
+        new_run_dir(&run_dir_parent(root, &relative)),
+        "run directory",
+    ));
     let directories = or_fail(
-        create_workers(&run.0, root, &relative, original, count),
+        create_workers(&run.0, root, &relative, original, count, spec.cwd),
         "worker overlays",
     );
     for directory in &directories {
@@ -1028,8 +1241,8 @@ mod tests {
         put(root, "pyproject.toml", "[project]\nname = 'demo'\n");
         let original = fs::read(root.join("src/demo.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let workers = create_workers(&base, root, "src/demo.py", &original, 2).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let workers = create_workers(&base, root, "src/demo.py", &original, 2, root).unwrap();
         assert_eq!(workers.len(), 2);
         for worker in &workers {
             let private = worker.join("src/demo.py");
@@ -1069,8 +1282,9 @@ mod tests {
         put(root, "setup.py", "print('real')\n");
         let original = fs::read(root.join("setup.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "setup.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "setup.py", &original, 1, root).unwrap()[0].clone();
         let copied = worker.join("Cargo.toml");
         assert!(copied.is_file() && !copied.is_symlink());
         assert_eq!(fs::read_to_string(copied).unwrap(), "[package]\n");
@@ -1122,8 +1336,9 @@ mod tests {
         .collect();
         assert_eq!(importers_of(root, "src/find.mjs").unwrap(), expected);
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/find.mjs", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/find.mjs", &original, 1, root).unwrap()[0].clone();
         for relative in expected {
             let copied = worker.join(&relative);
             assert!(copied.is_file() && !copied.is_symlink(), "{relative}");
@@ -1167,8 +1382,8 @@ mod tests {
     #[test]
     fn mu_17_run_dirs_are_unique_and_live_under_target() {
         let dir = tempfile::tempdir().unwrap();
-        let first = new_run_dir(dir.path()).unwrap();
-        let second = new_run_dir(dir.path()).unwrap();
+        let first = new_run_dir(&dir.path().join("target/mutation-workers")).unwrap();
+        let second = new_run_dir(&dir.path().join("target/mutation-workers")).unwrap();
         assert_ne!(first, second);
         assert_eq!(
             first.parent().unwrap(),
@@ -1439,7 +1654,9 @@ mod tests {
     #[test]
     fn mu_17_each_run_dir_in_one_root_gets_a_new_existing_name() {
         let dir = tempfile::tempdir().unwrap();
-        let runs: Vec<PathBuf> = (0..3).map(|_| new_run_dir(dir.path()).unwrap()).collect();
+        let runs: Vec<PathBuf> = (0..3)
+            .map(|_| new_run_dir(&dir.path().join("target/mutation-workers")).unwrap())
+            .collect();
         assert!(runs.iter().all(|run| run.is_dir()));
         let distinct: BTreeSet<&PathBuf> = runs.iter().collect();
         assert_eq!(distinct.len(), 3);
@@ -1540,8 +1757,8 @@ mod tests {
         let root = dir.path();
         put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
         let original = fs::read(root.join("src/demo.py")).unwrap();
-        let base = new_run_dir(root).unwrap();
-        let workers = create_workers(&base, root, "src/demo.py", &original, 2).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let workers = create_workers(&base, root, "src/demo.py", &original, 2, root).unwrap();
         let script = r#"case "$(basename "$PWD")" in worker-*) exit 1;; esac"#;
         let command = Command::Argv(vec!["sh".into(), "-c".into(), script.into()]);
 
@@ -1570,8 +1787,8 @@ mod tests {
         let original = fs::read(root.join("src/demo.py")).unwrap();
         let scratch = tempfile::tempdir().unwrap();
         let lock = scratch.path().join("lock");
-        let base = new_run_dir(root).unwrap();
-        let workers = create_workers(&base, root, "src/demo.py", &original, 2).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let workers = create_workers(&base, root, "src/demo.py", &original, 2, root).unwrap();
         let script = format!(
             "mkdir '{0}' 2>/dev/null || exit 1; sleep 1; rmdir '{0}'",
             lock.display()
@@ -1599,8 +1816,8 @@ mod tests {
         let root = dir.path();
         put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
         let original = fs::read(root.join("src/demo.py")).unwrap();
-        let base = new_run_dir(root).unwrap();
-        let workers = create_workers(&base, root, "src/demo.py", &original, 1).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let workers = create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap();
         let command = Command::Argv(vec!["sh".into(), "-c".into(), "exit 0".into()]);
 
         assert!(
@@ -1688,8 +1905,8 @@ mod tests {
         let root = dir.path();
         put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
         let original = fs::read(root.join("src/demo.py")).unwrap();
-        let base = new_run_dir(root).unwrap();
-        let workers = create_workers(&base, root, "src/demo.py", &original, 1).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let workers = create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap();
         let command = Command::Argv(vec!["sh".into(), "-c".into(), "exit 1".into()]);
 
         let failure = check_workers(
@@ -1717,8 +1934,9 @@ mod tests {
         put(root, "playwright-report/marker.txt", "keep");
         let original = fs::read(root.join("src/demo.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/demo.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap()[0].clone();
         for name in OUTPUT_DIRS {
             assert!(
                 worker.join(name).is_symlink(),
@@ -1754,9 +1972,10 @@ mod tests {
         put(root, "packages/app/src/test-results/marker.txt", "keep");
         let original = fs::read(root.join("packages/app/src/x.ts")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker =
-            create_workers(&base, root, "packages/app/src/x.ts", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker = create_workers(&base, root, "packages/app/src/x.ts", &original, 1, root)
+            .unwrap()[0]
+            .clone();
         assert!(worker.join("packages/app/test-results").is_symlink());
         drop_output_links(&worker, root, &root.join("packages/app")).unwrap();
         assert!(fs::symlink_metadata(worker.join("packages/app/test-results")).is_err());
@@ -1781,8 +2000,9 @@ mod tests {
             .unwrap();
         let original = fs::read(root.join("src/demo.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/demo.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap()[0].clone();
         drop_output_links(&worker, root, &root.join("other")).unwrap();
         assert!(
             fs::symlink_metadata(root.join("other/test-results"))
@@ -1809,8 +2029,9 @@ mod tests {
         put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
         let original = fs::read(root.join("src/demo.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/demo.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap()[0].clone();
         for relative in ["index.html", "pages/page.html"] {
             let copied = worker.join(relative);
             assert!(copied.is_file() && !copied.is_symlink(), "{relative}");
@@ -1870,8 +2091,9 @@ mod tests {
         .unwrap();
         let original = fs::read(root.join("src/demo.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/demo.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap()[0].clone();
         for relative in ["vite.config.ts", "playwright.config.mjs"] {
             let copied = worker.join(relative);
             assert!(copied.is_file() && !copied.is_symlink(), "{relative}");
@@ -1901,9 +2123,10 @@ mod tests {
         let original = fs::read(root.join("packages/app/src/x.ts")).unwrap();
         let cwd = root.join("packages/app");
 
-        let base = new_run_dir(root).unwrap();
-        let worker =
-            create_workers(&base, root, "packages/app/src/x.ts", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker = create_workers(&base, root, "packages/app/src/x.ts", &original, 1, root)
+            .unwrap()[0]
+            .clone();
         copy_command_modules(&worker, root, &cwd).unwrap();
         let copied = worker.join("packages/app/vite.config.ts");
         assert!(copied.is_file() && !copied.is_symlink());
@@ -1926,8 +2149,9 @@ mod tests {
         let original = fs::read(root.join("src/demo.py")).unwrap();
         let cwd = root.join("other");
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/demo.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap()[0].clone();
         copy_command_modules(&worker, root, &cwd).unwrap();
         assert!(worker.join("other").is_symlink());
         let config = root.join("other/vite.config.ts");
@@ -1957,8 +2181,9 @@ mod tests {
         put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
         let original = fs::read(root.join("src/demo.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/demo.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap()[0].clone();
         for relative in ["vite.config.ts", "scripts/entries.ts", "shared/paths.ts"] {
             assert_real_copy(&worker, root, relative);
         }
@@ -1983,8 +2208,9 @@ mod tests {
         put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
         let original = fs::read(root.join("src/demo.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/demo.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap()[0].clone();
         for relative in ["vite.config.ts", "lib/a.ts", "lib/b.ts"] {
             assert_real_copy(&worker, root, relative);
         }
@@ -2010,8 +2236,9 @@ mod tests {
         put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
         let original = fs::read(root.join("src/demo.py")).unwrap();
 
-        let base = new_run_dir(root).unwrap();
-        let worker = create_workers(&base, root, "src/demo.py", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/demo.py", &original, 1, root).unwrap()[0].clone();
         let config = worker.join("vite.config.ts");
         assert!(config.is_file() && !config.is_symlink());
         assert!(worker.join("node_modules").is_symlink());
@@ -2035,11 +2262,90 @@ mod tests {
         let original = fs::read(root.join("packages/app/src/x.ts")).unwrap();
         let cwd = root.join("packages/app");
 
-        let base = new_run_dir(root).unwrap();
-        let worker =
-            create_workers(&base, root, "packages/app/src/x.ts", &original, 1).unwrap()[0].clone();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker = create_workers(&base, root, "packages/app/src/x.ts", &original, 1, root)
+            .unwrap()[0]
+            .clone();
         copy_command_modules(&worker, root, &cwd).unwrap();
         assert_real_copy(&worker, root, "packages/app/helpers/h.ts");
         delete_tree(&base).unwrap();
+    }
+
+    // MU-43, MU-44: a run of a C# file creates its run folder below target/.csharp/mutation-workers,
+    // and a run of a Python file below target/mutation-workers. The test command prints its working
+    // directory, so the tree shows without reading a folder that the run removes again.
+    #[test]
+    fn mu_44_csharp_run_mutants_uses_the_dot_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let work = root.join("project");
+        put(
+            &work,
+            "src/Lib/Calc.cs",
+            "class Calc { bool F() { return true; } }\n",
+        );
+        put(&work, "src/Lib/Lib.csproj", "<Project/>\n");
+        put(&work, "Sol.sln", "solution\n");
+        put(&work, "src/app.py", "def f():\n    return True\n");
+        for (relative, original, mutant, wanted) in [
+            (
+                "src/Lib/Calc.cs",
+                "true",
+                "false",
+                "target/.csharp/mutation-workers/run-",
+            ),
+            (
+                "src/app.py",
+                "True",
+                "False",
+                "target/mutation-workers/run-",
+            ),
+        ] {
+            let text = fs::read_to_string(work.join(relative)).unwrap();
+            let start = text.find(original).unwrap();
+            let log = root.join(format!("{}.log", relative.replace('/', "_")));
+            let command = Command::Shell(format!("pwd >> {}", log.display()));
+            let site = Site {
+                file: relative.into(),
+                namespace: "demo".into(),
+                form_id: "defn/F".into(),
+                name: "F".into(),
+                line: 1,
+                start,
+                end: start + original.len(),
+                original: original.into(),
+                mutant: mutant.into(),
+                category: "boolean".into(),
+                mutation_id: "m1".into(),
+                anchor_line: 1,
+            };
+            let mut outcomes = BTreeMap::new();
+            let spec = RunSpec {
+                command: &command,
+                fast: None,
+                cwd: &work,
+                baseline: Baseline::Worker(10.0),
+                max_memory: None,
+            };
+            let failure = run_mutants(
+                &work,
+                &work.join(relative),
+                text.as_bytes(),
+                &[site],
+                1,
+                &CommandRunner::default(),
+                &spec,
+                relative,
+                &mut outcomes,
+            );
+            assert!(failure.is_none(), "{relative}");
+            assert_eq!(outcomes.get("m1"), Some(&Status::Survived), "{relative}");
+            let seen = fs::read_to_string(&log).unwrap();
+            assert!(
+                seen.lines().all(|line| line.contains(wanted)),
+                "{relative}: {seen}"
+            );
+            assert!(!seen.is_empty(), "{relative}");
+        }
     }
 }
