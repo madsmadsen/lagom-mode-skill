@@ -1188,3 +1188,18 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
   `pid.txt` is the own process id. `mu_45_csharp_unreadable_snapshot_file_skips_without_deleting_it`
   makes `packages.lock.json` unreadable: no command runs, the warning names the file, and the file
   stays. `cargo test -- mu_45_csharp` passes 65 cases.
+
+## 2026-12-11: round 5 fixes for the C# coverage run (MU-45)
+
+- Why: F19 of round 4 found that the crapper folder check still called a `pid.txt` of the running
+  process a live crapper run. After a killed crapper run left that process id, every later mutator
+  run deleted its own claim, warned about itself, and scored the C# coverage of the unit at 0%. F18
+  found that MU-45 rule 6 and the README did not state the unreadable snapshot file and its warning.
+- What: `live_other` holds the rule of the own folder and of the crapper folder in one place: a
+  process id counts as a live other run only when it is not this process. `claim_install` and
+  `recover_with` call it, and `left_by_live_run` is gone. MU-45 rule 6 states the unreadable file
+  case and its warning, and rule 8 states that a `pid.txt` of the running process counts as dead.
+  The README names the warning and the crapper rule.
+- Proof: `mu_45_csharp_install_ignores_a_crapper_folder_of_its_own_process` gives a crapper folder a
+  `pid.txt` of the own process id: the install runs its add, and no warning names a crapper run.
+  `cargo test -- mu_45_csharp` passes 66 cases.
