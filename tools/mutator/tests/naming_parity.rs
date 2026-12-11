@@ -10,7 +10,8 @@
 //! `expected.txt` holds one block for each source in `tests/naming/sources/`. The rows of a block are
 //! the entries that the crapper scanner gives for that source: name, namespace, first line, and last
 //! line. CR-8 gives the names and namespaces of the entries, CR-22 the route labels of Python, CR-28 to
-//! CR-33 the nested entries of the six languages, and CR-34 the hidden forms of Clojure. The sources are
+//! CR-33 the nested entries of the six languages, and CR-34 the hidden forms of Clojure. A case with a
+//! `.cs` path uses the C# scanner of CR-40 and CR-41. The sources are
 //! the fixtures of CR-28 to CR-33, the sources of the unit tests of the crapper language readers, and
 //! cases for repeated names, route labels, anonymous callbacks, trait impls, local and anonymous Java
 //! classes, Go methods, top-level names that a nested name would take, hidden forms, and test code in a
@@ -70,6 +71,7 @@ fn language_of(path: &str) -> Language {
         "go" => Language::Go,
         "java" => Language::Java,
         "clj" | "cljs" | "cljc" => Language::Clojure,
+        "cs" => Language::CSharp,
         _ => Language::TypeScript,
     }
 }
