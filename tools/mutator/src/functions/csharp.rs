@@ -7,10 +7,11 @@
 //! (`get_X`, `set_X`, `init_X`, `add_X`, `remove_X`, or `Item` for an indexer) are entries. So are
 //! an expression-bodied property or indexer and a field that holds a lambda or an anonymous method.
 //! In top-level statements, a local function and a bound lambda are entries in the namespace
-//! `Program`. Inside an entry, a local function and a bound lambda are entries of their own, named
-//! after the enclosing types and entries, for example `Board..ctor.Check`. The namespace of a
-//! member is the declared namespace plus the type names, for example `Ns.Outer.Inner`. A route
-//! lambda is an entry named like `GET /users` (MU-31, MU-33).
+//! `Program`. Inside an entry, a local function and a bound lambda are entries of their own when
+//! the enclosing types and entries name them, for example `Board..ctor.Check`. A bound lambda that
+//! no enclosing name names, for example in a route callback at the top level, makes no entry. The
+//! namespace of a member is the declared namespace plus the type names, for example `Ns.Outer.Inner`.
+//! A route lambda is an entry named like `GET /users` (MU-31, MU-33).
 
 use std::collections::HashSet;
 
@@ -433,7 +434,7 @@ fn append_bound_lambda(found: &mut Found, used: &mut HashSet<String>, data: &[u8
         let namespace = declared_namespace(data, node).unwrap_or_default();
         let claimed = claim(used, base);
         push_entry(found, node, &claimed, &namespace);
-    } else if inside_global_statement(node) {
+    } else if !inside_entry(data, node) && inside_global_statement(node) {
         push_entry(found, node, &name, "Program");
     }
 }

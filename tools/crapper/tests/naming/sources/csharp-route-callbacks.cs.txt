@@ -1,0 +1,12 @@
+app.MapGet("/users", () =>
+{
+    Func<int, int> f = x => x + 1;
+    return f(0);
+});
+
+app.MapPost("/items", () =>
+{
+    int Next(int x) => x + 1;
+    Func<int, int> g = y => Next(y);
+    return g(0);
+});
