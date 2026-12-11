@@ -14,6 +14,7 @@ pub enum Language {
     TypeScript,
     Rust,
     Python,
+    CSharp,
 }
 
 impl Language {
@@ -26,6 +27,7 @@ impl Language {
             Language::TypeScript => "typescript",
             Language::Rust => "rust",
             Language::Python => "python",
+            Language::CSharp => "csharp",
         }
     }
 }
@@ -271,5 +273,6 @@ mod tests {
         assert_eq!(Language::TypeScript.name(), "typescript");
         assert_eq!(Language::Rust.name(), "rust");
         assert_eq!(Language::Python.name(), "python");
+        assert_eq!(Language::CSharp.name(), "csharp");
     }
 }

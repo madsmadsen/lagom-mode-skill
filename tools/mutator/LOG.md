@@ -679,3 +679,17 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - I ran the same probe on an equivalent two-crate workspace under `/tmp/mt-probe-ws`. Crate `a` has `x > y`, crate `b` depends on `a` and its test fails when `a` holds the `>=` mutant. Call 1 mutated `a/src/lib.rs` line 2 with `CARGO_TARGET_DIR=/tmp/mt-probe`. A clean `cargo test -p b` on the kept folder then failed at `tests/check.rs:6` on `assert!(!b::call(2, 2))`, which only the mutant build of `a` explains. `touch a/src/lib.rs` made cargo rebuild `a`, and the same test passed.
 - Result: a kept target folder reuses a mutant build of a crate from an earlier call. The rules of MU-40 (a kept folder for each worker, a lock, and a delete when `Cargo.lock` changes) do not prevent it, so R34 forbids starting MU-40. I asked the user how W1 should continue.
 - The dryer gate found one candidate pair: the two new test files held the same `logged` helper, score 1.00. I moved that helper to `tests/common/mod.rs`, and `dryer --threshold 0.8` then found no candidate.
+
+## 2026-12-11: C# files, entries, and privacy (MU-41, P0)
+
+- P0: changed non-goal 1 of `docs/prd/mutator.md` to name C# and the C# mutation rules of MU-42, and to list MU-41 to MU-45 with the other exceptions. Why: Mads Madsen approved the change (Q0), and the other three plans name C# in their own PRDs.
+- Read the merged crapper code `tools/crapper/src/languages/csharp.rs` (CR-40, CR-41) and `tools/crapper/src/discover.rs` (C1 item 3). Why: section "Crapper source" of the plan makes the merged files the source of the C# behavior.
+- Wrote `tests/mu41_csharp.rs` first, with the 11 tests of AC-39. They failed on the missing arm of `Language` and on the missing C# reader. Added the unit test `mu_41_csharp_own_name_keeps_operator_and_nested_names` to `src/bind.rs` with the values of EVIDENCE section 47.
+- Added `tree-sitter-c-sharp = "0.24.0"` and `Language::CSharp` with the name `csharp`. The lock file came from the offline build, because the cargo cache holds the crate (EVIDENCE section 48).
+- Copied the entries, namespaces, lines, nested entries, and route labels of the crapper C# scanner into `src/functions/csharp.rs` without its complexity, because the port compares no complexity (MU-33). A route entry has an empty declared identifier (MU-34).
+- Discovery: `.cs` maps to C#, a C# test file is skipped (D10), and a C# file below `obj` is left out of the walk and of `--changed` (D14). `obj` does not join the skip list, so another language below `obj` stays.
+- Privacy: the C# arm of `is_private` reads the word `private` in the header and no name.
+- Help: the language list and the coverage table name C#, and so does the doc comment of `src/lib.rs`. The two help runs of `parity/coverage.toml` name the fixes `help-short-names-csharp` and `help-long-names-csharp`.
+- PRD: MU-41 and AC-39, the C# sentences of MU-5, MU-6, MU-8, goal 2, MU-32 rule 7, MU-33 rule 9, and MU-34 rule 6. Added the entries `csharp-language`, `help-short-names-csharp`, and `help-long-names-csharp` to `parity/fixes.toml` without approval, and README entry 19.
+- Named the C# test command and the C# coverage arm as plain compile arms. MU-43 and MU-45 give them their real rules.
+- Tests: `cargo test csharp` and the bind unit test pass.

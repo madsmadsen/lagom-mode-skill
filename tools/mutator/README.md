@@ -1,6 +1,6 @@
 # mutator
 
-Mutation testing for Clojure, Java, Go, TypeScript (and JavaScript), Rust, and Python. This is a Rust
+Mutation testing for Clojure, Java, Go, TypeScript (and JavaScript), Rust, Python, and C#. This is a Rust
 port of [mutator](https://github.com/unclebob/mutator) by Robert C. Martin. It needs no Python and no
 `crapper` checkout. It writes the same `.metrics/mutate/<namespace>.edn` snapshots that
 [uml-viewer](https://github.com/unclebob/uml-viewer) reads.
@@ -179,6 +179,14 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    worker. Each mutant runs the fast command first: a non-zero exit, a timeout after the second run,
    or a memory kill counts as killed. When the fast command passes, the full command decides. The
    mutant timeout comes from the full baseline only. The original rejects the option.
+
+19. `csharp-language` (MU-41). The port reads `.cs` files with the grammar `tree-sitter-c-sharp`
+   0.24.0. It gives each entry, namespace, and line as `crapper` gives them, so a constructor is
+   `.ctor`, a nested local function in a constructor is `Board..ctor.Check`, and an operator is
+   `operator +`. A `.cs` file below a folder named `obj` is left out. A `.cs` file whose name ends
+   in `Tests.cs` or `Test.cs`, or that lies below a `*.Tests` or `*.Test` folder, is a test file.
+   An entry is private when its header holds the word `private`. The help text names C# in its
+   language lists and its coverage table. The original reads no C# file.
 
 ## Coverage installs and the network
 

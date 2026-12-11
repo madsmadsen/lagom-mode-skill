@@ -49,6 +49,7 @@ const EXTENSIONS: &[(&str, Language)] = &[
     ("cjs", Language::TypeScript),
     ("rs", Language::Rust),
     ("py", Language::Python),
+    ("cs", Language::CSharp),
 ];
 
 const TEST_SUFFIXES: &[&str] = &[
@@ -87,12 +88,41 @@ pub fn language_of(path: &Path) -> Option<Language> {
         .map(|(_, language)| *language)
 }
 
-/// True when the file name or any path part marks the file as a test.
+/// True when the file name or any path part marks the file as a test. A `.cs` file is a test
+/// file when its name ends in `Tests.cs` or `Test.cs`, or when a path part ends in `.Tests` or
+/// `.Test` (D10). No other language reads the C# rule.
 pub fn is_test_file(path: &Path) -> bool {
     is_test_name(&name_of(path))
         || path
             .iter()
             .any(|part| part.to_str().is_some_and(|text| TEST_DIRS.contains(&text)))
+        || is_csharp_test_file(path)
+}
+
+fn is_csharp_test_file(path: &Path) -> bool {
+    if language_of(path) != Some(Language::CSharp) {
+        return false;
+    }
+    let name = name_of(path);
+    if name.ends_with("Tests.cs") || name.ends_with("Test.cs") {
+        return true;
+    }
+    path.iter().any(|part| {
+        part.to_str()
+            .is_some_and(|text| text.ends_with(".Tests") || text.ends_with(".Test"))
+    })
+}
+
+/// True when a folder named `obj` stands between `root` and the file `path`. The build writes
+/// generated `.cs` files there, so a C# file below such a folder is left out (D14).
+pub fn below_obj(path: &Path, root: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
+        relative
+            .iter()
+            .rev()
+            .skip(1)
+            .any(|part| part.to_str().is_some_and(|name| name == "obj"))
+    })
 }
 
 /// Walks each root, keeping source files that are not tests; sorted, canonical, deduplicated.
@@ -142,36 +172,50 @@ fn walk(root: &Path) -> Vec<PathBuf> {
         return vec![root.to_path_buf()];
     }
     let mut found = Vec::new();
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        visit_dir(&dir, &mut pending, &mut found);
+    let mut pending = vec![(root.to_path_buf(), false)];
+    while let Some((dir, below_obj)) = pending.pop() {
+        visit_dir(&dir, below_obj, &mut pending, &mut found);
     }
     found
 }
 
-fn visit_dir(dir: &Path, pending: &mut Vec<PathBuf>, found: &mut Vec<PathBuf>) {
+fn visit_dir(
+    dir: &Path,
+    below_obj: bool,
+    pending: &mut Vec<(PathBuf, bool)>,
+    found: &mut Vec<PathBuf>,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            push_subdir(&entry, path, pending);
+            push_subdir(&entry, path, below_obj, pending);
         } else {
-            keep_source(path, found);
+            keep_source(path, found, below_obj);
         }
     }
 }
 
 // Symlinked directories are classified as directories but never entered, as os.walk does.
-fn push_subdir(entry: &DirEntry, path: PathBuf, pending: &mut Vec<PathBuf>) {
+fn push_subdir(
+    entry: &DirEntry,
+    path: PathBuf,
+    below_obj: bool,
+    pending: &mut Vec<(PathBuf, bool)>,
+) {
     let real_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
     if real_dir && !is_skipped_dir(&entry.file_name()) {
-        pending.push(path);
+        let child_obj = below_obj || entry.file_name().to_str().is_some_and(|name| name == "obj");
+        pending.push((path, child_obj));
     }
 }
 
-fn keep_source(path: PathBuf, found: &mut Vec<PathBuf>) {
+fn keep_source(path: PathBuf, found: &mut Vec<PathBuf>, below_obj: bool) {
+    if language_of(&path) == Some(Language::CSharp) && below_obj {
+        return;
+    }
     if language_of(&path).is_some() && !is_test_file(&path) {
         found.push(path);
     }

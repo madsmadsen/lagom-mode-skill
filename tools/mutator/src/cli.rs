@@ -11,7 +11,8 @@ use crate::bind::splitlines;
 use crate::cover_run;
 use crate::coverage::{ReportType, covered_lines, covered_lines_named, report_paths};
 use crate::discover::{
-    SKIP_DIRS, TEST_DIRS, is_test_file, iter_source_files, language_of, skipped_directory_text,
+    SKIP_DIRS, TEST_DIRS, below_obj, is_test_file, iter_source_files, language_of,
+    skipped_directory_text,
 };
 use crate::engine::{Baselines, MutateOptions, mutate_file, restore_backups, scan_file};
 use crate::fs_util::resolve;
@@ -24,7 +25,7 @@ const COVERAGE_COMMAND_FAILED_CODE: i32 = 4;
 const HELP_TEMPLATE: &str = r#"Usage: mutator [options] [path-or-filter ...]
 
 Discover mutation sites in Clojure, Java, Go, TypeScript, JavaScript, Rust,
-and Python, run the project's tests against each one, and write
+Python, and C#, run the project's tests against each one, and write
 `.metrics/mutate` for uml-viewer. Namespaces and function names are the ones
 crapper writes into `.metrics/crap.edn`.
 
@@ -114,6 +115,7 @@ Coverage, when it is produced, uses the same commands as crapper:
   TypeScript   npm run coverage, Vitest, or c8
   Rust         cargo llvm-cov or cargo tarpaulin
   Python       coverage.py LCOV
+  C#           dotnet test with the coverlet collector
 
 A site on a line the report does not mark as hit is uncovered and is not run.
 "#;
@@ -571,12 +573,18 @@ fn is_source(path: &Path) -> bool {
     language_of(path).is_some() && !is_test_file(path)
 }
 
+/// A changed C# file below a folder named `obj` is left out, as the walk leaves it out (D14).
+fn below_obj_csharp(path: &Path, root: &Path) -> bool {
+    language_of(path) == Some(Language::CSharp) && below_obj(path, root)
+}
+
 fn changed_sources(root: &Path) -> Result<Vec<PathBuf>, GitStatusError> {
     let skip: HashSet<&str> = SKIP_DIRS.iter().chain(TEST_DIRS.iter()).copied().collect();
     let root_resolved = resolve(root);
     Ok(changed_files(root)?
         .into_iter()
         .filter(|path| !in_skipped_dir(path, &root_resolved, &skip) && is_source(path))
+        .filter(|path| !below_obj_csharp(path, &root_resolved))
         .collect())
 }
 

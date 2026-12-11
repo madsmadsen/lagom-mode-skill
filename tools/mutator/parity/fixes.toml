@@ -302,3 +302,42 @@ fixture = "tests/mu39_fast_test_command.rs"
 test = "tests/mu39_fast_test_command.rs::mu_39_ac_38_one_worker_runs_the_full_baseline_then_the_fast_one"
 changes_snapshot_keys_or_shape = false
 approved = false
+
+[[fix]]
+id = "csharp-language"
+requirement = "MU-41"
+description = """The original reads the six languages of its README and has no C# scanner. The port reads
+`.cs` files with the grammar `tree-sitter-c-sharp` 0.24.0, and it names each entry, namespace, and line
+as the crapper scanner does (CR-40, CR-41, MU-33). A `.cs` file below a folder named `obj` is left out
+(D14). A `.cs` file whose name ends in `Tests.cs` or `Test.cs`, or that lies below a `*.Tests` or
+`*.Test` folder, is a test file (D10). An entry is private when its header holds the word `private`
+(MU-41). The help text names C#."""
+changed_behavior = "A `.cs` file is a source file. Its entries have the names, namespaces, and lines of the crapper scanner. A C# test file is skipped, a C# file below `obj` is left out, a private entry gives the form id `defn-`, and `--help` names C#."
+fixture = "tests/mu41_csharp.rs (project built inline)"
+test = "tests/mu41_csharp.rs::mu_41_csharp_files_are_found"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "help-short-names-csharp"
+requirement = "MU-41"
+description = """The short help text of the original names its six languages. The port reads C# too, so the
+port adds C# to the language list of `-h` and the C# row of the coverage table. The parity run
+`flag-help-short` compares the two texts and names this difference."""
+changed_behavior = "The short help text names C# in the language list and the coverage table."
+fixture = "tests/mu41_csharp.rs (project built inline)"
+test = "tests/mu41_csharp.rs::mu_41_csharp_help_names_the_language"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "help-long-names-csharp"
+requirement = "MU-41"
+description = """The long help text of the original names its six languages. The port reads C# too, so the
+port adds C# to the language list of `--help` and the C# row of the coverage table. The parity run
+`flag-help-long` compares the two texts and names this difference."""
+changed_behavior = "The long help text names C# in the language list and the coverage table."
+fixture = "tests/mu41_csharp.rs (project built inline)"
+test = "tests/mu41_csharp.rs::mu_41_csharp_help_names_the_language"
+changes_snapshot_keys_or_shape = false
+approved = false

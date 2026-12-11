@@ -372,6 +372,8 @@ fn cover_language(language: Language, root: &Path, files: &[PathBuf]) {
         Language::TypeScript => cover_typescript(root, files),
         Language::Python => cover_python(root, files),
         Language::Rust => cover_rust(root, files),
+        // MU-45 gives C# its coverlet run; until then a C# file has no coverage report.
+        Language::CSharp => {}
     }
 }
 

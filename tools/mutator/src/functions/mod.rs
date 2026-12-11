@@ -3,6 +3,7 @@
 //! Port of crapper languages/__init__.py.
 
 pub mod clojure;
+pub mod csharp;
 pub mod golang;
 pub mod java;
 pub mod python;
@@ -31,6 +32,7 @@ pub fn functions_in_file(
         Language::TypeScript => typescript::functions_in_source(source, path, root),
         Language::Rust => rust::functions_in_source(source, path, root),
         Language::Python => python::functions_in_source(source, path, root),
+        Language::CSharp => csharp::functions_in_source(source, path, root),
     }
 }
 
