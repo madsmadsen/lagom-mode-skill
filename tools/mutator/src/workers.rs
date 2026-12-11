@@ -583,9 +583,16 @@ fn prepare_csharp_folder(
     Ok(())
 }
 
-/// Copies the C# files of one real folder: the project files of a project folder, the solution files
-/// of the root and of the test-command folder, and the MSBuild and NuGet files of a folder below the
-/// root (MU-44).
+/// Whether a C# worker copies `name` from a real folder: the project files of a project folder, the
+/// solution files of the root and of the test-command folder, and the MSBuild and NuGet files of a
+/// folder below the root (MU-44).
+fn copies_csharp_file(name: &OsStr, project: bool, solution: bool, nested: bool) -> bool {
+    (project && has_extension(name, "csproj"))
+        || (solution && (has_extension(name, "sln") || has_extension(name, "slnx")))
+        || (nested && is_root_msbuild_name(name))
+}
+
+/// Copies the C# files of one real folder (MU-44).
 fn copy_csharp_files(
     worker: &Path,
     root: &Path,
@@ -600,14 +607,31 @@ fn copy_csharp_files(
         if !entry.file_type()?.is_file() {
             continue;
         }
-        let copy = (project && has_extension(&name, "csproj"))
-            || (solution && (has_extension(&name, "sln") || has_extension(&name, "slnx")))
-            || (nested && is_root_msbuild_name(&name));
-        if copy {
+        if copies_csharp_file(&name, project, solution, nested) {
             copy_importer(worker, root, &posix(&Path::new(relative).join(&name)))?;
         }
     }
     Ok(())
+}
+
+/// The real folders of a C# worker: each project folder, the test-command folder, the folder of the
+/// mutated file, and each parent of those. The empty path names the root (MU-44).
+fn csharp_folders(
+    relative: &str,
+    projects: &BTreeSet<String>,
+    command: Option<&str>,
+) -> BTreeSet<String> {
+    let mut folders = projects.clone();
+    if let Some(folder) = command {
+        folders.insert(folder.to_string());
+    }
+    folders.insert(parent_dir(relative));
+    for folder in folders.clone() {
+        for ancestor in Path::new(&folder).ancestors() {
+            folders.insert(posix(ancestor));
+        }
+    }
+    folders
 }
 
 /// Builds a worker of a C# file (MU-44). The root and each folder that holds a `*.csproj` file are
@@ -626,21 +650,11 @@ fn build_csharp_worker(
     link_children(worker, root, &[first])?;
     remove_csharp_root_files(worker, root)?;
     overlay(worker, root, relative, original)?;
-    let mut folders = projects.clone();
-    if let Some(folder) = &command {
-        folders.insert(folder.clone());
-    }
-    folders.insert(parent_dir(relative));
-    for folder in folders.clone() {
-        for ancestor in Path::new(&folder).ancestors() {
-            folders.insert(posix(ancestor));
-        }
-    }
-    for folder in &folders {
-        let project = projects.contains(folder);
+    for folder in csharp_folders(relative, &projects, command.as_deref()) {
+        let project = projects.contains(&folder);
         let solution = folder.is_empty() || command.as_deref() == Some(folder.as_str());
-        prepare_csharp_folder(worker, root, folder, project, solution)?;
-        copy_csharp_files(worker, root, folder, project, solution)?;
+        prepare_csharp_folder(worker, root, &folder, project, solution)?;
+        copy_csharp_files(worker, root, &folder, project, solution)?;
     }
     Ok(())
 }
