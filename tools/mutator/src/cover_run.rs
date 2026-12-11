@@ -2101,6 +2101,31 @@ mod tests {
         assert!(!dir.path().join("target").exists());
     }
 
+    // MU-41: the C# arm of cover_language skips, as each other arm does, so no tool runs. The
+    // loop keeps each arm of the match covered, the C# arm included.
+    #[test]
+    fn mu_41_csharp_cover_language_skips_a_csharp_unit() {
+        let dir = tempdir().unwrap();
+        let all = [
+            Language::Clojure,
+            Language::Java,
+            Language::Go,
+            Language::TypeScript,
+            Language::Python,
+            Language::Rust,
+            Language::CSharp,
+        ];
+        for language in all {
+            cover_language(language, dir.path(), &[]);
+        }
+        cover_language(
+            Language::CSharp,
+            dir.path(),
+            &[dir.path().join("src/Board.cs")],
+        );
+        assert!(!dir.path().join("target").exists());
+    }
+
     // MU-11: a TypeScript package with no test script plans only a notice, so no tool runs.
     #[test]
     fn mu_11_cover_typescript_skips_package_without_test_script() {

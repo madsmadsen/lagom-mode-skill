@@ -704,3 +704,10 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 
 - Added `mu_33_ac_31_csharp_names_the_same_functions_as_crapper` to `tests/naming_parity.rs`. It calls `check(Language::CSharp)`, so each C# source of the corpus must give the name, namespace, first line, and last line of each row of the crapper scanner, in the same order. The first run passed, because `src/functions/csharp.rs` copies the scanner and M2a maps `.cs` in the test.
 - Checks: `cargo test --test naming_parity` passed (9 tests).
+
+## 2026-12-11: the C# arms of the legacy functions are covered (MU-41, AC-39)
+
+- The item gate failed run 1 (`crapper` on `src/bind.rs`, CRAP 16.0), run 3 (`crapper` on `src/cover_run.rs`, CRAP 72.0), and run 5 (`crapper` on `src/functions/csharp.rs`, CRAP 30.0). The work item test command runs only the tests whose names hold `mu_41_csharp` or `mu_33_ac_31_csharp`, so the C# arm of `is_private` and of `cover_language` had no coverage, and the C# reader had two functions that no test reached.
+- Added the tests `mu_41_csharp_privacy_rule_reads_each_language` (each arm of `is_private`, with the C# arm on the header word `private`), `mu_41_csharp_cover_language_skips_a_csharp_unit` (each arm of `cover_language`, C# included, with no tool run), `mu_41_csharp_interpolated_route_path_is_the_label` (an interpolated route path and a local function in a route callback), and `mu_41_csharp_lambda_in_a_method_is_not_a_route` (a bound lambda that is no route callback, and the local function inside it).
+- Why this shape: the tests pin the behavior that the arms give, and each one runs under the filter of the work item. The item gate rule that a legacy function must not get worse than its base cannot pass on coverage alone when the item test command is narrow.
+- Tests: `cargo test --lib mu_41_csharp`.
