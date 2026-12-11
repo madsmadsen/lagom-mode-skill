@@ -1230,3 +1230,13 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
   still shows the stdout and snapshot differences, and `csharp-mutation-rules` stays `approved = false`.
 - Proof: on a scratch copy with the entry approved, the entry prints `DIFF-ALLOWED`. On the real
   file it prints `FAIL` for the stdout and snapshot differences only, with no git status line.
+
+## 2026-12-11: Mads Madsen approves three C# fixes (MU-41, MU-42, MU-PB-6)
+
+- Why: Mads Madsen approved `help-short-names-csharp`, `help-long-names-csharp`, and
+  `csharp-mutation-rules` in this session (AGENTS.md, "Parity with the original", rule 3).
+- What: the three entries in `parity/fixes.toml` have `approved = true`. The pinned set of
+  `parity/test_status.py` names them.
+- Proof: a parity run against the original gives 36 PASS and 5 DIFF-ALLOWED, and
+  `fix-csharp-mutation-rules` is DIFF-ALLOWED. `flag-help-short` and `flag-help-long` stay FAIL
+  because they also name `sole-worker-baseline` and `fast-test-command`, which are not approved.
