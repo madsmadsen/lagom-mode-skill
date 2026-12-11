@@ -693,3 +693,9 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - PRD: MU-41 and AC-39, the C# sentences of MU-5, MU-6, MU-8, goal 2, MU-32 rule 7, MU-33 rule 9, and MU-34 rule 6. Added the entries `csharp-language`, `help-short-names-csharp`, and `help-long-names-csharp` to `parity/fixes.toml` without approval, and README entry 19.
 - Named the C# test command and the C# coverage arm as plain compile arms. MU-43 and MU-45 give them their real rules.
 - Tests: `cargo test csharp` and the bind unit test pass.
+
+## 2026-12-11: C# cases in the naming corpus (MU-33, MU-41)
+
+- Copied the four C# sources and the regenerated `expected.txt` of `tools/crapper/tests/naming/` with `ci/naming-corpus.sh sync`. Why: crapper keeps the reference copy of the corpus, and Step M2b of `plans/csharp-mutator.md` carries both copies in one commit so that the copy-equality test of each crate passes.
+- The sources cover namespaces and nested types, accessors, a constructor with a nested local function (`Board..ctor.Check`), operators, field lambdas, top-level local functions and routes, `Use`, `MapGroup` paths, a repeated route label with `#2`, local functions, and bound lambdas.
+- Checks: `cargo test --test naming_parity` passed, and `bash ci/naming-corpus.sh check` reports that the two copies are the same.

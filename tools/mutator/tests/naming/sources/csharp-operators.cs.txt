@@ -1,0 +1,17 @@
+namespace Demo
+{
+    public class Board
+    {
+        private int _value;
+
+        public static Board operator +(Board a, Board b) => a;
+
+        public static Board operator checked -(Board a, Board b) => b;
+
+        public static implicit operator int(Board b) => 1;
+
+        ~Board()
+        {
+        }
+    }
+}

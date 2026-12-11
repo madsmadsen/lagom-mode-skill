@@ -1,0 +1,11 @@
+int Double(int x) => x + 1;
+
+var twice = (int x) => x + 1;
+
+app.MapGroup("/users").MapGet(() => "list");
+app.MapGroup("/users").MapGet(() => "again");
+app.MapPost("/items", () => "items");
+
+app.Use(async (context, next) => { await next(); });
+
+app.MapMethods("/many", new[] { "GET", "POST" }, () => "many");

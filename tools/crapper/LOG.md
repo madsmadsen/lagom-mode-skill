@@ -799,3 +799,10 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Reason: Mads Madsen approved the csharp-language, csharp-nested-functions, csharp-coverage and csharp-collector-install entries. The plan csharp-crapper landed on master with the entries unapproved, as its criterion X79 requires, so the approval is a separate commit after the landing.
 - Change: `approved_by = "Mads Madsen"` on the four entries of `parity/fixes.toml`.
 - Checks: `cargo test` passed with no skip, and `ac_24_fixes_entries_approved` passes.
+
+## 2026-12-11: C# cases in the naming corpus (CR-35, CR-40, CR-41)
+
+- Added four C# sources to `tests/naming/sources/`: `csharp-entries-and-accessors.cs.txt` (a namespace, a nested type, the accessors of a property and of an indexer, an expression-bodied property, a field lambda, and two constructors), `csharp-nested-functions.cs.txt` (a local function and a bound lambda in a method, and a local function in a constructor that reads `Board..ctor.Check`), `csharp-operators.cs.txt` (operators, a checked operator, a conversion operator, and a finalizer), and `csharp-routes.cs.txt` (top-level local functions and bound lambdas, `Use`, a `MapGroup` chain, and a repeated route label that reads `#2`).
+- Added a header line with a `.cs` path and no rows for each source to `tests/naming/expected.txt`, ran `NAMING_REGENERATE=1 cargo test --test naming_parity`, read the rows, and ran `ci/naming-corpus.sh sync`. Why: the rows come from the scanner of this crate (CR-40, CR-41), and the regeneration also wrote the new `HEADER_NOTE` that names CR-40 and CR-41.
+- The step is Step M2b of `plans/csharp-mutator.md`, the one named exception to "one crate for each plan": the corpus is data, no scanner code changed, and the mutator copy gets the same bytes. The mutator test `mu_33_ac_31_csharp_names_the_same_functions_as_crapper` of that plan reads the rows.
+- Checks: `cargo test --test naming_parity` passed, and `bash ci/naming-corpus.sh check` reports that the two copies are the same.

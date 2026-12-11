@@ -1,0 +1,18 @@
+namespace Demo
+{
+    public class Board
+    {
+        public int Total(int a)
+        {
+            int add(int b) => b + 1;
+            var step = (int c) => c + 2;
+            return add(a) + step(a);
+        }
+
+        public Board()
+        {
+            int Check(int x) => x + 1;
+            if (Check(0) > 0) { }
+        }
+    }
+}
