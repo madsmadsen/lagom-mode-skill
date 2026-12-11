@@ -11,7 +11,7 @@ description: >
 
 mutator makes one small change (a mutant) to the code, then runs the tests. If a test fails, the mutant is killed. If all tests pass, the mutant survived. A survivor means that no test checks that piece of code.
 
-mutator works on Clojure, Java, Go, TypeScript, JavaScript, Rust, and Python. It reads a `.js`, `.jsx`, `.mjs`, or `.cjs` file as TypeScript. For these files the default test command is `npm test`.
+mutator works on Clojure, Java, Go, TypeScript, JavaScript, Rust, Python, and C#. It reads a `.js`, `.jsx`, `.mjs`, or `.cjs` file as TypeScript. For these files the default test command is `npm test`. A `.cs` file below a folder named `obj` is skipped. For a C# file the default test command is `dotnet test`, and it runs in the nearest folder above the source file that holds a `*.sln` or `*.slnx` file, else in the project root.
 
 ## Install
 
@@ -86,6 +86,20 @@ A checked form is a form whose `:file` is that changed file and whose `:line` to
 mutator reads the coverage report `lcov.info` in the same two places as crapper: below `coverage/` and below `target/coverage/` of the project root, at any depth. It reads no report at another path. With no report that it reads, mutator finds no coverage data for each file, prints a notice on stderr, counts every site as uncovered, and still exits 0. The row for code 0 makes that run a fail. Fix the output path of the coverage command. A custom coverage command does not always create the output directory, so create it before the run. With no coverage command, mutator runs the default command of each language and creates the directory itself. The default Rust run writes its report to `target/coverage/rust/lcov.info`, and mutator reads it.
 
 An explicit `--coverage-command` that fails exits 4, not the code of the command. Code 4 belongs to no mutator check, so a failed command cannot look like a usage error or a baseline failure. The line `Coverage command failed:` on stderr names the reason.
+
+## C# coverage
+
+A C# file gets its coverage from `dotnet test <solution> --collect "XPlat Code Coverage"` with the coverlet collector. mutator runs it once for each nearest folder of the file up to the project root that holds one `.sln` or `.slnx` file. It merges the report of each test project into `target/coverage/csharp/lcov.info`, which it reads as an `lcov.info`. A folder with no solution file, or with two or more, gets no default C# coverage, so pass `--coverage-command` for it. A solution below the root writes its report to `target/coverage/csharp/<slug>/lcov.info`.
+
+The default `dotnet test` finds a lone `.slnx` file. A folder with two solution files gives MSB1011 and exit 1, and a folder with no project or solution file gives MSB1003 and exit 1, before any test runs. For such a project, pass `--test-command "dotnet test <path>.sln"` with the real path of the solution.
+
+Add `-p:TreatWarningsAsErrors=false -p:WarningsAsErrors=` to `--test-command` for a C# project that sets `TreatWarningsAsErrors` or lists codes in `WarningsAsErrors`. Without it, a warning that a mutant turns into an error fails the test run, and the mutant counts as killed, so the kill proves nothing (EVIDENCE §16). The two properties fix both cases in the `dotnet test` form (EVIDENCE §26).
+
+When a test project lacks the collector, mutator adds it for one short window. It copies the project file, `packages.lock.json`, and the central package files, runs `dotnet add <project> package coverlet.collector` and `dotnet restore <solution>` with the edit in place, puts the files back byte for byte, and runs `dotnet test <solution> --no-restore`. An add that fails, for example in locked mode, warns `coverlet.collector could not be added to <project> (dotnet add package exit <code>). C# coverage will score 0%.` and skips the unit. The window spans a network restore, so it holds its copies in `<root>/target/.mutator-csharp-restore/`, with `pid.txt` and a `before/` and an `after/` copy of each file that the add changes.
+
+If the warning "Another mutator run (process <pid>) is changing the C# project files" repeats and no other mutator run is active, first run `ps -p <pid>` with the process ID from the warning. Restore the files by hand only when that command prints no process. When it prints a process that is not mutator, the process ID now belongs to another program: wait until that process ends, and the next mutator run restores the files. To restore by hand, copy each file in `<root>/target/.mutator-csharp-restore/before/root/` back to the same path below `<root>`, copy each file in `<root>/target/.mutator-csharp-restore/before/above/` back to the absolute path that the rest of the name gives, delete each file that `before/absent.txt` lists, and then delete `<root>/target/.mutator-csharp-restore/`. If the folder has no `before/`, no file changed, so delete only the folder.
+
+Only the next mutator run restores a folder that a killed mutator run left.
 
 ## Run the coverage once, or name the reports
 

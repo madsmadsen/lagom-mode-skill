@@ -10,7 +10,7 @@ description: >
 
 crapper gives each function a CRAP score. A high score means the function is complex, has weak tests, or both. The gate limit is 10. A function at 10.0 passes, and a function above 10.0 fails.
 
-crapper works on Clojure, Java, Go, TypeScript, JavaScript, Rust, and Python. It reads a `.js`, `.jsx`, `.mjs`, or `.cjs` file as TypeScript, with the JavaScript grammar. In the table, the `Languages:` line names such a file `javascript`. The snapshot `.metrics/crap.edn` has no language field.
+crapper works on Clojure, Java, Go, TypeScript, JavaScript, Rust, Python, and C#. It reads a `.js`, `.jsx`, `.mjs`, or `.cjs` file as TypeScript, with the JavaScript grammar. In the table, the `Languages:` line names such a file `javascript`, and it names a C# file `csharp`. A `.cs` file below a folder named `obj` is skipped. The snapshot `.metrics/crap.edn` has no language field.
 
 ## Install
 
@@ -45,6 +45,16 @@ Exit 0 only proves that the scored functions pass. Confirm that each changed fun
 crapper reads the coverage report `lcov.info` only below `coverage/` and below `target/coverage/` of the project root. It reads each such report in those two trees at any depth. It reads no report at another path. A report at another path gives every function 0% coverage, and crapper prints no warning. A gate that reads the crapper output cannot tell this case from code without tests. Fix the output path of the coverage command. With `--coverage-report`, crapper reads the named file instead.
 
 A custom coverage command does not always create the output directory, so create it before the run. In a normal run with no `--coverage-command`, crapper runs the default command of each language and creates the directory itself. The default Rust run writes its report to `target/coverage/rust/lcov.info`, and crapper reads it. A Rust package below the root writes to `target/coverage/rust/<slug>/lcov.info`, and crapper reads that too.
+
+## C# coverage
+
+A C# file gets its coverage from `dotnet test <solution> --collect "XPlat Code Coverage"` with the coverlet collector. crapper runs it once for each nearest folder up to the root that holds one `.sln` or `.slnx` file. It merges the report of each test project into `target/coverage/csharp/lcov.info`, which it reads as an `lcov.info`. A folder with no solution file, or with two or more, gets no default C# coverage, so pass `--coverage-command` for it.
+
+When a test project lacks the collector, crapper adds it for one short window. It copies the project file, the lock file, and the central package files, runs `dotnet add <project> package coverlet.collector` and `dotnet restore <solution>` with the edit in place, puts the files back byte for byte, and runs `dotnet test <solution> --no-restore`. An add that fails, for example in locked mode with NU1004, prints `coverlet.collector could not be added to <project> (dotnet add package exit <code>). C# coverage will score 0%.`, restores the files, and skips the folder. A failed restore restores the files too and skips the folder. The window spans a network restore, so it holds its copies in `<root>/target/.crapper-csharp-restore/`, with `pid.txt` and a `before/` and an `after/` copy of each file that the add changes.
+
+If the warning "Another crapper run (process <pid>) is changing the C# project files" repeats and no other crapper run is active, first run `ps -p <pid>` with the process ID from the warning. Restore the files by hand only when that command prints no process. When it prints a process that is not crapper, the process ID now belongs to another program: wait until that process ends, and the next crapper run restores the files. To restore by hand, copy each file in `<root>/target/.crapper-csharp-restore/before/root/` back to the same path below `<root>`, copy each file in `<root>/target/.crapper-csharp-restore/before/above/` back to the absolute path that the rest of the name gives, delete each file that `before/absent.txt` lists, and then delete `<root>/target/.crapper-csharp-restore/`. If the folder has no `before/`, no file changed, so delete only the folder.
+
+Only the next crapper run restores a folder that a killed crapper run left.
 
 ## Run the coverage once, or name the reports
 
