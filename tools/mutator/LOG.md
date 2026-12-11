@@ -711,3 +711,11 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Added the tests `mu_41_csharp_privacy_rule_reads_each_language` (each arm of `is_private`, with the C# arm on the header word `private`), `mu_41_csharp_cover_language_skips_a_csharp_unit` (each arm of `cover_language`, C# included, with no tool run), `mu_41_csharp_interpolated_route_path_is_the_label` (an interpolated route path and a local function in a route callback), and `mu_41_csharp_lambda_in_a_method_is_not_a_route` (a bound lambda that is no route callback, and the local function inside it).
 - Why this shape: the tests pin the behavior that the arms give, and each one runs under the filter of the work item. The item gate rule that a legacy function must not get worse than its base cannot pass on coverage alone when the item test command is narrow.
 - Tests: `cargo test --lib mu_41_csharp`.
+
+## 2026-12-11: the C# route walk takes no untested branch (MU-41, AC-39)
+
+- The item gate run 16 (`mutator` on `src/functions/csharp.rs`) found 12 survivors and 4 uncovered sites. Each survivor sat on a check that the C# grammar makes impossible, or on a shape that no test reached.
+- `is_route_callback` no longer tests that the parent of a callback is an `argument`, that its list is an `argument_list`, and that the call is an `invocation_expression`. The grammar wraps the expression of an argument in an `argument` node and its list in an `invocation_expression`, so the walk reads the three parents and asks `route_verb` about the call. That deletes the dead early return, the impossible checks, and their `false -> true` mutants.
+- `append_bound_lambda` no longer reads `!inside_entry` in its last branch. A bound lambda inside an entry is an entry of its own, so the branch is reached only outside an entry.
+- New tests: a static constructor reads `.cctor`, a file-scoped namespace gives each entry its namespace, a named argument keeps the route path, a route call in a field initializer takes the declared namespace, a route callback in parentheses is still a route entry, and a local function in a route callback makes no second entry.
+- Checks: `cargo test --lib mu_41_csharp` (8 tests), `cargo test --test mu41_csharp` (11 tests), `cargo test --test naming_parity` (9 tests).
