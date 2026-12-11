@@ -32,7 +32,7 @@ mutator makes small changes to the code and runs the tests after each change. A 
 
 ## 4. Non-goals
 
-1. The port does not add languages, mutation rules, or flags that the original does not have. The upstream fixes in section 5.4, the `--max-memory-mb` flag of MU-25, and the `--fast-test-command` flag of MU-39 are the only exceptions.
+1. The port does not add languages, mutation rules, or flags that the original does not have. The port adds one language, C#, and the C# mutation rules of MU-42. The upstream fixes in section 5.4, the `--max-memory-mb` flag of MU-25, the `--fast-test-command` flag of MU-39, and MU-41 to MU-45 are the only exceptions.
 2. The port does not change the mutation rules or the outcome rules of the original. A bug fix is not a change of rules. The upstream fixes in section 5.4, the test code rule of MU-26, the nested functions of MU-31, the naming rules of MU-33, the worker baseline of MU-27, and the baseline of MU-38 are the only exceptions.
 3. The port is not published to crates.io. It is published in a public repository on GitHub.
 
