@@ -183,6 +183,12 @@ fn mu_33_ac_31_go_names_the_same_functions_as_crapper() {
     check(Language::Go);
 }
 
+// AC-31 (MU-33, MU-41): the C# cases of the corpus give the rows of the crapper scanner.
+#[test]
+fn mu_33_ac_31_csharp_names_the_same_functions_as_crapper() {
+    check(Language::CSharp);
+}
+
 fn source_files() -> BTreeSet<String> {
     fs::read_dir(data_dir().join("sources"))
         .expect("sources directory")

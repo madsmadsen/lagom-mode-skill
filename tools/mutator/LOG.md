@@ -699,3 +699,8 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Copied the four C# sources and the regenerated `expected.txt` of `tools/crapper/tests/naming/` with `ci/naming-corpus.sh sync`. Why: crapper keeps the reference copy of the corpus, and Step M2b of `plans/csharp-mutator.md` carries both copies in one commit so that the copy-equality test of each crate passes.
 - The sources cover namespaces and nested types, accessors, a constructor with a nested local function (`Board..ctor.Check`), operators, field lambdas, top-level local functions and routes, `Use`, `MapGroup` paths, a repeated route label with `#2`, local functions, and bound lambdas.
 - Checks: `cargo test --test naming_parity` passed, and `bash ci/naming-corpus.sh check` reports that the two copies are the same.
+
+## 2026-12-11: the C# names are the crapper names (MU-33, MU-41)
+
+- Added `mu_33_ac_31_csharp_names_the_same_functions_as_crapper` to `tests/naming_parity.rs`. It calls `check(Language::CSharp)`, so each C# source of the corpus must give the name, namespace, first line, and last line of each row of the crapper scanner, in the same order. The first run passed, because `src/functions/csharp.rs` copies the scanner and M2a maps `.cs` in the test.
+- Checks: `cargo test --test naming_parity` passed (9 tests).
