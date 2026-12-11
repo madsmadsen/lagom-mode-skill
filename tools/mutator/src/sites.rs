@@ -81,6 +81,17 @@ const TYPE_NODES: &[&str] = &[
     "literal_type",
 ];
 
+// D15: a literal in these C# nodes never runs, so it has no coverage line (EVIDENCE §1).
+const CSHARP_NO_SITE: &[&str] = &["attribute_list", "enum_member_declaration"];
+
+// D8: a pattern node that declares a variable is a designation (EVIDENCE §17).
+const DESIGNATION_NODES: &[&str] = &[
+    "declaration_pattern",
+    "var_pattern",
+    "recursive_pattern",
+    "parenthesized_variable_designation",
+];
+
 /// A node together with its ancestors, parent last, so no tree walk is needed per node.
 #[derive(Clone, Copy)]
 struct At<'a, 't> {
@@ -243,30 +254,94 @@ fn in_type(at: At) -> bool {
 }
 
 fn add(found: &mut Vec<RawSite>, at: At, original: &str, mutant: &str, category: &str) {
+    push(
+        found,
+        at,
+        at.node.start_byte(),
+        at.node.end_byte(),
+        original,
+        mutant,
+        category,
+    );
+}
+
+/// Adds a site over `start..end` of the source, with the text of that range as its original.
+fn mount(
+    found: &mut Vec<RawSite>,
+    at: At,
+    data: &[u8],
+    start: usize,
+    end: usize,
+    mutant: &str,
+    category: &str,
+) {
+    let original = std::str::from_utf8(&data[start..end]).unwrap_or("");
+    push(found, at, start, end, original, mutant, category);
+}
+
+fn push(
+    found: &mut Vec<RawSite>,
+    at: At,
+    start: usize,
+    end: usize,
+    original: &str,
+    mutant: &str,
+    category: &str,
+) {
     if mutant == original {
         return;
     }
     found.push(RawSite {
         line: ts::start_line(at.node),
         anchor_line: statement_line(at),
-        start: at.node.start_byte(),
-        end: at.node.end_byte(),
+        start,
+        end,
         original: original.to_owned(),
         mutant: mutant.to_owned(),
         category: category.to_owned(),
     });
 }
 
-fn visit_binary(at: At, token: &str, language: Language, found: &mut Vec<RawSite>) {
+fn visit_binary(at: At, token: &str, data: &[u8], language: Language, found: &mut Vec<RawSite>) {
     if !BINARY_PARENTS.contains(&at.parent_kind()) {
         return;
     }
     if let Some(mutant) = binary_mutant(language, token) {
         add(found, at, token, mutant, category(token));
     }
+    if language == Language::CSharp && token == "??" {
+        add_null_coalescing(at, data, found);
+    }
     if language == Language::Python {
         add_python(at, token, token, found);
     }
+}
+
+/// D7: `a ?? b` loses `a ??`, so the program keeps only `b`. The site runs from the start of
+/// `a` to the end of `??`. Owner decision 16: no site when `b` is a throw expression, also
+/// where the mutant would compile (EVIDENCE §29).
+fn add_null_coalescing(at: At, data: &[u8], found: &mut Vec<RawSite>) {
+    let Some(parent) = at.parent() else {
+        return;
+    };
+    if parent
+        .child_by_field_name("right")
+        .is_some_and(|right| right.kind() == "throw_expression")
+    {
+        return;
+    }
+    let Some(left) = parent.child_by_field_name("left") else {
+        return;
+    };
+    mount(
+        found,
+        at,
+        data,
+        left.start_byte(),
+        at.node.end_byte(),
+        "",
+        "logical",
+    );
 }
 
 /// Adds one site for each Python operator pair whose first element is `key`.
@@ -285,17 +360,173 @@ fn visit_optional(at: At, token: &str, language: Language, found: &mut Vec<RawSi
     }
 }
 
-fn visit_not(at: At, token: &str, found: &mut Vec<RawSite>) {
-    let unary_host = UNARY_PARENTS.contains(&at.parent_kind());
-    if matches!(token, "!" | "not") && unary_host {
+fn unary_host(at: At, language: Language) -> bool {
+    UNARY_PARENTS.contains(&at.parent_kind())
+        || (language == Language::CSharp && at.parent_kind() == "prefix_unary_expression")
+}
+
+fn visit_not(at: At, token: &str, language: Language, found: &mut Vec<RawSite>) {
+    if matches!(token, "!" | "not") && unary_host(at, language) {
         add(found, at, token, "", "unary");
     }
 }
 
-fn visit_negation(at: At, token: &str, found: &mut Vec<RawSite>) {
-    if token == "-" && UNARY_PARENTS.contains(&at.parent_kind()) {
+fn visit_negation(at: At, token: &str, language: Language, found: &mut Vec<RawSite>) {
+    if token == "-" && unary_host(at, language) {
         add(found, at, token, "", "unary");
     }
+}
+
+/// MU-42: the C# row of the TypeScript rules: the `?` of `a?.b`, the `not` of a negated
+/// pattern, `and` to `or` and `or` to `and` of a pattern, and a relational pattern flip.
+fn visit_csharp(at: At, token: &str, found: &mut Vec<RawSite>) {
+    match (token, at.parent_kind()) {
+        ("?", "conditional_access_expression") => add(found, at, token, "", "optional"),
+        ("not", "negated_pattern") => add(found, at, token, "", "unary"),
+        ("and", "and_pattern") => add_and(found, at),
+        ("or", "or_pattern") => add_or(found, at),
+        (">", "relational_pattern")
+        | (">=", "relational_pattern")
+        | ("<", "relational_pattern")
+        | ("<=", "relational_pattern") => {
+            if let Some(mutant) = lookup(BINARY, token) {
+                add(found, at, token, mutant, "comparison");
+            }
+        }
+        _ => {}
+    }
+}
+
+/// D8: `and` to `or` in a pattern, except when a designation sits in the subtree of either
+/// side, at any depth (EVIDENCE §17).
+fn add_and(found: &mut Vec<RawSite>, at: At) {
+    let Some(parent) = at.parent() else {
+        return;
+    };
+    let (Some(left), Some(right)) = sides(parent) else {
+        return;
+    };
+    if has_designation(left) || has_designation(right) {
+        return;
+    }
+    add(found, at, "and", "or", "logical");
+}
+
+/// D8: `or` to `and` in a pattern, except when each side is a constant or relational
+/// pattern. Two type patterns keep their site (EVIDENCE §3, §21).
+fn add_or(found: &mut Vec<RawSite>, at: At) {
+    let Some(parent) = at.parent() else {
+        return;
+    };
+    let (Some(left), Some(right)) = sides(parent) else {
+        return;
+    };
+    if is_constant_or_relational(left) && is_constant_or_relational(right) {
+        return;
+    }
+    add(found, at, "or", "and", "logical");
+}
+
+fn sides(parent: Node) -> (Option<Node>, Option<Node>) {
+    (
+        parent.child_by_field_name("left"),
+        parent.child_by_field_name("right"),
+    )
+}
+
+fn is_constant_or_relational(node: Node) -> bool {
+    matches!(node.kind(), "constant_pattern" | "relational_pattern")
+}
+
+/// True when the subtree holds an identifier in the `name` field of a declaration pattern,
+/// a var pattern, a recursive pattern, or a parenthesized variable designation. A discard is
+/// not a designation (EVIDENCE §17).
+fn has_designation(node: Node) -> bool {
+    let mut stack = vec![node];
+    while let Some(current) = stack.pop() {
+        if DESIGNATION_NODES.contains(&current.kind()) && named_identifier(current) {
+            return true;
+        }
+        let mut cursor = current.walk();
+        stack.extend(current.children(&mut cursor));
+    }
+    false
+}
+
+fn named_identifier(node: Node) -> bool {
+    if node.kind() == "parenthesized_variable_designation" {
+        return (0..node.child_count()).any(|index| {
+            node.field_name_for_child(index) == Some("name")
+                && node
+                    .child(index)
+                    .is_some_and(|child| child.kind() == "identifier")
+        });
+    }
+    node.child_by_field_name("name")
+        .is_some_and(|name| name.kind() == "identifier")
+}
+
+/// D8: `x is null` gains `not`, as `===` becomes `!==` (EVIDENCE §33). The pattern must be
+/// a `constant_pattern` with a `null_literal`, so `x is not null` gives only the `not` site.
+fn add_is_null(at: At, data: &[u8], found: &mut Vec<RawSite>) {
+    let Some(pattern) = at.node.child_by_field_name("pattern") else {
+        return;
+    };
+    if pattern.kind() != "constant_pattern" || direct_child(pattern, "null_literal").is_none() {
+        return;
+    }
+    let Some(is_token) = direct_child(at.node, "is") else {
+        return;
+    };
+    mount(
+        found,
+        at,
+        data,
+        is_token.start_byte(),
+        pattern.end_byte(),
+        "is not null",
+        "equality",
+    );
+}
+
+fn direct_child<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
+    (0..node.child_count())
+        .filter_map(|index| node.child(index))
+        .find(|child| child.kind() == kind)
+}
+
+/// D15: a literal in a `const` declaration, an enum value, an attribute argument, or a
+/// parameter default never runs, so it has no site (EVIDENCE §1).
+fn in_csharp_no_site(at: At, data: &[u8]) -> bool {
+    let mut child = at.node;
+    for &ancestor in at.ancestors.iter().rev() {
+        if CSHARP_NO_SITE.contains(&ancestor.kind()) {
+            return true;
+        }
+        if ancestor.kind() == "parameter" && is_default_value(child) {
+            return true;
+        }
+        if matches!(
+            ancestor.kind(),
+            "field_declaration" | "local_declaration_statement"
+        ) && has_const_modifier(ancestor, data)
+        {
+            return true;
+        }
+        child = ancestor;
+    }
+    false
+}
+
+fn is_default_value(node: Node) -> bool {
+    let kind = node.kind();
+    kind.ends_with("_expression") || kind.ends_with("_literal")
+}
+
+fn has_const_modifier(node: Node, data: &[u8]) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .any(|child| child.kind() == "modifier" && ts::node_text(data, child) == "const")
 }
 
 fn visit_boolean_token(at: At, token: &str, found: &mut Vec<RawSite>) {
@@ -317,16 +548,22 @@ fn visit_constant(at: At, token: &str, found: &mut Vec<RawSite>) {
 // independent. `0` is a child of `a > 0`, not an operator.
 fn visit_leaf(at: At, data: &[u8], language: Language, found: &mut Vec<RawSite>) {
     let token = ts::node_text(data, at.node);
-    visit_binary(at, token, language, found);
+    visit_binary(at, token, data, language, found);
     visit_optional(at, token, language, found);
-    visit_not(at, token, found);
-    visit_negation(at, token, found);
+    visit_not(at, token, language, found);
+    visit_negation(at, token, language, found);
     visit_boolean_token(at, token, found);
     visit_constant(at, token, found);
+    if language == Language::CSharp {
+        visit_csharp(at, token, found);
+    }
 }
 
 fn visit_node(at: At, data: &[u8], language: Language, found: &mut Vec<RawSite>) {
     if language == Language::TypeScript && in_type(at) {
+        return;
+    }
+    if language == Language::CSharp && in_csharp_no_site(at, data) {
         return;
     }
     if at.node.child_count() == 0 {
@@ -338,10 +575,12 @@ fn visit_node(at: At, data: &[u8], language: Language, found: &mut Vec<RawSite>)
 
 // A Python `is not` or `not in` is one non-leaf node under a comparison, so it is visited here.
 fn visit_compound(at: At, data: &[u8], language: Language, found: &mut Vec<RawSite>) {
-    if language != Language::Python {
-        return;
+    if language == Language::Python {
+        add_python(at, ts::node_text(data, at.node), at.node.kind(), found);
     }
-    add_python(at, ts::node_text(data, at.node), at.node.kind(), found);
+    if language == Language::CSharp && at.node.kind() == "is_pattern_expression" {
+        add_is_null(at, data, found);
+    }
 }
 
 #[cfg(test)]

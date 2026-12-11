@@ -188,6 +188,21 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    An entry is private when its header holds the word `private`. The help text names C# in its
    language lists and its coverage table. The original reads no C# file.
 
+20. `csharp-mutation-rules` (MU-42). A C# file gets the rules of the TypeScript row: `true` and
+    `false`, `==` and `!=`, the comparisons, `+` and `-`, `*` and `/`, `&&` and `||`, the delete of
+    a prefix `!` and of a prefix `-`, and `0` and `1`. These differences of the grammar hold.
+    `a ?? b` becomes `b`, and `a ?? throw ...` gives no site. `a?.b` and `a?[i]` lose the `?`.
+    `??=` and the other compound assignments give no site. `x is null` gains `not`, a `not`
+    pattern loses it, `and` and `or` swap in a pattern except where the mutant would not compile
+    (a designation under `or`, or two constant or relational patterns under `and`), and a
+    comparison flips in a relational pattern. A literal in a `const` declaration, an enum value,
+    an attribute argument, or a parameter default gives no site, because no coverage line holds
+    it. A site in every `#if`, `#elif`, and `#else` branch counts, and a branch that the build does
+    not compile has uncovered sites. A mutant that does not compile counts as killed, as for every
+    language. Add `-p:TreatWarningsAsErrors=false -p:WarningsAsErrors=` to `--test-command` for a
+    C# project that sets `TreatWarningsAsErrors` or lists codes in `WarningsAsErrors`, so that a
+    warning that a mutant turns into an error does not kill it. The original reads no C# file.
+
 ## Coverage installs and the network
 
 MU-11: when a coverage tool is missing, the port installs it the same way as the original, and it

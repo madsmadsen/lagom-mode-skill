@@ -341,3 +341,16 @@ fixture = "tests/mu41_csharp.rs (project built inline)"
 test = "tests/mu41_csharp.rs::mu_41_csharp_help_names_the_language"
 changes_snapshot_keys_or_shape = false
 approved = false
+
+[[fix]]
+id = "csharp-mutation-rules"
+requirement = "MU-42"
+description = """The original reads no C# file. The port gives a C# file the mutation rules of the
+TypeScript row (MU-42), with D7 for `a ?? b`, D8 for the pattern mutants, D15 for the literals that no
+coverage line holds, and D17 for the preprocessor branches. The fixture `fixtures/csharp` runs the
+ported rules with a shell script as the test command."""
+changed_behavior = "A C# file gets sites for the common row of TypeScript. `a ?? b` becomes `b`, and no site sits before a throw expression. `a?.b` and `a?[i]` lose the `?`. `??=` and the other compound assignments give no site. `x is null` gains `not`, a `not` pattern loses it, `and` and `or` swap in a pattern except where the mutant would not compile, and a relational pattern flips. A literal that never runs gives no site, and every preprocessor branch keeps its sites. The help text and the rule list do not change."
+fixture = "fixtures/csharp"
+test = "tests/mu42_csharp_sites.rs::mu_42_csharp_common_row_is_applied"
+changes_snapshot_keys_or_shape = false
+approved = false

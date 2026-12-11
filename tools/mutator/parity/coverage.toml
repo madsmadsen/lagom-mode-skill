@@ -388,3 +388,15 @@ expect_exit = 0
 covers = ["MU-34", "--scan", "exit 0"]
 fix = ["snapshot-storage-identity", "naming-parity"]
 
+
+# MU-42: the C# row of the TypeScript mutation rules. The fixture keeps its source as a *.cs.txt file, so the
+# quality gates do not read it as source of the port. The setup renames it, and the test command is a shell
+# script, so no .NET SDK is needed.
+[[run]]
+name = "fix-csharp-mutation-rules"
+fixture = "fixtures/csharp"
+setup = ["mv src/Calc.cs.txt src/Calc.cs"]
+args = ["--no-coverage", "--test-command", "sh check.sh"]
+expect_exit = 0
+covers = ["MU-42", "exit 0"]
+fix = "csharp-mutation-rules"
