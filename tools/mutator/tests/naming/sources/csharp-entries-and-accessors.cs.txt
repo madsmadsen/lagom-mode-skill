@@ -1,0 +1,40 @@
+namespace Demo
+{
+    public class Board
+    {
+        private int _size;
+
+        public int Size
+        {
+            get { return _size + 1; }
+            set { _size = value - 1; }
+        }
+
+        public string Label => "board";
+
+        public int this[int index]
+        {
+            get { return index; }
+            set { }
+        }
+
+        public Func<int, int> Twice = x => x + 1;
+
+        public Board(int size)
+        {
+            _size = size;
+        }
+
+        private Board()
+        {
+        }
+
+        public class Inner
+        {
+            public void Deep(int n)
+            {
+                if (n > 0) { }
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-# Expected rows of the scanner of crapper (CR-8, CR-21, CR-22, CR-28 to CR-34). The file is the same in crapper and mutator. See naming_parity.rs.
+# Expected rows of the scanner of crapper (CR-8, CR-21, CR-22, CR-28 to CR-34, CR-40, CR-41). The file is the same in crapper and mutator. See naming_parity.rs.
 == clojure-a-nested-entry-counts-as-one-form-in-a-cond.clj.txt src/demo/core.clj /proj
 outer	demo.core	1	2
 outer.f	demo.core	2	2
@@ -805,3 +805,32 @@ area	demo	69	71
 outer	demo	74	99
 go	demo::Local	77	83
 dflt	demo	86	92
+== csharp-entries-and-accessors.cs.txt src/Demo/Board.cs -
+get_Size	Demo.Board	9	9
+set_Size	Demo.Board	10	10
+get_Label	Demo.Board	13	13
+get_Item	Demo.Board	17	17
+set_Item	Demo.Board	18	18
+Twice	Demo.Board	21	21
+.ctor	Demo.Board	23	26
+.ctor	Demo.Board	28	30
+Deep	Demo.Board.Inner	34	37
+== csharp-nested-functions.cs.txt src/Demo/Program.cs -
+Total	Demo.Board	5	10
+Board.Total.add	Demo	7	7
+Board.Total.step	Demo	8	8
+.ctor	Demo.Board	12	16
+Board..ctor.Check	Demo	14	14
+== csharp-operators.cs.txt src/Demo/Board.cs -
+operator +	Demo.Board	7	7
+operator checked -	Demo.Board	9	9
+operator int	Demo.Board	11	11
+.dtor	Demo.Board	13	15
+== csharp-routes.cs.txt src/Demo/Program.cs -
+Double	Program	1	1
+twice	Program	3	3
+GET /users	Program	5	5
+GET /users#2	Program	6	6
+POST /items	Program	7	7
+USE	Program	9	9
+MAP /many	Program	11	11
