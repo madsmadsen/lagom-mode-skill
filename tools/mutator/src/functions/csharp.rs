@@ -510,14 +510,11 @@ fn is_route_callback(data: &[u8], node: Node<'_>) -> bool {
     {
         current = parent;
     }
-    let Some(call) = current
+    current
         .parent()
         .and_then(|argument| argument.parent())
         .and_then(|list| list.parent())
-    else {
-        return false;
-    };
-    route_verb(data, call).is_some()
+        .is_some_and(|call| route_verb(data, call).is_some())
 }
 
 fn string_argument(data: &[u8], call: Node<'_>) -> Option<String> {

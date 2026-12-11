@@ -731,3 +731,9 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Added a dispatch test with a `mu_41_csharp` name for each of the four functions: `mu_41_csharp_dispatch_reaches_each_language_reader`, `mu_41_csharp_language_names_are_the_report_names`, `mu_41_csharp_test_plan_covers_each_language`, and `mu_41_csharp_each_grammar_parses_its_snippet`. Each one covers every arm with an assertion, so crapper reads the C# arm as covered and the function stays under the threshold.
 - Why this shape: the work item test command runs only the tests whose names hold `mu_41_csharp` or `mu_33_ac_31_csharp`, so the other arms of a legacy dispatch have no coverage in this gate. The tests pin behavior that each arm gives.
 - Checks: `cargo test --lib mu_41_csharp` (12 tests).
+
+## 2026-12-11: the C# route walk has no unreachable return (MU-41, AC-39)
+
+- Rule 4 of the item gate found one uncovered site in `is_route_callback`: the `return false` of the branch that no lambda can reach, because a lambda in a C# file always has three ancestors above it. The site sits on a changed line, so the checked form had one uncovered site.
+- The walk now reads the call through `and_then` and asks `is_some_and`, so the unreachable return is gone. The parenthesized comment stays true: the grammar gives every lambda an `argument` and an `invocation_expression` above it.
+- Checks: `cargo test --lib mu_41_csharp` (12), `cargo test --test mu41_csharp` (11), `cargo test --test naming_parity` (9).
