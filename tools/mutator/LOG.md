@@ -760,3 +760,8 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 
 - F2: the M2a commit changed only `tests/naming_parity.rs` and left no entry here. M2a mapped `.cs` to `Language::CSharp` in `language_of`. Why before the corpus: the mutator test maps an unknown extension to TypeScript, so a C# source of the corpus would join the TypeScript check and fail it, and the corpus can land green only after the mapping. M2c then added `check(Language::CSharp)`, which needs the same mapping.
 - Checks: `cargo test --test naming_parity` and `bash ci/naming-corpus.sh check`.
+
+## 2026-12-11: the cover dispatch test names what it proves (MU-41)
+
+- F1 of round 2: `mu_41_csharp_cover_language_skips_a_csharp_unit` proved nothing. The C# arm of `cover_language` is empty until MU-45, so no test can tell a working arm from an empty one, and the test existed to keep the legacy dispatch measured under the item test command.
+- The test is now `mu_41_csharp_cover_language_runs_no_coverlet_step`: it calls each arm with no matching file, calls the C# arm with a real C# file, and asserts that the file is byte for byte the same and that no `target` folder appears. Its comment names the constraint (the item test command runs only these tests) and the behavior tests of the six language runs (`mu_10`, `mu_11`). The finding stays open in part: the C# arm has no behavior to prove before MU-45 gives it one.
