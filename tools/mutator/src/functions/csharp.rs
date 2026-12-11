@@ -433,7 +433,7 @@ fn append_bound_lambda(found: &mut Found, used: &mut HashSet<String>, data: &[u8
         let namespace = declared_namespace(data, node).unwrap_or_default();
         let claimed = claim(used, base);
         push_entry(found, node, &claimed, &namespace);
-    } else if !inside_entry(data, node) && inside_global_statement(node) {
+    } else if inside_global_statement(node) {
         push_entry(found, node, &name, "Program");
     }
 }
@@ -499,29 +499,21 @@ fn route_callbacks(call: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
+/// True when `node` is a lambda that a route call holds as an argument, through parentheses.
+/// The grammar wraps the expression of an argument in an `argument` node, and its list in an
+/// `invocation_expression`, so the walk needs no test of those three kinds.
 fn is_route_callback(data: &[u8], node: Node<'_>) -> bool {
-    if !LAMBDA_TYPES.contains(&node.kind()) {
-        return false;
-    }
-    let mut current = node.parent();
-    while let Some(parent) = current {
-        if parent.kind() != "parenthesized_expression" {
-            break;
-        }
-        current = parent.parent();
-    }
-    let Some(argument) = current.filter(|parent| parent.kind() == "argument") else {
-        return false;
-    };
-    let Some(list) = argument
+    let mut current = node;
+    while let Some(parent) = current
         .parent()
-        .filter(|parent| parent.kind() == "argument_list")
-    else {
-        return false;
-    };
-    let Some(call) = list
+        .filter(|parent| parent.kind() == "parenthesized_expression")
+    {
+        current = parent;
+    }
+    let Some(call) = current
         .parent()
-        .filter(|parent| parent.kind() == "invocation_expression")
+        .and_then(|argument| argument.parent())
+        .and_then(|list| list.parent())
     else {
         return false;
     };
@@ -671,6 +663,7 @@ mod tests {
             .iter()
             .find(|entry| entry.declared.as_deref() == Some(""))
             .expect("route entry");
+        assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(route.name, "GET /users/{id}");
         assert_eq!(route.namespace, "Program");
     }
@@ -684,5 +677,46 @@ mod tests {
         let names: Vec<&str> = found.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["Run", "Board.Run.a", "Board.Run.a.Inner"]);
         assert!(found.iter().all(|entry| entry.declared.is_none()));
+    }
+
+    // MU-41: a static constructor is `.cctor`, and a file-scoped namespace gives every entry
+    // that namespace.
+    #[test]
+    fn mu_41_csharp_static_constructor_and_file_scoped_namespace() {
+        let source = "namespace Shop.Items;\n\nclass Board\n{\n    static Board() { }\n\n    public Board(int n) { }\n}\n";
+        let found = entries(source);
+        let names: Vec<(&str, &str)> = found
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.namespace.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                (".cctor", "Shop.Items.Board"),
+                (".ctor", "Shop.Items.Board")
+            ]
+        );
+    }
+
+    // MU-41: a named argument to a route call keeps the route path.
+    #[test]
+    fn mu_41_csharp_named_argument_route_keeps_its_path() {
+        let source = "app.MapGet(pattern: \"/named\", handler: () => \"ok\");\n";
+        let found = entries(source);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].name, "GET /named");
+    }
+
+    // MU-41: a route call in a field initializer is not in the namespace Program, and a route
+    // callback in parentheses is still a route entry.
+    #[test]
+    fn mu_41_csharp_route_in_a_field_and_in_parentheses() {
+        let source = "namespace Demo\n{\n    class Startup\n    {\n        static object routes = app.MapGet(\"/health\", (() => \"ok\"));\n    }\n}\n";
+        let found = entries(source);
+        let routes: Vec<(&str, &str)> = found
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.namespace.as_str()))
+            .collect();
+        assert_eq!(routes, [("GET /health", "Demo")]);
     }
 }
