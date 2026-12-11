@@ -445,6 +445,8 @@ fn plan(language: Language, root: &Path, source: &Path) -> (Command, PathBuf) {
                 nearest_marker(source, root, &["pyproject.toml", "pytest.ini", "setup.cfg"]);
             (python_command(&directory), directory)
         }
+        // MU-43 gives C# the nearest solution folder; until then the port runs the plain command.
+        Language::CSharp => (argv(["dotnet", "test"]), root.to_path_buf()),
     }
 }
 

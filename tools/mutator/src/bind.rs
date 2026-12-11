@@ -151,6 +151,7 @@ pub fn is_private(language: Language, name: &str, source: &str, start: usize, en
         Language::Python => python_private(name),
         Language::Rust => !is_pub_item(&head()),
         Language::TypeScript => typescript_private(name, &head()),
+        Language::CSharp => has_word(&head(), "private"),
     }
 }
 
@@ -1161,6 +1162,16 @@ mod tests {
         assert_eq!(own_name("a#"), "a#");
         assert_eq!(own_name("a#2"), "a");
         assert_eq!(own_name("#2"), "#2");
+    }
+
+    // MU-41: the C# names of EVIDENCE section 47 survive `own_name` as that section logs them.
+    #[test]
+    fn mu_41_csharp_own_name_keeps_operator_and_nested_names() {
+        assert_eq!(own_name(".ctor"), "ctor");
+        assert_eq!(own_name("Board..ctor.Check"), "Check");
+        assert_eq!(own_name("operator +"), "operator +");
+        assert_eq!(own_name("Board.operator +"), "operator +");
+        assert_eq!(own_name("Board.get_X#2"), "get_X");
     }
 
     fn form_ids(source: &str, relative: &str) -> Vec<(String, String)> {
