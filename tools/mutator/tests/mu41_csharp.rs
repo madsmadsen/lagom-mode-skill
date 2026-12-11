@@ -225,6 +225,22 @@ fn mu_41_csharp_route_entry_is_public() {
     assert_eq!(form_id(entry.form_name(), false), "defn/GET /users");
 }
 
+// AC-39 (MU-33, MU-41): a lambda that a local declaration binds inside a route callback is not
+// an entry of its own. crapper reports no entry for it, and the route keeps its label.
+#[test]
+fn mu_41_csharp_bound_lambda_in_a_route_callback_is_not_an_entry() {
+    let source = concat!(
+        "app.MapGet(\"/users\", () =>\n",
+        "{\n",
+        "    Func<int, int> f = x => x + 1;\n",
+        "    return f(0);\n",
+        "});\n",
+    );
+    let found = entries(source);
+    let names: Vec<&str> = found.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["GET /users"]);
+}
+
 // AC-39 (MU-41, MU-34, R94): a mutation run writes the snapshot with the `.ctor`,
 // `Board..ctor.Check`, and `operator +` form ids, a second run reads that history back with no
 // changed form, and a `--lines` filter on the constructor line selects the `.ctor` form alone.
@@ -288,6 +304,55 @@ fn mu_41_csharp_snapshot_keeps_dot_ctor_and_operator_names() {
     );
     assert!(
         !second.stdout.contains("[defn/Board..ctor.Check]"),
+        "stdout:\n{}",
+        second.stdout
+    );
+    assert!(
+        !second.stdout.contains('*'),
+        "a form looks changed:\n{}",
+        second.stdout
+    );
+}
+
+// AC-39 (MU-41, R94): a file with no declared namespace keeps the outcomes of its nested
+// entries. The namespace of such an entry is empty, and a run still writes a snapshot that a
+// second run reads back with no changed form.
+#[test]
+fn mu_41_csharp_snapshot_keeps_a_nested_entry_of_a_file_without_a_namespace() {
+    let dir = project();
+    let root = dir.path();
+    write(
+        root,
+        "src/Board.cs",
+        concat!(
+            "public class Board\n{\n    public void Run(int n)\n    {\n",
+            "        int Check(int x) => x + 1;\n",
+            "        if (n > 0) { }\n",
+            "    }\n}\n",
+        ),
+    );
+    git_commit_all(root);
+    let first = run(
+        root,
+        &[
+            "--no-coverage",
+            "--max-workers",
+            "1",
+            "--test-command",
+            "exit 0",
+            "src/Board.cs",
+        ],
+    );
+    assert_eq!(first.code, 3, "stderr:\n{}", first.stderr);
+    let ids = snapshot_ids(root);
+    assert!(
+        ids.contains("defn/Board.Run.Check"),
+        "the nested form is missing from {ids:?}"
+    );
+    let second = run(root, &["--scan", "--no-coverage", "src/Board.cs"]);
+    assert_eq!(second.code, 0, "stderr:\n{}", second.stderr);
+    assert!(
+        second.stdout.contains("[defn/Board.Run.Check]"),
         "stdout:\n{}",
         second.stdout
     );

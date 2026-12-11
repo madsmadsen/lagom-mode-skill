@@ -737,3 +737,26 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - Rule 4 of the item gate found one uncovered site in `is_route_callback`: the `return false` of the branch that no lambda can reach, because a lambda in a C# file always has three ancestors above it. The site sits on a changed line, so the checked form had one uncovered site.
 - The walk now reads the call through `and_then` and asks `is_some_and`, so the unreachable return is gone. The parenthesized comment stays true: the grammar gives every lambda an `argument` and an `invocation_expression` above it.
 - Checks: `cargo test --lib mu_41_csharp` (12), `cargo test --test mu41_csharp` (11), `cargo test --test naming_parity` (9).
+
+## 2026-12-11: the C# route callback keeps no nested lambda (MU-41, MU-33)
+
+- F5 of round 2: the C# reader gave a lambda that a local declaration binds inside a top-level route callback an entry of its own, named `f` in the namespace `Program`. The last branch of `append_bound_lambda` no longer read `!inside_entry`. `crapper` reports no such entry, because its route callback is an entry and a bound lambda in an entry without an enclosing name is no entry. The branch reads `!inside_entry` again, as `tools/crapper/src/languages/csharp.rs` does.
+- New corpus case `csharp-route-callbacks.cs.txt` in both copies: a bound lambda and a local function in a top-level `MapGet` callback and a `MapPost` callback. The regenerated rows are `GET /users 1 5` and `POST /items 7 12`, so the mutator names equal the crapper names for this shape (MU-33). New test: `mu_41_csharp_bound_lambda_in_a_route_callback_is_not_an_entry`.
+- The module comment of `src/functions/csharp.rs` now says that a bound lambda that no enclosing name names makes no entry.
+
+## 2026-12-11: a nested entry of a file with no namespace keeps its outcomes (MU-41, R94)
+
+- F6 of round 2: a C# file with no declared namespace gives a nested entry the empty namespace, as the crapper scanner does. `snapshot_path` rejected the empty path part, so `write_namespace` skipped the snapshot with no message and the outcomes of that form were lost.
+- `snapshot_path` keeps its rule for every namespace. `write_namespace` and the canonical set of `write_results` now read the namespace through `path_namespace`, which names the empty namespace `(none)`: no namespace has that name, and the snapshot is `.metrics/mutate/(none).edn`. The snapshot keeps `:namespace ""`, so a later run reads the history back and the mutation ids stay the ones of the port.
+- New test `mu_41_csharp_snapshot_keeps_a_nested_entry_of_a_file_without_a_namespace`: a run on a class with no namespace writes the form `defn/Board.Run.Check`, and a second `--scan` run reads it back with no changed form. PRD MU-41 rule 4 names the file.
+- Why this shape: MU-33 compares the namespace with the crapper scanner, so the namespace stays the namespace of the scanner. The empty value is a legal namespace and an illegal path part, so the path gives it a name.
+
+## 2026-12-11: the PRD names the method body and the obj walk (MU-41, MU-33)
+
+- F3: MU-33 rule 9 said "a generator-free method". The reader takes each method with a body, and CR-40 names a method declaration with a body. The rule now says "a method that has a body".
+- F4: MU-41 rule 3 said that the walk leaves out a `.cs` file below `obj` "below the project root". The walk reads the folders between the walk root and the file. The rule now says that, and that `--changed` reads from the project root.
+
+## 2026-12-11: the M2a mapping is in the log (MU-41, MU-33)
+
+- F2: the M2a commit changed only `tests/naming_parity.rs` and left no entry here. M2a mapped `.cs` to `Language::CSharp` in `language_of`. Why before the corpus: the mutator test maps an unknown extension to TypeScript, so a C# source of the corpus would join the TypeScript check and fail it, and the corpus can land green only after the mapping. M2c then added `check(Language::CSharp)`, which needs the same mapping.
+- Checks: `cargo test --test naming_parity` and `bash ci/naming-corpus.sh check`.

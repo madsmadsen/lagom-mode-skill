@@ -806,3 +806,8 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Added a header line with a `.cs` path and no rows for each source to `tests/naming/expected.txt`, ran `NAMING_REGENERATE=1 cargo test --test naming_parity`, read the rows, and ran `ci/naming-corpus.sh sync`. Why: the rows come from the scanner of this crate (CR-40, CR-41), and the regeneration also wrote the new `HEADER_NOTE` that names CR-40 and CR-41.
 - The step is Step M2b of `plans/csharp-mutator.md`, the one named exception to "one crate for each plan": the corpus is data, no scanner code changed, and the mutator copy gets the same bytes. The mutator test `mu_33_ac_31_csharp_names_the_same_functions_as_crapper` of that plan reads the rows.
 - Checks: `cargo test --test naming_parity` passed, and `bash ci/naming-corpus.sh check` reports that the two copies are the same.
+
+## 2026-12-11: a route callback holds no nested entry (CR-35, CR-40, CR-41)
+
+- Added `tests/naming/sources/csharp-route-callbacks.cs.txt` and regenerated `tests/naming/expected.txt` with `NAMING_REGENERATE=1 cargo test --test naming_parity`, then copied both copies with `ci/naming-corpus.sh sync`. Why: the mutator port of CR-40 made a bound lambda inside a top-level route callback an entry of its own, and the corpus had no source of that shape. The rows `GET /users 1 5` and `POST /items 7 12` are the rows of the scanner of this crate, so the mutator port must give the same entries (MU-33).
+- Checks: `cargo test --test naming_parity` (3 tests) and `bash ci/naming-corpus.sh check`.

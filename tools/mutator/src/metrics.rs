@@ -34,6 +34,20 @@ pub fn source_key(path: &Path, root: &Path) -> String {
         .join("/")
 }
 
+/// The name of an entry whose namespace is empty, such as a nested C# entry of a file with no
+/// declared namespace (MU-41). A path part is never empty, and no namespace has this name.
+const UNNAMED_NAMESPACE: &str = "(none)";
+
+/// The namespace part of a snapshot path. The empty namespace gets `UNNAMED_NAMESPACE` so that
+/// its snapshot is written and read like each other one.
+fn path_namespace(namespace: &str) -> &str {
+    if namespace.is_empty() {
+        UNNAMED_NAMESPACE
+    } else {
+        namespace
+    }
+}
+
 /// Snapshot file for `namespace`; Err when a part is empty, `.` or `..`.
 pub fn snapshot_path(root: &Path, namespace: &str) -> Result<PathBuf, String> {
     let unsafe_namespace = || format!("unsafe namespace {namespace:?}");
@@ -94,7 +108,7 @@ pub fn write_results(
     }
     let canonical: BTreeSet<PathBuf> = touched
         .iter()
-        .filter_map(|namespace| snapshot_path(&root, namespace).ok())
+        .filter_map(|namespace| snapshot_path(&root, path_namespace(namespace)).ok())
         .map(|path| resolve(&path))
         .collect();
     drop_stale(&existing, &touched, &canonical, file_key);
@@ -395,7 +409,7 @@ fn write_namespace(
     outcomes: &Outcomes,
     file_key: &str,
 ) -> Option<PathBuf> {
-    let path = snapshot_path(root, namespace).ok()?;
+    let path = snapshot_path(root, path_namespace(namespace)).ok()?;
     let source = snapshot_source(fresh, &kept.forms, file_key);
     let forms = rendered_forms(kept.forms, fresh);
     let merged = merged_outcomes(kept.outcomes, fresh, outcomes, namespace);

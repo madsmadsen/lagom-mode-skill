@@ -834,3 +834,6 @@ GET /users#2	Program	6	6
 POST /items	Program	7	7
 USE	Program	9	9
 MAP /many	Program	11	11
+== csharp-route-callbacks.cs.txt src/Demo/Program.cs -
+GET /users	Program	1	5
+POST /items	Program	7	12
