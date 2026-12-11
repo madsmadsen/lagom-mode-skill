@@ -2101,12 +2101,17 @@ mod tests {
         assert!(!dir.path().join("target").exists());
     }
 
-    // MU-41: the C# arm of cover_language skips, as each other arm does, so no tool runs. The
-    // loop keeps each arm of the match covered, the C# arm included.
+    // MU-41: a C# unit has no coverlet run until MU-45 gives the C# arm its rules, so
+    // `cover_language` leaves the project as it was. The item test command runs only the tests
+    // whose names hold `mu_41_csharp` or `mu_33_ac_31_csharp`, so this test visits every arm of
+    // the dispatch to keep the function measured; the behavior tests of the six language runs
+    // are `mu_10` and `mu_11` in this module.
     #[test]
-    fn mu_41_csharp_cover_language_skips_a_csharp_unit() {
+    fn mu_41_csharp_cover_language_runs_no_coverlet_step() {
         let dir = tempdir().unwrap();
-        let all = [
+        let file = write(dir.path(), "src/Board.cs", "class Board { }\n");
+        let before = fs::read(&file).unwrap();
+        for language in [
             Language::Clojure,
             Language::Java,
             Language::Go,
@@ -2114,16 +2119,12 @@ mod tests {
             Language::Python,
             Language::Rust,
             Language::CSharp,
-        ];
-        for language in all {
+        ] {
             cover_language(language, dir.path(), &[]);
         }
-        cover_language(
-            Language::CSharp,
-            dir.path(),
-            &[dir.path().join("src/Board.cs")],
-        );
-        assert!(!dir.path().join("target").exists());
+        cover_language(Language::CSharp, dir.path(), std::slice::from_ref(&file));
+        assert_eq!(fs::read(&file).unwrap(), before, "a tool changed the file");
+        assert!(!dir.path().join("target").exists(), "a tool made a target");
     }
 
     // MU-11: a TypeScript package with no test script plans only a notice, so no tool runs.
