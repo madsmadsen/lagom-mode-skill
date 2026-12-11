@@ -1169,3 +1169,22 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - The negative greps hold: no `cobertura`, no `dotnet-coverage`, no `TestCategory`, no
   `Command::new("dotnet` in `tests`, and no `.csharp-restore` without a tool prefix in the code,
   the README, or the PRD.
+
+## 2026-12-11: review fixes for the C# coverage run (MU-45)
+
+- Why: the format check failed on the new code, and four review findings named defects of the C# run.
+  A left folder whose `pid.txt` names the running process id was called live, so the claim failed and
+  the run warned about itself. A snapshot read error other than `NotFound` counted as "the file did
+  not exist", so the guard deleted a file that the user could not read. The README named the copy
+  layout wrong for a hand restore, and MU-45 did not state D18 or D19.
+- What: the crate is formatted. `left_by_live_run` calls a folder dead when its `pid.txt` names this
+  process, because this run has not claimed it. `snapshot_file` records only `NotFound` as absent;
+  any other read error warns `coverlet.collector could not be added: cannot read <file>: <error>. C#
+  coverage will score 0%.`, deletes the claimed folder, and runs no add. The README names
+  `before/root/` and `before/above/`, and the `root/` prefix of `absent.txt`. MU-45 states D18 (no
+  install script flag, no version) and D19 (no `--coverage.include`, and the uncovered sites of a
+  project that no test project references), and rule 14 no longer cites D19.
+- Proof: `mu_45_csharp_recovery_restores_a_left_snapshot_of_its_own_process` restores a folder whose
+  `pid.txt` is the own process id. `mu_45_csharp_unreadable_snapshot_file_skips_without_deleting_it`
+  makes `packages.lock.json` unreadable: no command runs, the warning names the file, and the file
+  stays. `cargo test -- mu_45_csharp` passes 65 cases.

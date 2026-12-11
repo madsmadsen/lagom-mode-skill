@@ -106,8 +106,8 @@ fn mu_45_csharp_coverage_installs_the_collector_restores_the_files_and_merges_th
     assert!(add < restore && restore < test, "{calls:?}");
     assert!(calls[test].contains("--no-restore"), "{calls:?}");
 
-    let merged = fs::read_to_string(root.join("target/coverage/csharp/lcov.info"))
-        .expect("merged report");
+    let merged =
+        fs::read_to_string(root.join("target/coverage/csharp/lcov.info")).expect("merged report");
     assert_eq!(
         merged,
         "SF:src/Demo/Board.cs\nDA:5,3\nBRDA:5,0,0,1\nBRDA:5,0,1,0\nend_of_record\n"
