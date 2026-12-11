@@ -719,3 +719,8 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 - `append_bound_lambda` no longer reads `!inside_entry` in its last branch. A bound lambda inside an entry is an entry of its own, so the branch is reached only outside an entry.
 - New tests: a static constructor reads `.cctor`, a file-scoped namespace gives each entry its namespace, a named argument keeps the route path, a route call in a field initializer takes the declared namespace, a route callback in parentheses is still a route entry, and a local function in a route callback makes no second entry.
 - Checks: `cargo test --lib mu_41_csharp` (8 tests), `cargo test --test mu41_csharp` (11 tests), `cargo test --test naming_parity` (9 tests).
+
+## 2026-12-11: the short help and the long help both name C# (MU-41, R92)
+
+- `mu_41_csharp_help_names_the_language` now runs `-h` and `--help` and asserts that each one names C# and the coverlet collector. Why: the row R92 names the two help runs `flag-help-short` and `flag-help-long`, and the two fixes `help-short-names-csharp` and `help-long-names-csharp` cover the difference of each run.
+- Checks: `cargo test --test mu41_csharp mu_41_csharp_help`.

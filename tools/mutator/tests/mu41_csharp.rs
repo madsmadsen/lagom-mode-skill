@@ -298,12 +298,26 @@ fn mu_41_csharp_snapshot_keeps_dot_ctor_and_operator_names() {
     );
 }
 
-// AC-39 (MU-41, R92): the help names C# in its language lists.
+// AC-39 (MU-41, R92): the short help and the long help name C# in their language lists, and the
+// two help runs of `parity/coverage.toml` name the fixes `help-short-names-csharp` and
+// `help-long-names-csharp` for the difference from the original.
 #[test]
 fn mu_41_csharp_help_names_the_language() {
     let dir = tempfile::tempdir().unwrap();
-    let out = run(dir.path(), &["--help"]);
-    assert_eq!(out.code, 0, "stderr:\n{}", out.stderr);
-    assert!(out.stdout.contains("C#"), "help:\n{}", out.stdout);
-    assert!(out.stdout.contains("coverlet"), "help:\n{}", out.stdout);
+    let short = run(dir.path(), &["-h"]);
+    assert_eq!(short.code, 0, "stderr:\n{}", short.stderr);
+    assert!(short.stdout.contains("C#"), "short help:\n{}", short.stdout);
+    assert!(
+        short.stdout.contains("coverlet"),
+        "short help:\n{}",
+        short.stdout
+    );
+    let long = run(dir.path(), &["--help"]);
+    assert_eq!(long.code, 0, "stderr:\n{}", long.stderr);
+    assert!(long.stdout.contains("C#"), "long help:\n{}", long.stdout);
+    assert!(
+        long.stdout.contains("coverlet"),
+        "long help:\n{}",
+        long.stdout
+    );
 }
