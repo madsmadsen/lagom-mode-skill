@@ -370,12 +370,20 @@ fn modules_with(files: &[PathBuf], extension: &str, marker: &str, root: &Path) -
 fn cover_language(language: Language, root: &Path, files: &[PathBuf]) {
     match language {
         Language::Clojure => cover_clojure(root),
-        Language::Java => cover_marked(root, files, &JAVA),
-        Language::Go => cover_marked(root, files, &GO),
+        Language::Java | Language::Go => cover_marked(root, files, marked_for(language)),
         Language::TypeScript => cover_typescript(root, files),
         Language::Python => cover_python(root, files),
         Language::Rust => cover_rust(root, files),
         Language::CSharp => cover_csharp(root, files),
+    }
+}
+
+/// The module markers of the two languages that run a marked test command.
+fn marked_for(language: Language) -> &'static Marked {
+    if matches!(language, Language::Go) {
+        &GO
+    } else {
+        &JAVA
     }
 }
 

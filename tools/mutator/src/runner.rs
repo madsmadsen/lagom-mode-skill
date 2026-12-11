@@ -418,21 +418,7 @@ fn plan(language: Language, root: &Path, source: &Path) -> (Command, PathBuf) {
             let directory = nearest_marker(source, root, &["deps.edn", "bb.edn"]);
             (clojure_command(&directory), directory)
         }
-        Language::Java => {
-            let directory = nearest_marker(source, root, &["pom.xml"]);
-            (
-                argv(["mvn", "-q", "test", "-DexcludeTags=no-mutate"]),
-                directory,
-            )
-        }
-        Language::Go => {
-            let directory = nearest_marker(source, root, &["go.mod"]);
-            let package = go_package(&directory, source);
-            (
-                argv(["go", "test", "-count=1", package.as_str()]),
-                directory,
-            )
-        }
+        Language::Java | Language::Go => marked_plan(language, root, source),
         Language::TypeScript => {
             let directory = nearest_marker(source, root, &["package.json"]);
             (argv(["npm", "test"]), directory)
@@ -452,6 +438,24 @@ fn plan(language: Language, root: &Path, source: &Path) -> (Command, PathBuf) {
                 .unwrap_or_else(|| root.to_path_buf());
             (argv(["dotnet", "test"]), directory)
         }
+    }
+}
+
+/// The test command of the two languages that run a marked test in their build tool.
+fn marked_plan(language: Language, root: &Path, source: &Path) -> (Command, PathBuf) {
+    if matches!(language, Language::Go) {
+        let directory = nearest_marker(source, root, &["go.mod"]);
+        let package = go_package(&directory, source);
+        (
+            argv(["go", "test", "-count=1", package.as_str()]),
+            directory,
+        )
+    } else {
+        let directory = nearest_marker(source, root, &["pom.xml"]);
+        (
+            argv(["mvn", "-q", "test", "-DexcludeTags=no-mutate"]),
+            directory,
+        )
     }
 }
 

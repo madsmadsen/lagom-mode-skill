@@ -1409,6 +1409,31 @@ mod tests {
         );
     }
 
+    /// MU-45 (MU-41, MU-7, D14): `--changed` picks the C# sources that the C# coverage run
+    /// mutates, so the C# file below `obj`, the C# test file, and the file that is not source stay
+    /// out. The C# coverage command runs only the tests whose names hold `mu_45_csharp`.
+    #[test]
+    fn mu_45_csharp_changed_sources_keep_the_csharp_sources_of_the_coverage_run() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = resolve(dir.path());
+        for name in [
+            "src/Board.cs",
+            "src/obj/Gen.cs",
+            "src/BoardTests.cs",
+            "src/obj/helper.py",
+            "src/notes.txt",
+        ] {
+            write(&root.join(name), "content\n");
+        }
+        run_git(&root, &["init", "-q"]);
+        let mut selected = changed_sources(&root).expect("git status reads");
+        selected.sort();
+        assert_eq!(
+            selected,
+            vec![root.join("src/Board.cs"), root.join("src/obj/helper.py")]
+        );
+    }
+
     /// MU-7: a directory, a named file, a filter, and `-s` pick the files they should; a test file
     /// named on the command line is skipped; a path outside the root is dropped.
     #[test]
