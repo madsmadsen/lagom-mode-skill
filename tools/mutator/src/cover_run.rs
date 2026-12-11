@@ -1788,7 +1788,7 @@ fn snapshot_dest(root: &Path, mirror: &Path) -> PathBuf {
 /// temporary folder that the run cannot make gives its real error, not the warning of
 /// another run (MU-45).
 fn claim(root: &Path, unit: &Path, notify: &mut dyn FnMut(&str)) -> bool {
-    let tmp = tmp_restore(root, own_pid());
+    let tmp = sibling_restore(root, "tmp", own_pid());
     if let Err(error) = make_claim_folder(root, &tmp) {
         let _ = fs::remove_dir_all(&tmp);
         notify(&format!(
@@ -1811,7 +1811,7 @@ fn claim(root: &Path, unit: &Path, notify: &mut dyn FnMut(&str)) -> bool {
 fn make_claim_folder(root: &Path, tmp: &Path) -> io::Result<()> {
     let pid = own_pid();
     fs::create_dir_all(root.join("target"))?;
-    let _ = fs::remove_dir_all(old_restore(root, pid));
+    let _ = fs::remove_dir_all(sibling_restore(root, "old", pid));
     let _ = fs::remove_dir_all(tmp);
     fs::create_dir(tmp)?;
     fs::write(tmp.join(PID_FILE), pid.to_string())
@@ -1986,14 +1986,11 @@ fn crapper_restore(root: &Path) -> PathBuf {
     root.join("target").join(CRAPPER_RESTORE)
 }
 
-fn tmp_restore(root: &Path, pid: i32) -> PathBuf {
+/// The `.tmp-<pid>` and `.old-<pid>` folders beside the snapshot folder. The run deletes a
+/// left folder of one of these names only for a dead run (MU-45).
+fn sibling_restore(root: &Path, kind: &str, pid: i32) -> PathBuf {
     root.join("target")
-        .join(format!("{CSHARP_RESTORE}.tmp-{pid}"))
-}
-
-fn old_restore(root: &Path, pid: i32) -> PathBuf {
-    root.join("target")
-        .join(format!("{CSHARP_RESTORE}.old-{pid}"))
+        .join(format!("{CSHARP_RESTORE}.{kind}-{pid}"))
 }
 
 fn kept_restore(root: &Path) -> PathBuf {
@@ -2316,7 +2313,7 @@ fn delete_snapshot(root: &Path) {
 fn delete_snapshot_with(root: &Path, pid: i32) {
     let restore = own_restore(root);
     if restore.exists() {
-        let old = old_restore(root, pid);
+        let old = sibling_restore(root, "old", pid);
         delete_dir(&old);
         if fs::rename(&restore, &old).is_ok() {
             delete_dir(&old);
@@ -4770,7 +4767,7 @@ mod tests {
             )]
         );
         assert_eq!(fs::read_to_string(holder.join(PID_FILE)).unwrap(), "1");
-        assert!(!tmp_restore(&root, own_pid()).exists());
+        assert!(!sibling_restore(&root, "tmp", own_pid()).exists());
     }
 
     // MU-45: a holder folder without a readable pid.txt counts as another run, names
@@ -4809,7 +4806,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         let root = resolve(tmp.path());
         fs::create_dir_all(root.join("target")).unwrap();
-        fs::write(tmp_restore(&root, own_pid()), "stuck").unwrap();
+        fs::write(sibling_restore(&root, "tmp", own_pid()), "stuck").unwrap();
         let mut warnings = Vec::new();
         let claimed = claim(&root, &root, &mut |message| {
             warnings.push(message.to_string())
@@ -4981,8 +4978,8 @@ mod tests {
         assert_eq!(fs::read_to_string(&project).unwrap(), "original");
         assert!(!own_restore(&root).exists());
 
-        let dead_tmp = tmp_restore(&root, 424242);
-        let dead_old = old_restore(&root, 424242);
+        let dead_tmp = sibling_restore(&root, "tmp", 424242);
+        let dead_old = sibling_restore(&root, "old", 424242);
         let bad = root
             .join("target")
             .join(format!("{CSHARP_RESTORE}.tmp-abc"));
@@ -4997,8 +4994,8 @@ mod tests {
         assert!(!bad.exists());
 
         let own = own_pid();
-        let own_tmp = tmp_restore(&root, own);
-        let own_old = old_restore(&root, own);
+        let own_tmp = sibling_restore(&root, "tmp", own);
+        let own_old = sibling_restore(&root, "old", own);
         for dir in [&own_tmp, &own_old] {
             fs::create_dir_all(dir).unwrap();
             fs::write(dir.join("note.txt"), "own\n").unwrap();
