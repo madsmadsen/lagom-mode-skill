@@ -11,6 +11,21 @@ pub fn resolve(path: &Path) -> PathBuf {
     canonical_prefix(&absolute)
 }
 
+/// Whether `dir` holds a file with one of `extensions`. A directory whose name ends in one of them
+/// does not count.
+pub fn holds_extension(dir: &Path, extensions: &[&str]) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry
+                    .path()
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extensions.contains(&extension))
+        })
+    })
+}
+
 fn canonical_prefix(path: &Path) -> PathBuf {
     if let Ok(real) = fs::canonicalize(path) {
         return real;

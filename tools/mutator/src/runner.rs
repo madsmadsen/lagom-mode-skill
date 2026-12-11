@@ -12,6 +12,7 @@ use std::process::{self, Child, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::fs_util::holds_extension;
 use crate::memory;
 use crate::model::Language;
 
@@ -445,8 +446,33 @@ fn plan(language: Language, root: &Path, source: &Path) -> (Command, PathBuf) {
                 nearest_marker(source, root, &["pyproject.toml", "pytest.ini", "setup.cfg"]);
             (python_command(&directory), directory)
         }
-        // MU-43 gives C# the nearest solution folder; until then the port runs the plain command.
-        Language::CSharp => (argv(["dotnet", "test"]), root.to_path_buf()),
+        // MU-43: C# runs `dotnet test` at the nearest solution folder, else in the root.
+        Language::CSharp => {
+            let directory = nearest_extension(source, root, &["sln", "slnx"])
+                .unwrap_or_else(|| root.to_path_buf());
+            (argv(["dotnet", "test"]), directory)
+        }
+    }
+}
+
+/// The nearest directory at or above `start` that holds a file with one of `extensions`, never above
+/// `stop`. It is the walk of `nearest` for a file extension (MU-43).
+fn nearest_extension(start: &Path, stop: &Path, extensions: &[&str]) -> Option<PathBuf> {
+    let start_dir = if start.is_dir() {
+        start
+    } else {
+        start.parent()?
+    };
+    let stop = resolved(stop);
+    let mut current = resolved(start_dir);
+    loop {
+        if holds_extension(&current, extensions) {
+            return Some(current);
+        }
+        if current == stop {
+            return None;
+        }
+        current = current.parent()?.to_path_buf();
     }
 }
 
@@ -1258,5 +1284,25 @@ mod tests {
         let (command, directory) = test_plan(&root, &source, Language::Python, None);
         assert_eq!(command, argv([venv.as_str(), "-m", "pytest"]));
         assert_eq!(directory, root_resolved);
+    }
+
+    // MU-44: the run folder of a C# file is below target/.csharp/mutation-workers, and the run
+    // folder of a Python file is below target/mutation-workers. worker_home finds both.
+    #[test]
+    fn mu_44_csharp_worker_tree_is_under_a_dot_folder() {
+        let tmp = tempdir().expect("tempdir");
+        let root = tmp.path();
+        let csharp = crate::workers::run_dir_parent(root, "src/Lib/Calc.cs");
+        assert_eq!(csharp, root.join("target/.csharp/mutation-workers"));
+        let run = crate::workers::new_run_dir(&csharp).expect("C# run dir");
+        let worker = run.join("worker-0");
+        fs::create_dir(&worker).expect("C# worker dir");
+        assert_eq!(worker_home(&worker), Some(worker.clone()));
+        let other = crate::workers::run_dir_parent(root, "src/app.py");
+        assert_eq!(other, root.join("target/mutation-workers"));
+        let run = crate::workers::new_run_dir(&other).expect("Python run dir");
+        let worker = run.join("worker-0");
+        fs::create_dir(&worker).expect("Python worker dir");
+        assert_eq!(worker_home(&worker), Some(worker.clone()));
     }
 }

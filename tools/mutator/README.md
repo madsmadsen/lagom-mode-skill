@@ -203,6 +203,32 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
     C# project that sets `TreatWarningsAsErrors` or lists codes in `WarningsAsErrors`, so that a
     warning that a mutant turns into an error does not kill it. The original reads no C# file.
 
+21. `csharp-default-test-command` (MU-43). A C# file without `--test-command` runs `dotnet test`
+    as an argument vector, with no filter, in the nearest folder above the source file that holds a
+    `*.sln` or `*.slnx` file, else in the project root. Plain `dotnet test` finds a lone `.slnx`
+    file. A folder with two solution files fails with `MSB1011` and exit 1, and a folder with no
+    project or solution file fails with `MSB1003` and exit 1, before any test runs. A project at
+    the root with its tests in a subfolder gives `MSB1011` for a plain `dotnet test` too, because
+    the folder holds a project and a solution. For such a project, pass
+    `--test-command "dotnet test <path>.sln"` with the real path of the solution. The original
+    reads no C# file.
+
+22. `csharp-worker-isolation` (MU-44). A C# run places its workers below
+    `target/.csharp/mutation-workers`, so a project at the root does not compile the worker tree.
+    Each folder that holds a `*.csproj` file, and the root when it holds one, is a real folder in
+    the worker with an empty real `bin` and `obj`, so each worker builds each project into its own
+    build output and the root `bin` and `obj` stay untouched. The worker copies the `*.csproj`
+    files and the `*.sln` and `*.slnx` files of the root and of the folder where the test command
+    runs. The root `global.json`, `Directory.Build.props`, `Directory.Build.targets`,
+    `Directory.Packages.props`, and `NuGet.config` are neither linked nor copied, so MSBuild and
+    NuGet walk up to the root originals and a `Directory.Build.targets` keeps its paths. A root
+    with no `*.csproj` file keeps its links to `bin` and `obj`, so a project that keeps scripts in
+    `bin/` still works. A project at the root with its tests in a subfolder needs
+    `<Compile Remove="Tests/**" />` in the root project file, with the real folder name. Without
+    it the root project also compiles the test sources and fails with `CS0246`. Each worker starts
+    with empty `obj` folders, so it restores its own NuGet packages: a worker needs the same feed
+    access as a root build. The original reads no C# file.
+
 ## Coverage installs and the network
 
 MU-11: when a coverage tool is missing, the port installs it the same way as the original, and it
