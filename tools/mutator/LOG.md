@@ -1203,3 +1203,19 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Proof: `mu_45_csharp_install_ignores_a_crapper_folder_of_its_own_process` gives a crapper folder a
   `pid.txt` of the own process id: the install runs its add, and no warning names a crapper run.
   `cargo test -- mu_45_csharp` passes 66 cases.
+
+## 2026-12-11: round 1 fixes for the whole-plan lagom gate (W5, MU-41, MU-43, MU-45)
+
+- Why: the whole-plan lagom gate of the plan failed for three runs. `cover_language` rose from
+  crapper complexity 7 to 8 and `plan` from 7 to 8 when each got its C# arm, so crapper exited 2
+  with no base allowance. The C# lines of `changed_sources` and `below_obj_csharp` in `cli.rs` had
+  no coverage under the C# coverage command of the file's owner (`cargo test -- mu_45_csharp`), so
+  mutator counted 5 uncovered sites in 2 forms.
+- What: `cover_language` and `plan` keep Java and Go in one arm each, and a small helper
+  (`marked_for`, `marked_plan`) picks the language inside it, so both dispatch functions are back
+  at complexity 7. A new unit test in `src/cli.rs`,
+  `mu_45_csharp_changed_sources_keep_the_csharp_sources_of_the_coverage_run`, runs `--changed` on
+  a C# project: the C# source outside `obj` and the Python file under `obj` stay, and the C# file
+  below `obj`, the C# test file, and the file that is not source stay out.
+- Proof: `cargo test` passes 848 cases, and `cargo fmt --check` and `cargo clippy --all-targets`
+  pass.
