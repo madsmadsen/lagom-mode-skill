@@ -379,3 +379,20 @@ fixture = "tests/mu44_csharp_workers.rs (project built inline)"
 test = "tests/mu44_csharp_workers.rs::mu_44_csharp_worker_has_its_own_obj_and_bin"
 changes_snapshot_keys_or_shape = false
 approved = false
+
+[[fix]]
+id = "csharp-coverage"
+requirement = "MU-45"
+description = """The original has no C# coverage run. The port runs `dotnet test` with the coverlet
+collector for the nearest solution of each selected C# file, merges the LCOV report of each test
+project into one `lcov.info` for the solution (D5), and reads that report for C# (D19). A test
+project without the collector gets one short window: the project file, the lock file, and each
+central package file are copied, `dotnet add package coverlet.collector` runs, the solution is
+restored, the files are put back from a drop guard, and the test run uses `--no-restore` (D6).
+The snapshot folder `target/.mutator-csharp-restore/` lets the next run restore the files after a
+kill (D18)."""
+changed_behavior = "A C# file gets coverage from `dotnet test` with the coverlet collector. The reports of the test projects of a solution merge into one `lcov.info`. A test project without the collector gets it for one short window, and its files are back before the test run. `--coverage-report` accepts a C# `lcov.info`."
+fixture = "tests/mu45_csharp_coverage.rs (project built inline)"
+test = "tests/mu45_csharp_coverage.rs::mu_45_csharp_coverage_installs_the_collector_restores_the_files_and_merges_the_reports"
+changes_snapshot_keys_or_shape = false
+approved = false

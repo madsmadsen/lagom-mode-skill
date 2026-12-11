@@ -1140,3 +1140,32 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Proof: `tests/mu44_csharp_workers.rs` builds each layout inline and checks the worker tree. The help
   sentence is checked by the two help cases, and `tests/mu43_csharp_test_command.rs` and
   `tests/mu44_csharp_workers.rs` run under the W3 test command.
+
+## 2026-12-11: the C# coverage run (MU-45, AC-43)
+
+- Why: a C# file had no coverage run, so every site of it was an uncovered site. The TypeScript
+  coverage of the port has no merge step, because a TypeScript package writes one report. A C#
+  solution writes one `coverage.info` for each test project (`docs/evidence/csharp/EVIDENCE.md`
+  §5, §12), and the port keeps only the last record of a `SF` path, so the reports must merge (D5).
+  The collector install must span `dotnet add package` and `dotnet restore`, because a restore
+  right after the add loses the collector (§6), so the install keeps a snapshot under
+  `target/.mutator-csharp-restore/` and a drop guard, and the next run recovers a left folder.
+- What: `COVER_ORDER` grows to seven languages with C# last, `COVERAGE_DIRS` gets `csharp`, and
+  `cover_language` runs `cover_csharp`. The run takes the nearest solution of each selected C#
+  file, runs `dotnet test` with the collector and the LCOV format, merges the report of each test
+  project into `<report folder>/lcov.info`, and warns for two solutions, a non-zero exit, and a
+  missing report. A test project without `coverlet.collector` gets it for one short window: one
+  snapshot for all adds, the own folder claimed with one rename of a `.tmp-<pid>` folder, one read
+  of `pid.txt` of `<root>/target/.crapper-csharp-restore/`, `dotnet restore <solution>`, the drop
+  guard, and `dotnet test <solution> --no-restore`. Recovery runs in `cli::run` after the root is
+  resolved and before `select_files`, with `libc::kill(pid, libc::c_int::default())` as the live
+  check. `lines_with` reads the C# `lcov.info` through its existing LCOV arm; no report name is
+  added (D19).
+- Proof: the unit tests of `src/cover_run.rs` pass the `exec` closure and the live check as
+  arguments, as the crapper tests of C3 item 8 and C4 items 9 and 13 do, and
+  `tests/mu45_csharp_coverage.rs` runs the binary with a fake `dotnet` on a restricted `PATH`.
+  `cargo test -- mu_45_csharp` passes 63 cases. The live check uses the own process, an ended
+  child that its parent has waited for, and PID 1 when it gives `EPERM` (§44, §45).
+- The negative greps hold: no `cobertura`, no `dotnet-coverage`, no `TestCategory`, no
+  `Command::new("dotnet` in `tests`, and no `.csharp-restore` without a tool prefix in the code,
+  the README, or the PRD.

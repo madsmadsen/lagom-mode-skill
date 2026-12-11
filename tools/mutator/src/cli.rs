@@ -979,6 +979,7 @@ pub fn run(args: &[String]) -> i32 {
         return print_help(&options);
     }
     let root = resolve(&options.project_root);
+    cover_run::recover_csharp(&root);
     match select_files(&options, &root) {
         Ok(files) => execute(&options, &root, &files),
         Err(err) => {
