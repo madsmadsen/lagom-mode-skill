@@ -579,6 +579,85 @@ mod tests {
         ));
     }
 
+    // MU-41: each language arm of `is_private` reads the rule that its language names. The C#
+    // arm reads the word `private` in the header, as the Java arm does.
+    #[test]
+    fn mu_41_csharp_privacy_rule_reads_each_language() {
+        let clj_private = "(defn- hide [] 1)\n";
+        let clj_public = "(defn show [] 1)\n";
+        assert!(is_private(Language::Clojure, "hide", clj_private, 1, 1));
+        assert!(!is_private(Language::Clojure, "show", clj_public, 1, 1));
+
+        let java_private = "private void hide() {}\n";
+        let java_public = "void show() {}\n";
+        assert!(is_private(Language::Java, "hide", java_private, 1, 1));
+        assert!(!is_private(Language::Java, "show", java_public, 1, 1));
+
+        assert!(is_private(Language::Go, "hide", "func hide() {}\n", 1, 1));
+        assert!(!is_private(Language::Go, "Show", "func Show() {}\n", 1, 1));
+
+        assert!(is_private(
+            Language::Python,
+            "_hide",
+            "def _hide():\n    pass\n",
+            1,
+            2
+        ));
+        assert!(!is_private(
+            Language::Python,
+            "show",
+            "def show():\n    pass\n",
+            1,
+            2
+        ));
+
+        assert!(is_private(Language::Rust, "hide", "fn hide() {}\n", 1, 1));
+        assert!(!is_private(
+            Language::Rust,
+            "show",
+            "pub fn show() {}\n",
+            1,
+            1
+        ));
+
+        assert!(is_private(
+            Language::TypeScript,
+            "#hidden",
+            "const x = 1;\n",
+            1,
+            1
+        ));
+        assert!(is_private(
+            Language::TypeScript,
+            "hide",
+            "private hide() {}\n",
+            1,
+            1
+        ));
+        assert!(!is_private(
+            Language::TypeScript,
+            "show",
+            "public show() {}\n",
+            1,
+            1
+        ));
+
+        assert!(is_private(
+            Language::CSharp,
+            ".ctor",
+            "    private Board(int size)\n    {\n    }\n",
+            1,
+            3
+        ));
+        assert!(!is_private(
+            Language::CSharp,
+            "operator +",
+            "    public static Board operator +(Board a, Board b) => a;\n",
+            1,
+            1
+        ));
+    }
+
     // MU-9: Rust privacy needs a pub keyword followed by whitespace after any attributes
     #[test]
     fn mu_9_rust_privacy_needs_a_pub_keyword_after_attributes() {

@@ -652,3 +652,37 @@ fn append_routes(found: &mut Found, mut routes: Vec<Route<'_>>, data: &[u8]) {
         push_route(found, route.callback, &label, &namespace);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(source: &str) -> Vec<Function> {
+        functions_in_source(source, "src/Demo/Program.cs", None)
+    }
+
+    // MU-41: an interpolated route path keeps its body as the label, and a route callback that
+    // holds a local function stays a route entry.
+    #[test]
+    fn mu_41_csharp_interpolated_route_path_is_the_label() {
+        let source = "app.MapGet($\"/users/{id}\", () =>\n{\n    int Next(int x) => x + 1;\n    return Next(0);\n});\n";
+        let found = entries(source);
+        let route = found
+            .iter()
+            .find(|entry| entry.declared.as_deref() == Some(""))
+            .expect("route entry");
+        assert_eq!(route.name, "GET /users/{id}");
+        assert_eq!(route.namespace, "Program");
+    }
+
+    // MU-41: a bound lambda that is not a route callback makes no route entry, and the local
+    // function inside it is a nested entry of the method.
+    #[test]
+    fn mu_41_csharp_lambda_in_a_method_is_not_a_route() {
+        let source = "class Board\n{\n    void Run()\n    {\n        Action a = () =>\n        {\n            int Inner(int x) => x + 1;\n            _ = Inner(0);\n        };\n        a();\n    }\n}\n";
+        let found = entries(source);
+        let names: Vec<&str> = found.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["Run", "Board.Run.a", "Board.Run.a.Inner"]);
+        assert!(found.iter().all(|entry| entry.declared.is_none()));
+    }
+}
