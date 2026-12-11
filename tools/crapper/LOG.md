@@ -811,3 +811,8 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 
 - Added `tests/naming/sources/csharp-route-callbacks.cs.txt` and regenerated `tests/naming/expected.txt` with `NAMING_REGENERATE=1 cargo test --test naming_parity`, then copied both copies with `ci/naming-corpus.sh sync`. Why: the mutator port of CR-40 made a bound lambda inside a top-level route callback an entry of its own, and the corpus had no source of that shape. The rows `GET /users 1 5` and `POST /items 7 12` are the rows of the scanner of this crate, so the mutator port must give the same entries (MU-33).
 - Checks: `cargo test --test naming_parity` (3 tests) and `bash ci/naming-corpus.sh check`.
+
+## 2026-12-11: the README hand-restore text matches the skill (CR-43, SK-32)
+
+- Replaced the hand-restore paragraph of the C# section of `README.md` with the text of `skills/crapper/SKILL.md`. Why: the skill review found that the old text had no name limits, no `after/` check, no link rule, and no kept folder, so it told the reader to do more than the restore of the crate does (`snapshot_copy_name`, `snapshot_ours`, `finish_recovery` in `src/runners/csharp_cov.rs`).
+- Checks: the paragraph is the same text as the skill, except that the last sentence says "mutator README" in place of "mutator skill". No code changed.
