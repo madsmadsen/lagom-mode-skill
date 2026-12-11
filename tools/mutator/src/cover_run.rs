@@ -1534,9 +1534,18 @@ fn install_collector(
         delete_snapshot(root);
         return Install::Skipped;
     }
+    let files = match snapshot_files(root, &projects) {
+        Ok(files) => files,
+        // A file that exists but cannot be read is not absent: the guard would delete it.
+        Err((path, error)) => {
+            notify(&snapshot_read_warning(&path, &error));
+            delete_snapshot(root);
+            return Install::Skipped;
+        }
+    };
     let mut guard = Guard {
         root: root.to_path_buf(),
-        files: Some(snapshot_files(root, &projects)),
+        files: Some(files),
     };
     write_before(&guard);
     for project in &projects {
@@ -1708,7 +1717,11 @@ fn props_above(root: &Path) -> Option<PathBuf> {
     }
 }
 
-fn snapshot_files(root: &Path, projects: &[PathBuf]) -> Vec<SnapshotFile> {
+/// The snapshot files of the projects, or the first file that exists but cannot be read.
+fn snapshot_files(
+    root: &Path,
+    projects: &[PathBuf],
+) -> Result<Vec<SnapshotFile>, (PathBuf, io::Error)> {
     let mut paths: Vec<PathBuf> = projects
         .iter()
         .flat_map(|project| snapshot_paths(root, project))
@@ -1721,14 +1734,20 @@ fn snapshot_files(root: &Path, projects: &[PathBuf]) -> Vec<SnapshotFile> {
         .collect()
 }
 
-fn snapshot_file(root: &Path, path: PathBuf) -> SnapshotFile {
+/// A file that does not exist is recorded as absent. A file that exists and cannot be read
+/// is an error: the snapshot would record it as absent, and the guard would delete it.
+fn snapshot_file(root: &Path, path: PathBuf) -> Result<SnapshotFile, (PathBuf, io::Error)> {
     let mirror = mirror_of(root, &path);
-    let before = fs::read(&path).ok();
-    SnapshotFile {
+    let before = match fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err((path, error)),
+    };
+    Ok(SnapshotFile {
         path,
         mirror,
         before,
-    }
+    })
 }
 
 /// The name of a copy below `before/` and `after/`: the path below the root below `root/`,
@@ -1912,6 +1931,15 @@ fn install_warning(project: &Path, reason: &str) -> String {
     )
 }
 
+/// The warning of an install that reads a file it cannot copy. The guard would delete a file
+/// that it records as absent, so the run adds nothing and changes nothing (MU-45).
+fn snapshot_read_warning(path: &Path, error: &io::Error) -> String {
+    format!(
+        "coverlet.collector could not be added: cannot read {}: {error}. C# coverage will score 0%.",
+        path.display()
+    )
+}
+
 fn mutator_busy_warning(root: &Path, unit: &Path, pid: Option<i32>) -> String {
     format!(
         "Another mutator run (process {}) is changing the C# project files under {}. C# coverage of {} will score 0%. Its snapshot folder is {}/.",
@@ -1945,11 +1973,13 @@ fn crapper_restore(root: &Path) -> PathBuf {
 }
 
 fn tmp_restore(root: &Path, pid: i32) -> PathBuf {
-    root.join("target").join(format!("{CSHARP_RESTORE}.tmp-{pid}"))
+    root.join("target")
+        .join(format!("{CSHARP_RESTORE}.tmp-{pid}"))
 }
 
 fn old_restore(root: &Path, pid: i32) -> PathBuf {
-    root.join("target").join(format!("{CSHARP_RESTORE}.old-{pid}"))
+    root.join("target")
+        .join(format!("{CSHARP_RESTORE}.old-{pid}"))
 }
 
 fn kept_restore(root: &Path) -> PathBuf {
@@ -1989,10 +2019,16 @@ fn live_pid(folder: &Path, check: &mut dyn FnMut(i32) -> bool) -> Option<i32> {
     check(pid).then_some(pid)
 }
 
+/// Whether a left folder belongs to a live run. A folder whose `pid.txt` names this process
+/// is dead: this run has not claimed it yet, and no other live process has its process ID.
+fn left_by_live_run(folder: &Path, check: &mut dyn FnMut(i32) -> bool) -> bool {
+    live_pid(folder, check).is_some_and(|pid| pid != own_pid())
+}
+
 fn recover_with(root: &Path, check: &mut dyn FnMut(i32) -> bool, notify: &mut dyn FnMut(&str)) {
     let root = resolve(root);
     let restore = own_restore(&root);
-    if live_pid(&restore, check).is_some() {
+    if left_by_live_run(&restore, check) {
         delete_leftovers(&root, check);
         return;
     }
@@ -3564,10 +3600,14 @@ mod tests {
 
         fs::create_dir_all(root.join("Fake.sln")).unwrap();
         let mut calls = Calls::new();
-        let warnings = cover_with(&root, &[root.join("src/Demo/Board.cs")], &mut |command, cwd| {
-            calls.push((command.clone(), cwd.to_path_buf()));
-            0
-        });
+        let warnings = cover_with(
+            &root,
+            &[root.join("src/Demo/Board.cs")],
+            &mut |command, cwd| {
+                calls.push((command.clone(), cwd.to_path_buf()));
+                0
+            },
+        );
         assert!(calls.is_empty());
         assert_eq!(warnings, vec!["No .sln or .slnx; skipping C# coverage."]);
 
@@ -4426,9 +4466,11 @@ mod tests {
             if is_restore(command) {
                 return 0;
             }
-            assert!(fs::read_to_string(&props)
-                .unwrap()
-                .ends_with("</Project>\n"));
+            assert!(
+                fs::read_to_string(&props)
+                    .unwrap()
+                    .ends_with("</Project>\n")
+            );
             write_report(
                 &raw_of(command),
                 "one",
@@ -4437,9 +4479,11 @@ mod tests {
             0
         });
         assert_eq!(warnings, vec![install_notice(&project)]);
-        assert!(fs::read_to_string(&props)
-            .unwrap()
-            .ends_with("</Project>\n"));
+        assert!(
+            fs::read_to_string(&props)
+                .unwrap()
+                .ends_with("</Project>\n")
+        );
     }
 
     // MU-45: a failed add warns with the project and the exit code, restores the files, and
@@ -4473,9 +4517,11 @@ mod tests {
         );
         assert_eq!(fs::read(&project).unwrap(), original);
         assert_eq!(calls.len(), 1);
-        assert!(calls
-            .iter()
-            .all(|(command, _)| !is_restore(command) && !is_test(command)));
+        assert!(
+            calls
+                .iter()
+                .all(|(command, _)| !is_restore(command) && !is_test(command))
+        );
         assert!(!own_restore(&root).exists());
     }
 
@@ -5081,6 +5127,67 @@ mod tests {
         assert!(own_restore(&root).exists());
     }
 
+    // MU-45: a left folder whose pid.txt names this process is dead, because this run has not
+    // claimed it: recovery restores it instead of warning that this process is another run.
+    #[test]
+    fn mu_45_csharp_recovery_restores_a_left_snapshot_of_its_own_process() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let project = write(&root, "tests/T/T.csproj", "edited");
+        let folder = left_snapshot(&root, Some(&own_pid().to_string()));
+        write(&folder, "before/root/tests/T/T.csproj", "original");
+        write(&folder, "after/root/tests/T/T.csproj", "edited");
+        let mut seen = Vec::new();
+        let messages = recover_messages(&root, &mut |pid| {
+            seen.push(pid);
+            true
+        });
+        assert_eq!(seen, vec![own_pid()]);
+        assert_eq!(
+            messages,
+            vec![format!(
+                "Restored {} from an interrupted C# coverage run.",
+                project.display()
+            )]
+        );
+        assert_eq!(fs::read_to_string(&project).unwrap(), "original");
+        assert!(!own_restore(&root).exists());
+    }
+
+    // MU-45: a project file that exists but cannot be read stops the install, because the
+    // snapshot would record it as absent and the guard would delete it. No add runs.
+    #[test]
+    fn mu_45_csharp_unreadable_snapshot_file_skips_without_deleting_it() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let lock = write(&root, "tests/Demo.Tests/packages.lock.json", "{\n}\n");
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o000)).unwrap();
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let mut calls = Calls::new();
+        let warnings = cover_with(&root, &[board], &mut |command, cwd| {
+            calls.push((command.clone(), cwd.to_path_buf()));
+            0
+        });
+        assert!(calls.is_empty(), "{calls:?}");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with(&format!(
+                "coverlet.collector could not be added: cannot read {}: ",
+                lock.display()
+            )),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings[0].ends_with("C# coverage will score 0%."),
+            "{warnings:?}"
+        );
+        assert!(lock.exists());
+        assert!(!own_restore(&root).exists());
+        fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
     // MU-45: recovery never reads, restores, renames, or deletes the crapper folder or its
     // tmp and old folders.
     #[test]
@@ -5396,10 +5503,12 @@ mod tests {
         write(&folder, "before/root/tests/T/T.csproj", "original");
         let messages = recover_messages(&root, &mut dead);
         assert_eq!(fs::read_to_string(&target).unwrap(), "outside");
-        assert!(fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert!(!own_restore(&root).exists());
         let kept = kept_folder(&root);
         assert_eq!(
@@ -5435,10 +5544,12 @@ mod tests {
         );
         let messages = recover_messages(&root, &mut dead);
         assert_eq!(fs::read_to_string(&target).unwrap(), "user");
-        assert!(fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert!(!own_restore(&root).exists());
         let kept = kept_folder(&root);
         assert_eq!(

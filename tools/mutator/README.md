@@ -263,17 +263,21 @@ warning "Another mutator run (process <pid>) is changing the C# project files". 
 live `<root>/target/.crapper-csharp-restore/` folder skips the unit with the warning "A crapper
 run (process <pid>) is changing the C# project files". Mutator reads only `pid.txt` of the crapper
 folder, and it never changes that folder. The first run of the tool that owns a left folder
-recovers it. If the warning "Another mutator run (process <pid>) is changing the C# project
-files" repeats and no other mutator run is active, first run `ps -p <pid>` with the process ID
-from the warning. Restore the files by hand only when that command prints no process. When it
-prints a process that is not mutator, the process ID now belongs to another program: wait until
-that process ends, and the next mutator run restores the files. To restore by hand, copy each
-file in `<root>/target/.mutator-csharp-restore/before/` back to the same path below `<root>`,
-delete each file that `before/absent.txt` lists, and then delete
-`<root>/target/.mutator-csharp-restore/`. If the folder has no `before/`, no file changed, so
-delete only the folder. If the warning "A crapper run (process <pid>) is changing the C# project
-files" repeats, follow the C# section of the crapper README for
-`<root>/target/.crapper-csharp-restore/`. Only the next mutator run restores a folder that a killed mutator run left.
+recovers it. A left folder whose `pid.txt` names the process ID of the running run is dead,
+because that run has not claimed it: the next run restores it. If the warning "Another mutator
+run (process <pid>) is changing the C# project files" repeats and no other mutator run is active,
+first run `ps -p <pid>` with the process ID from the warning. Restore the files by hand only when
+that command prints no process. When it prints a process that is not mutator, the process ID now
+belongs to another program: wait until that process ends, and the next mutator run restores the
+files. To restore by hand, copy each file in
+`<root>/target/.mutator-csharp-restore/before/root/` back to the same path below `<root>`, copy
+each file in `<root>/target/.mutator-csharp-restore/before/above/` back to the absolute path that
+the rest of the name gives, delete each file that `before/absent.txt` lists with `<root>` in
+place of the `root/` prefix, and then delete `<root>/target/.mutator-csharp-restore/`. If the
+folder has no `before/`, no file changed, so delete only the folder. If the warning "A crapper
+run (process <pid>) is changing the C# project files" repeats, follow the C# section of the
+crapper README for `<root>/target/.crapper-csharp-restore/`. Only the next mutator run restores a
+folder that a killed mutator run left.
 
 ## Coverage installs and the network
 
