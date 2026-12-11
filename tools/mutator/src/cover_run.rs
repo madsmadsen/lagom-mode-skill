@@ -1526,12 +1526,7 @@ fn install_collector(
         ));
         return Install::Skipped;
     }
-    if !claim(root, unit, notify) {
-        return Install::Skipped;
-    }
-    if let Some(pid) = live_pid(&crapper_restore(root), check) {
-        notify(&crapper_busy_warning(root, unit, pid));
-        delete_snapshot(root);
+    if !claim_install(root, unit, notify, check) {
         return Install::Skipped;
     }
     let files = match snapshot_files(root, &projects) {
@@ -1571,6 +1566,25 @@ fn install_collector(
         return Install::Skipped;
     }
     Install::Ready(guard)
+}
+
+/// Claims the own snapshot folder and then checks the crapper folder. `false` means that the
+/// unit is skipped with a warning (MU-45).
+fn claim_install(
+    root: &Path,
+    unit: &Path,
+    notify: &mut dyn FnMut(&str),
+    check: &mut dyn FnMut(i32) -> bool,
+) -> bool {
+    if !claim(root, unit, notify) {
+        return false;
+    }
+    if let Some(pid) = live_pid(&crapper_restore(root), check) {
+        notify(&crapper_busy_warning(root, unit, pid));
+        delete_snapshot(root);
+        return false;
+    }
+    true
 }
 
 /// The test projects below the unit that do not name the collector, directly or in
