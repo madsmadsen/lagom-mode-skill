@@ -164,3 +164,9 @@
 - `skills/lagom-mode/SKILL.md` adds the C# test files: a name that ends in `Tests.cs` or `Test.cs`, and a `.cs` file below a folder whose name ends in `.Tests` or `.Test`.
 - `docs/prd/skills.md`: SK-32 is new in section 7.4, AC-18 is new in section 9, and AC-1 cites SK-32. The crapper and mutator rows of the tool table in section 5 name the C# coverage runs. `docs/skill-checklist.md` has the SK-32 item. No requirement ID above SK-32 and AC-18 exists.
 - Proof, as run: the 13 grep criteria of the plan pass, and each one failed before the change. The negative criterion (`grep -qF '.csharp-restore'` over the four skills) exits 1, so no skill names the old shared folder. The gates of this plan see no source file, because it changes Markdown only.
+
+## 2026-12-11: a hand restore after a killed C# run (SK-32)
+
+- Reason: the crapper and mutator skills told the agent to delete each name in `before/absent.txt`, but every name starts with `root/` (`tools/crapper/src/runners/csharp_cov.rs:2985`, `tools/mutator/src/cover_run.rs:5355`). An agent that followed the text deleted nothing, and a file that the add created stayed in the project. The mutator skill also left out the README sentence for the crapper warning that it prints (`tools/mutator/src/cover_run.rs:1977`).
+- `skills/crapper/SKILL.md` and `skills/mutator/SKILL.md` now say to put `<root>` in place of the `root/` prefix of each name in that list. Each skill also names the warning of the other tool that repeats and points at its C# section, as the C# section of its README does.
+- Proof: the 13 grep criteria of the plan pass, and the negative grep for the old shared folder exits 1. The plan changes Markdown only, so the gates see no source file.
