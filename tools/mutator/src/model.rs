@@ -264,6 +264,35 @@ mod tests {
         assert_eq!(Status::parse(""), None);
     }
 
+    // MU-41: the report name of each language, with the C# name beside the six of the original.
+    #[test]
+    fn mu_41_csharp_language_names_are_the_report_names() {
+        let names: Vec<&str> = [
+            Language::Clojure,
+            Language::Java,
+            Language::Go,
+            Language::TypeScript,
+            Language::Rust,
+            Language::Python,
+            Language::CSharp,
+        ]
+        .into_iter()
+        .map(Language::name)
+        .collect();
+        assert_eq!(
+            names,
+            [
+                "clojure",
+                "java",
+                "go",
+                "typescript",
+                "rust",
+                "python",
+                "csharp"
+            ]
+        );
+    }
+
     #[test]
     // MU-9: language names are the lowercase report names.
     fn mu_9_language_names_are_lowercase() {
