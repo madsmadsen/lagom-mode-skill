@@ -1579,7 +1579,7 @@ fn claim_install(
     if !claim(root, unit, notify) {
         return false;
     }
-    if let Some(pid) = live_pid(&crapper_restore(root), check) {
+    if let Some(pid) = live_other(&crapper_restore(root), check) {
         notify(&crapper_busy_warning(root, unit, pid));
         delete_snapshot(root);
         return false;
@@ -2030,16 +2030,17 @@ fn live_pid(folder: &Path, check: &mut dyn FnMut(i32) -> bool) -> Option<i32> {
     check(pid).then_some(pid)
 }
 
-/// Whether a left folder belongs to a live run. A folder whose `pid.txt` names this process
-/// is dead: this run has not claimed it yet, and no other live process has its process ID.
-fn left_by_live_run(folder: &Path, check: &mut dyn FnMut(i32) -> bool) -> bool {
-    live_pid(folder, check).is_some_and(|pid| pid != own_pid())
+/// The process ID of a live run that holds `folder`, or `None`. A folder whose `pid.txt`
+/// names this process is dead: this run has not claimed it, and no other live process has
+/// its process ID (MU-45).
+fn live_other(folder: &Path, check: &mut dyn FnMut(i32) -> bool) -> Option<i32> {
+    live_pid(folder, check).filter(|pid| *pid != own_pid())
 }
 
 fn recover_with(root: &Path, check: &mut dyn FnMut(i32) -> bool, notify: &mut dyn FnMut(&str)) {
     let root = resolve(root);
     let restore = own_restore(&root);
-    if left_by_live_run(&restore, check) {
+    if live_other(&restore, check).is_some() {
         delete_leftovers(&root, check);
         return;
     }
@@ -4924,6 +4925,50 @@ mod tests {
                 "keep\n"
             );
         }
+    }
+
+    // MU-45: a crapper folder whose pid.txt names this process is dead, as the own folder is.
+    // The process ID belongs to this run, so no crapper run holds the folder, and the install
+    // goes on instead of deleting its claim and warning about a crapper run of its own ID.
+    #[test]
+    fn mu_45_csharp_install_ignores_a_crapper_folder_of_its_own_process() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "Demo.sln", "");
+        let project = test_project(&root, "tests/Demo.Tests/Demo.Tests.csproj");
+        let board = write(&root, "src/Demo/Board.cs", "class Board {}\n");
+        let crapper = crapper_restore(&root);
+        fs::create_dir_all(&crapper).unwrap();
+        fs::write(crapper.join(PID_FILE), own_pid().to_string()).unwrap();
+        let crapper_bytes = fs::read(crapper.join(PID_FILE)).unwrap();
+        let mut adds = 0;
+        let mut seen = Vec::new();
+        let warnings = cover_with_check(
+            &root,
+            &[board],
+            &mut |command, _: &Path| {
+                if is_add(command) {
+                    adds += 1;
+                    append(&project, "<!-- coverlet.collector -->\n");
+                }
+                if is_test(command) {
+                    write_report(
+                        &raw_of(command),
+                        "one",
+                        "SF:src/Demo/Board.cs\nDA:1,1\nend_of_record\n",
+                    );
+                }
+                0
+            },
+            &mut |pid| {
+                seen.push(pid);
+                true
+            },
+        );
+        assert_eq!(warnings, vec![install_notice(&project)]);
+        assert_eq!(adds, 1);
+        assert_eq!(seen, vec![own_pid()]);
+        assert_eq!(fs::read(crapper.join(PID_FILE)).unwrap(), crapper_bytes);
     }
 
     // MU-45: the next run restores a folder that a killed run left: both copies, a half

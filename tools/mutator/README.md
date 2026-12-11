@@ -256,7 +256,10 @@ the files from it. The folder holds a `before/` copy of each file, an `after/` c
 that the adds left, and an `absent.txt` list of the files that did not exist. A file that still
 equals its `after/` copy is restored, a file that equals its `before/` copy counts as restored,
 and a file that differs from both keeps the bytes of the user: the folder then gets a name with
-`-kept-` in it, and the warning names it.
+`-kept-` in it, and the warning names it. An install that cannot read a file of the snapshot warns
+`coverlet.collector could not be added: cannot read <file>: <error>. C# coverage will score 0%.`,
+deletes its snapshot folder, and runs no add, so the guard never deletes a file that it could not
+read.
 
 A run that sees a live `<root>/target/.mutator-csharp-restore/` folder skips the unit with the
 warning "Another mutator run (process <pid>) is changing the C# project files". A run that sees a
@@ -264,12 +267,13 @@ live `<root>/target/.crapper-csharp-restore/` folder skips the unit with the war
 run (process <pid>) is changing the C# project files". Mutator reads only `pid.txt` of the crapper
 folder, and it never changes that folder. The first run of the tool that owns a left folder
 recovers it. A left folder whose `pid.txt` names the process ID of the running run is dead,
-because that run has not claimed it: the next run restores it. If the warning "Another mutator
-run (process <pid>) is changing the C# project files" repeats and no other mutator run is active,
-first run `ps -p <pid>` with the process ID from the warning. Restore the files by hand only when
-that command prints no process. When it prints a process that is not mutator, the process ID now
-belongs to another program: wait until that process ends, and the next mutator run restores the
-files. To restore by hand, copy each file in
+because that run has not claimed it: the next run restores it. A crapper folder whose `pid.txt`
+names the running process counts as dead too, so it does not block the install. If the warning
+"Another mutator run (process <pid>) is changing the C# project files" repeats and no other
+mutator run is active, first run `ps -p <pid>` with the process ID from the warning. Restore the
+files by hand only when that command prints no process. When it prints a process that is not
+mutator, the process ID now belongs to another program: wait until that process ends, and the next
+mutator run restores the files. To restore by hand, copy each file in
 `<root>/target/.mutator-csharp-restore/before/root/` back to the same path below `<root>`, copy
 each file in `<root>/target/.mutator-csharp-restore/before/above/` back to the absolute path that
 the rest of the name gives, delete each file that `before/absent.txt` lists with `<root>` in
