@@ -229,6 +229,52 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
     with empty `obj` folders, so it restores its own NuGet packages: a worker needs the same feed
     access as a root build. The original reads no C# file.
 
+23. `csharp-coverage` (MU-45). A C# file gets its coverage from `dotnet test` with the coverlet
+    collector, in the nearest folder above the file that holds a `*.sln` or `*.slnx` file. A
+    folder with two solution files is skipped with a warning, as a project with no solution is.
+    Each test project writes its own `coverage.info`, and the port merges them into one
+    `lcov.info` for the solution, with the hits of each line and each branch added up. A test
+    project without `coverlet.collector` gets it for one short window: the port copies the
+    project file, `packages.lock.json`, and each central package file, runs
+    `dotnet add <project> package coverlet.collector`, runs `dotnet restore <solution>`, puts the
+    files back byte for byte from a drop guard, and runs `dotnet test <solution> --no-restore`.
+    A failed add or restore warns and skips the unit. `--coverage-report` accepts a C# `lcov.info`,
+    which the port reads as it reads a TypeScript report. The original reads no C# file.
+
+## C# coverage
+
+MU-45: a C# run runs the coverage of each solution before the mutants, with the coverlet
+collector, and reads the merged `lcov.info`. A solution below the project root writes its report
+to `target/coverage/csharp/<slug>/lcov.info`, and a solution at the root writes
+`target/coverage/csharp/lcov.info`.
+
+The install edits the C# project files for the length of `dotnet add package` and
+`dotnet restore`, which can use the network. A drop guard restores the files before the test run,
+on a failure, and on a panic. A signal does not run the guard, so the run keeps a copy of each
+file under `target/.mutator-csharp-restore/` with its `pid.txt`, and the next mutator run restores
+the files from it. The folder holds a `before/` copy of each file, an `after/` copy of the bytes
+that the adds left, and an `absent.txt` list of the files that did not exist. A file that still
+equals its `after/` copy is restored, a file that equals its `before/` copy counts as restored,
+and a file that differs from both keeps the bytes of the user: the folder then gets a name with
+`-kept-` in it, and the warning names it.
+
+A run that sees a live `<root>/target/.mutator-csharp-restore/` folder skips the unit with the
+warning "Another mutator run (process <pid>) is changing the C# project files". A run that sees a
+live `<root>/target/.crapper-csharp-restore/` folder skips the unit with the warning "A crapper
+run (process <pid>) is changing the C# project files". Mutator reads only `pid.txt` of the crapper
+folder, and it never changes that folder. The first run of the tool that owns a left folder
+recovers it. If the warning "Another mutator run (process <pid>) is changing the C# project
+files" repeats and no other mutator run is active, first run `ps -p <pid>` with the process ID
+from the warning. Restore the files by hand only when that command prints no process. When it
+prints a process that is not mutator, the process ID now belongs to another program: wait until
+that process ends, and the next mutator run restores the files. To restore by hand, copy each
+file in `<root>/target/.mutator-csharp-restore/before/` back to the same path below `<root>`,
+delete each file that `before/absent.txt` lists, and then delete
+`<root>/target/.mutator-csharp-restore/`. If the folder has no `before/`, no file changed, so
+delete only the folder. If the warning "A crapper run (process <pid>) is changing the C# project
+files" repeats, follow the C# section of the crapper README for
+`<root>/target/.crapper-csharp-restore/`. Only the next mutator run restores a folder that a killed mutator run left.
+
 ## Coverage installs and the network
 
 MU-11: when a coverage tool is missing, the port installs it the same way as the original, and it
@@ -243,6 +289,8 @@ tree:
 | TypeScript | `npx --yes c8 ...` | The npm cache, on the first run. |
 | Rust | `rustup component add llvm-tools-preview` | The toolchain, when `rustup` exists. |
 | Rust | `cargo install cargo-llvm-cov --locked` | `~/.cargo/bin`. |
+| C# | `dotnet add <project> package coverlet.collector` | The test project file, `packages.lock.json`, and each central package file. The port restores them byte for byte from a copy under `target/.mutator-csharp-restore/`. |
+| C# | `dotnet restore <solution>` | The NuGet cache and the restore outputs of the solution, with the collector edit in place. The port restores the edited files before the test run. |
 
 The port installs nothing else. In particular it installs no Python package into the project
 requirements, and it changes no `Cargo.toml`.
