@@ -183,6 +183,20 @@ The original imports code from a crapper checkout for the work in this section. 
   7. The help text lists the option.
   This behavior differs from the original, and `tools/mutator/parity/fixes.toml` lists it.
 
+- MU-42: The C# mutation rules follow the TypeScript rules of the port, with the deviations D7, D8, D15, and D17. These rules hold:
+  1. The common row of TypeScript applies. It holds `true` and `false`, `==` and `!=`, the comparisons, `+` and `-`, `*` and `/`, `&&` and `||`, the delete of a prefix `!` and of a prefix `-`, and `0` and `1`. The null-forgiving `x!` is a `postfix_unary_expression` and gives no site.
+  2. A literal in a `const` field or local, an enum member value, an attribute argument, or a parameter default gives no site (D15). No coverage line holds such a literal, so its site would stay uncovered. A `static readonly` initializer and an instance field initializer keep their sites, because each one runs in `.cctor` or `.ctor`.
+  3. `a ?? b` becomes `b` (D7). The site runs from the start of `a` to the end of `??`, its original is that text, and its mutant is empty. The category is `logical`. There is no site when `b` is a `throw_expression`, also where the mutant would compile.
+  4. `a?.b` becomes `a.b` and `a?[i]` becomes `a[i]` by the delete of the `?` token of a `conditional_access_expression`. The category is `optional`. The `?` of a `nullable_type` and of a `conditional_expression` gives no site.
+  5. `??=` and the other compound assignments give no site, because an `assignment_expression` is not a binary parent. This is the TypeScript rule.
+  6. `x is null` becomes `x is not null` when the pattern of an `is_pattern_expression` is a `constant_pattern` that holds a `null_literal`. The category is `equality`. The delete of the `not` of a `negated_pattern` gives a site of category `unary`.
+  7. `and` becomes `or` in an `and_pattern`, with the category `logical`, except when the subtree of either side holds a designation (D8). A designation is an `identifier` in the `name` field of a `declaration_pattern`, a `var_pattern`, a `recursive_pattern`, or a `parenthesized_variable_designation`, at any depth. A `discard` is not a designation.
+  8. `or` becomes `and` in an `or_pattern`, with the category `logical`, except when each side is a `constant_pattern` or a `relational_pattern`. Two type patterns keep their site, because whether the mutant compiles depends on type facts. A mutant that does not compile counts as killed (MU-15).
+  9. A comparison flips in a `relational_pattern`, with the category `comparison`.
+  10. A mutant that does not compile counts as killed (MU-15). The compiler codes are CS8518, CS8121, CS8780, CS8510, CS8120, CS0152, CS0019, and CS0266. The warnings CS8794, CS0219, and CS8509 can become errors under `TreatWarningsAsErrors`.
+  11. A site in every branch of an `#if`, an `#elif`, and an `#else` block counts (D17). A branch that the build does not compile has no `DA` line, so the port reports the sites of that branch as uncovered sites (MU-16).
+  This behavior differs from the original, and `tools/mutator/parity/fixes.toml` lists it.
+
 ### 5.4 Upstream fixes
 
 Each requirement in this section comes from an open issue of the original, and differs from the original at the pinned commit. Each one has an entry in `tools/mutator/parity/fixes.toml` (MU-PB-3) and a test (MU-PB-4).
@@ -221,7 +235,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 ## 8. Acceptance criteria
 
 1. AC-1 (MU-2, MU-3, MU-4): `tools/mutator/parity/coverage.toml` maps every flag of the original and every rule row of the rule list of `tools/mutator/README.md` (MU-12) to at least one fixture run. For each entry, the original and the port give the same exit code and the same snapshots after both are parsed as EDN. A difference that `fixes.toml` lists does not count as a failure. A run names that difference with `fix = "<id>"`. The runner prints DIFF-ALLOWED for the run, and does not fail it, when every id of the run is approved in `fixes.toml` and every problem of the run is a stdout difference or a snapshot difference. An exit code difference, a crash, and a git status difference always fail. Every rule row of that list has a run that covers it, and every `covers` value of `coverage.toml` names a row of that list.
-2. AC-2 (MU-5, MU-8): A parity fixture exists for each of the six languages.
+2. AC-2 (MU-5, MU-8): A parity fixture exists for each of the six languages. C# has the fixture `parity/fixtures/csharp` of MU-42, with its sources stored as `.cs.txt` (AC-40).
 3. AC-3 (MU-14): On a fixture with a failing test, the port exits `2`, and each snapshot file keeps its previous bytes. A run with one worker fails the sole worker baseline, and the message names worker 0 (MU-38).
 4. AC-4 (MU-15): On a fixture with a mutant that times out and a mutant that does not compile, the port counts both as killed. With a baseline shorter than 0.2 seconds and `--timeout-factor 10`, the timeout is 2 seconds.
 5. AC-5 (MU-17): After a run, `git status` in the fixture shows no change to the source files.
@@ -245,7 +259,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 23. AC-23 (MU-29): A project has `index.html`, `pages/page.html` and `pages/notes.txt`. A test command fails in a worker when `index.html` or `pages/page.html` is a link, and passes otherwise. A run with `--max-workers 2` exits `3`, because every mutant survives, and prints no baseline failure.
 24. AC-24 (MU-30): A project has `vite.config.ts`, `notes.txt`, and `src/m.py`. A test command fails in a worker when `vite.config.ts` is a link, and passes otherwise. A run with `--max-workers 2` exits `3`, because every mutant survives, and prints no baseline failure.
 25. AC-25 (MU-30): A project has `vite.config.ts` that imports `./scripts/entries.ts`, which imports `../shared/paths.ts`, and a file `scripts/unused.ts`. A test command fails in a worker when `scripts/entries.ts` or `shared/paths.ts` is a link, and passes otherwise. A run with `--max-workers 2` exits `3` and prints no baseline failure.
-26. AC-26 (MU-31, MU-32): A scan run on one nested function in each of the six languages gives the sites of the nested function to the nested form, and the other sites to the enclosing form. The forms are `outer.inner` and `outer` in Python and Rust, `outer.inner`, `outer.arrow`, and `outer` in TypeScript, `Outer.helper` and `Outer` in Go, `f.g` and `f` in Clojure, and `run.<anon>.f`, `run.<anon>.f#2`, and `run` in Java. The test is `tests/mu31_nested_functions.rs`.
+26. AC-26 (MU-31, MU-32): A scan run on one nested function in each of the six languages gives the sites of the nested function to the nested form, and the other sites to the enclosing form. The forms are `outer.inner` and `outer` in Python and Rust, `outer.inner`, `outer.arrow`, and `outer` in TypeScript, `Outer.helper` and `Outer` in Go, `f.g` and `f` in Clojure, and `run.<anon>.f`, `run.<anon>.f#2`, and `run` in Java. The test is `tests/mu31_nested_functions.rs`. In C#, a scan of `class C { bool Outer(int a) { bool inner(int b) { return b > 1; } return a > 2; } }` gives the forms `C.Outer.inner` and `Outer`. The test is `mu_42_csharp_scan_binds_nested_sites_to_the_nested_entry` in `tests/mu42_csharp_sites.rs`.
 27. AC-27 (MU-31): A Python file has `outer` with a nested `inner`. A run with a test command that kills every mutant writes one snapshot with the forms `defn/outer` and `defn/outer.inner`. The form `defn/outer` holds 1 killed site, and the form `defn/outer.inner` holds 2 killed sites.
 28. AC-28 (MU-31): A Java file has two anonymous classes with a method `f` in a method `run`. A run writes the form ids `defn/run`, `defn/run.<anon>.f`, and `defn/run.<anon>.f#2`. A second run reads that snapshot, runs only the four survivors again, and leaves the snapshot as it was, apart from `:tested-at`.
 29. AC-29 (MU-31, MU-32): The unit tests in `src/functions/` check the names, namespaces, and line ranges of nested functions in each language. They check at least these cases. In Python, `Box.open.helper`, `Box.open.helper.leaf`, `Box.open.helper#2`, and `outer.inner#2` for a second `outer`. In Rust, `Widget.run.helper.deep`, `go.helper#2` in a second module, and no entry for a closure or for a function in test code. In TypeScript, `outer.helper`, `outer.arrow`, `outer.fexp`, `Box.open.Local.run.go`, and `Box.go.step` for a function in a class field that holds an arrow function, and no entry for a function in a callback that has no enclosing name. A repeated route label `GET` gets `GET#2`, and a nested function never takes a route label. In Go, `Outer.helper#2` and `Widget.Run.step.inner`, and no entry for a `go` literal. In Clojure, `outer.named.deep`, `dup.h#2`, and `host.hid`, and no entry for a `fn` form in a quoted list. In Java, `run.Local.go#2` and `Outer.<anon>.g` for a constructor.
@@ -328,6 +342,18 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     6. A route entry has an empty declared identifier, the namespace `Program`, and a public form.
     7. A mutation run writes the snapshot with the form ids `defn/.ctor`, `defn/Board..ctor.Check`, and `defn/operator +`. A second run reads that history back with no changed form. A `--lines` filter on the constructor line selects the `.ctor` form alone.
     8. `mutator --help` names C#.
+
+40. AC-40 (MU-42): The test file is `tools/mutator/tests/mu42_csharp_sites.rs`. Each case checks one rule of MU-42.
+    1. The common row of TypeScript gives a site for each operator, and `x!` gives none.
+    2. `a ?? b` gives one logical site from the start of `a` to the end of `??`, with an empty mutant, and no site sits before a throw expression in a declaration, a return, an argument, an assignment, an expression body, or a lambda body.
+    3. `a?.b` and `a?[i]` lose their `?` token, and a nullable type and a ternary give no optional site.
+    4. `??=` and the other compound assignments give no site.
+    5. `x is null` gains `not`, and a negated pattern loses `not`, also when a designation sits under the `not`.
+    6. `and` becomes `or` unless a designation sits in the subtree of either side. A discard is not a designation.
+    7. `or` becomes `and` unless both sides are constant or relational patterns, and two type patterns keep the site.
+    8. A relational pattern flips, and a literal in a const field or local, an enum value, an attribute argument, or a parameter default gives no site, while a static readonly initializer and an instance field initializer keep their sites.
+    9. A scan binds the sites of a nested function to the nested form, and a scan of `class C { bool Outer(int a) { bool inner(int b) { return b > 1; } return a > 2; } }` gives the forms `C.Outer.inner` and `Outer`.
+    10. A site in each branch of `#if`, `#elif`, and `#else` counts, and a branch with no `DA` line is an uncovered site.
 
 ## 9. Risks
 

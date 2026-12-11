@@ -765,3 +765,262 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 
 - F1 of round 2: `mu_41_csharp_cover_language_skips_a_csharp_unit` proved nothing. The C# arm of `cover_language` is empty until MU-45, so no test can tell a working arm from an empty one, and the test existed to keep the legacy dispatch measured under the item test command.
 - The test is now `mu_41_csharp_cover_language_runs_no_coverlet_step`: it calls each arm with no matching file, calls the C# arm with a real C# file, and asserts that the file is byte for byte the same and that no `target` folder appears. Its comment names the constraint (the item test command runs only these tests) and the behavior tests of the six language runs (`mu_10`, `mu_11`). The finding stays open in part: the C# arm has no behavior to prove before MU-45 gives it one.
+
+## 2026-12-11: C# mutation rules from the TypeScript row (MU-42, AC-40)
+
+- The failing tests are `tools/mutator/tests/mu42_csharp_sites.rs`: 26 cases failed 16 of 26 on the code of the plan branch, because the C# arm of `sites.rs` gave only the common row of TypeScript. The new rules are D7 (`a ?? b`), D8 (the pattern mutants), D15 (the literals that never run), and D17 (the preprocessor branches).
+- `src/sites.rs` gained `visit_csharp` (the `?` of `conditional_access_expression`, the `not` of `negated_pattern`, `and`/`or` of a pattern, and a relational pattern flip), `add_null_coalescing` (the site from the start of `a` to the end of `??`, with no site before a `throw_expression`), `add_is_null` (`is null` -> `is not null`), `in_csharp_no_site` (D15), `has_designation` (D8), and `prefix_unary_expression` as a unary parent for C# only.
+- The README gets the row 20 of the Differences section, the PRD gets MU-42 and AC-40, and AC-2 and AC-26 get their C# sentences. `parity/fixes.toml` gets `csharp-mutation-rules` with `approved = false`. `parity/coverage.toml` gets the run `fix-csharp-mutation-rules` on the new fixture `parity/fixtures/csharp`, whose source is `src/Calc.cs.txt` and whose test command is `sh check.sh`, so no .NET SDK is needed.
+
+## C# proof: constant literals (docs/evidence/csharp/EVIDENCE.md §1)
+
+The script is `/tmp/csharp-proofs/m3` (projects `Lits`, `Lits.Tests`, solution `M3.sln`, template xunit with coverlet.collector 6.0.2). The source `Lits/Lits.cs` holds these lines:
+
+```
+     5	public enum Color
+     6	{
+     7	    Red = 0,
+     8	    Green = 1,
+     9	    Blue = 2,
+    10	}
+    12	[AttributeUsage(AttributeTargets.Method)]
+    13	public sealed class TagAttribute : Attribute
+    14	{
+    15	    public TagAttribute(int level) { Level = level; }
+    16	    public int Level { get; }
+    17	}
+    19	public class Calc
+    20	{
+    21	    public const int Limit = 1;
+    22	    public const bool Enabled = true;
+    23	    public static readonly int ReadOnlyOne = 1;
+    24	    private int counter = 0;
+    26	    [Tag(1)]
+    27	    public int Add(int a, int b = 1, bool twice = false)
+    28	    {
+    29	        const int Offset = 0;
+    30	        const bool Flag = true;
+    31	        int start = 1;
+    32	        int sum = a + b + Offset + start;
+    33	        if (twice && Flag)
+    34	        {
+    35	            sum = sum * 1;
+    36	        }
+    37	        counter = counter + 1;
+    38	        return sum + Limit + (int)Color.Green;
+    39	    }
+    41	    public bool IsOn() => Enabled;
+    42	}
+```
+
+The LCOV report (Calc part, in file order):
+
+```
+SF:/private/tmp/csharp-proofs/m3/Lits/Lits.cs
+FN:27,System.Int32 Lits.Calc::Add(System.Int32,System.Int32,System.Boolean)
+DA:28,2  DA:31,2  DA:32,2  DA:33,2  DA:34,1  DA:35,1  DA:36,1  DA:37,2  DA:38,2  DA:39,2
+BRDA:33,12,0,1
+BRDA:33,12,1,2
+FN:40,System.Boolean Lits.Calc::IsOn()          DA:41,1
+FN:23,System.Void Lits.Calc::.ctor()            DA:24,1
+FN:22,System.Void Lits.Calc::.cctor()           DA:23,1
+(TagAttribute: DA:15,0 DA:16,0; no DA for 7-9, 12, 21, 22, 26, 27, 29, 30)
+```
+
+| Literal kind | Line | DA line? |
+| --- | --- | --- |
+| `const int` field `Limit = 1` | 21 | no |
+| `const bool` field `Enabled = true` | 22 | no |
+| enum member values `= 0`, `= 1`, `= 2` | 7-9 | no |
+| attribute argument `[Tag(1)]` (also `[AttributeUsage(...)]`) | 26, 12 | no |
+| parameter defaults `b = 1`, `twice = false` | 27 | no (only `FN:27`, which is not a `DA`) |
+| `const` locals `Offset = 0`, `Flag = true` | 29, 30 | no |
+| control: `int start = 1;` | 31 | yes `DA:31,2` |
+| control: `sum = sum * 1;` | 35 | yes `DA:35,1` |
+| extra: `static readonly int ReadOnlyOne = 1;` (runs in `.cctor`) | 23 | yes `DA:23,1` |
+| extra: instance field initializer `counter = 0` (runs in `.ctor`) | 24 | yes `DA:24,1` |
+
+Extra fact: line 33 `if (twice && Flag)` has only two BRDA entries. The compiler folds the const `Flag`, so a `true`->`false` mutant of line 30 changes a branch that coverlet never reports.
+
+The tree-sitter shapes of the same file: the parameter default is a direct child of `parameter`, and there is no `equals_value_clause`:
+
+```
+(parameter_list (parameter type: (predefined_type) name: (identifier)) (parameter type: (predefined_type) name: (identifier) (integer_literal)) (parameter type: (predefined_type) name: (identifier) (boolean_literal)))
+(enum_member_declaration name: (identifier) value: (integer_literal))
+(attribute_list (attribute name: (identifier) (attribute_argument_list (attribute_argument (integer_literal)))))
+(field_declaration (modifier) (modifier) (variable_declaration type: (predefined_type) (variable_declarator name: (identifier) (integer_literal))))
+(local_declaration_statement (modifier) (variable_declaration type: (predefined_type) (variable_declarator name: (identifier) (integer_literal))))
+```
+
+The verdict of the evidence is PROVEN. `in_csharp_no_site` skips the six "never run" kinds, and `mu_42_csharp_constants_have_no_site`, `mu_42_csharp_enum_values_have_no_site`, `mu_42_csharp_attribute_arguments_have_no_site`, and `mu_42_csharp_parameter_defaults_have_no_site` pin them. `mu_42_csharp_readonly_field_keeps_its_site` and `mu_42_csharp_instance_field_initializer_keeps_its_site` pin the two kinds that run.
+
+## C# proof: pattern mutants (docs/evidence/csharp/EVIDENCE.md §3, §15, §16, §17, §18, §21)
+
+### §3: the pattern table and `TreatWarningsAsErrors`
+
+Script `/tmp/csharp-proofs/m5/run.sh`, output `out.txt`. Each case is its own net9.0 classlib with `public static bool F(int x, object? o) => <expr>;` (Nullable enabled).
+
+| Case | Expression | Default build | `TreatWarningsAsErrors=true` |
+| --- | --- | --- | --- |
+| orig1 | `x is 1 or 2` | ok | ok |
+| mut1 | `x is 1 and 2` | **error CS8518** never match | error CS8518 |
+| orig2 | `o is string or int` | ok | ok |
+| mut2 | `o is string and int` | **error CS8121** `string` cannot be handled by a pattern of type `int` | error CS8121 |
+| orig3 | `x is > 0 and < 10` | ok | ok |
+| mut3 | `x is > 0 or < 10` | ok, **warning CS8794** always matches | **error CS8794** |
+| orig4/mut5 | `o is null` | ok | ok |
+| mut4/orig5 | `o is not null` (control, both directions) | ok | ok |
+| x1mut | `o is System.IDisposable and System.IComparable` (from `or`) | ok, no diagnostic | ok |
+| x2mut | `x is 1 and > 5` (constant and relational, from `or`) | **error CS8518** | error CS8518 |
+| x3mut | `x is < 0 and > 10` (two relational, from `or`) | **error CS8518** | error CS8518 |
+| x4mut | `x is >= 0 or <= 5` (from `and`) | ok, warning CS8794 | **error CS8794** |
+| x5mut | `x is > 0 or not 5` (from `and`) | ok, warning CS8794 | **error CS8794** |
+
+Raw lines:
+
+```
+== mut1: `x is 1 and 2` exit=1
+C.cs(4,47): error CS8518: An expression of type 'int' can never match the provided pattern.
+== mut2: `o is string and int` exit=1
+C.cs(4,63): error CS8121: An expression of type 'string' cannot be handled by a pattern of type 'int'.
+== mut3: `x is > 0 or < 10` exit=0
+C.cs(4,47): warning CS8794: An expression of type 'int' always matches the provided pattern.
+(TWAE) == mut3: `x is > 0 or < 10` exit=1
+C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern.
+```
+
+### §15: CS0219 under `TreatWarningsAsErrors`
+
+Script `p2/i45.sh`, output `p2/i45.out`. `d7/bmut/C.cs` line 6: `string a = null; string b = "x"; string c = b; return c;` (the `b` mutant of `a ?? b`).
+
+```
+$ dotnet build d7/bmut/bmut.csproj --no-incremental -p:TreatWarningsAsErrors=true
+exit=1
+C.cs(6,16): error CS0219: The variable 'a' is assigned but its value is never used
+(control) $ dotnet build d7/bmut/bmut.csproj --no-incremental
+exit=0
+C.cs(6,16): warning CS0219: The variable 'a' is assigned but its value is never used
+```
+
+### §16: the README advice
+
+Script `p2/i45.sh` and the extra runs in `p2/i5w.out`. `m5/mut3` has `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` and `x is > 0 or < 10`.
+
+```
+(control) $ dotnet build m5/mut3/mut3.csproj --no-incremental
+exit=1   C.cs(4,47): error CS8794: An expression of type 'int' always matches the provided pattern.
+$ dotnet build m5/mut3/mut3.csproj --no-incremental -p:TreatWarningsAsErrors=false
+exit=0   C.cs(4,47): warning CS8794 ...   Build succeeded.
+
+extra: project p2/i5w with <WarningsAsErrors>CS8794</WarningsAsErrors> (no TreatWarningsAsErrors), same C.cs
+$ dotnet build p2/i5w/i5w.csproj --no-incremental                                   exit=1  error CS8794
+$ dotnet build p2/i5w/i5w.csproj --no-incremental -p:TreatWarningsAsErrors=false    exit=1  error CS8794
+$ dotnet build p2/i5w/i5w.csproj --no-incremental -p:TreatWarningsAsErrors=false -p:WarningsAsErrors=   exit=0  warning CS8794
+$ dotnet build m5/mut3/mut3.csproj --no-incremental -p:TreatWarningsAsErrors=false -p:WarningsAsErrors= exit=0  warning CS8794
+```
+
+The README row 20 tells the user to pass `-p:TreatWarningsAsErrors=false -p:WarningsAsErrors=` to `--test-command`.
+
+### §17: the designation cases of D8
+
+Script `p2/cases.sh` with `p2/i6.txt`, `p2/i6b.txt`, and two inline cases, output `p2/i6.out`. Each case is the body of `public static bool F(int x, object? o)`.
+
+```
+== d1: exit=1     return o is string s or int;
+  C.cs(6,28): error CS8780: A variable may not be declared within a 'not' or 'or' pattern.
+== d2: exit=1     return o is string s or int i;
+  C.cs(6,28): error CS8780 ...   C.cs(6,37): error CS8780 ...
+== d3orig: exit=0 return o is string s and { Length: > 0 };
+== d3mut: exit=1  return o is string s or { Length: > 0 };
+  C.cs(6,28): error CS8780 ...   C.cs(6,35): error CS0117: 'object' does not contain a definition for 'Length'
+== d4orig: exit=0 return o is int i and > 0;
+== d4mut: exit=1  return o is int i or > 0;                         error CS8780
+== d5orig: exit=0 return o is (string s) and (string t);
+== d5mut: exit=1  return o is (string s) or (string t);             error CS8780 (twice)
+== d6orig: exit=0 return o is not string s;
+== d6mut: exit=0  return o is string s;
+== d7: exit=1     return o is string { Length: var n } or int;      error CS8780 at (6,42), the nested `var n`
+== d8: exit=0     return o is string _ or int;                      (a discard is not a designation)
+== d9: exit=0     return o is int i and > 0 and < 9;
+== d10mut: exit=1 return o is int i or > 0 and < 9;                 error CS8780
+== d11mut: exit=1 return o is int i and > 0 or < 9;                 error CS8780 (designation in the left operand, one level down)
+```
+
+`has_designation` reads the whole subtree of either side, and a `discard` is not a designation. `mu_42_csharp_and_with_a_designation_has_no_or_site`, `mu_42_csharp_designation_in_a_nested_side_is_left_out`, and `mu_42_csharp_discard_is_not_a_designation` pin the three shapes.
+
+### §18: the switch cases
+
+Script `p2/cases.sh` with `p2/i7.txt` and `p2/i7b.txt`, output `p2/i7.out`.
+
+```
+first arm flipped, `_` follows: all compile, no diagnostic
+== s1orig  exit=0  x switch { > 0 => 1, _ => 0 }
+== s1lte   exit=0  x switch { <= 0 => 1, _ => 0 }
+== s1gte   exit=0  x switch { >= 0 => 1, _ => 0 }
+== s2orig  exit=0  x switch { > 0 and < 10 => 1, _ => 0 }
+== s2lte   exit=0  x switch { > 0 and <= 10 => 1, _ => 0 }
+== s2gt    exit=0  x switch { <= 0 and < 10 => 1, _ => 0 }
+== b7mut   exit=0  x switch { >= 0 and < 10 => 1, _ => 0 }
+
+`and` -> `or` in an arm: the arm always matches, so `_` is unreachable
+== s2or    exit=1  x switch { > 0 or < 10 => 1, _ => 0 }       error CS8510
+   (compare b8mut: `x is > 0 or < 10 ? 1 : 0` -> warning CS8794 only, exit 0; TWAE exit=1)
+
+`or` -> `and` of two constants in an arm
+== s8orig  exit=0  x switch { 1 or 2 => 1, _ => 0 }
+== s8mut   exit=1  x switch { 1 and 2 => 1, _ => 0 }           error CS8510 (not CS8518 as in an `is` expression)
+
+a mutated arm subsumes a later arm (boundary flips and literal changes)
+== b1orig  exit=0  x switch { > 5 => 2, 5 => 1, _ => 0 }
+== b1mut   exit=1  x switch { >= 5 => 2, 5 => 1, _ => 0 }      error CS8510
+== b2orig  exit=0  x switch { < 0 => -1, 0 => 0, _ => 1 }
+== b2mut   exit=1  x switch { <= 0 => -1, 0 => 0, _ => 1 }     error CS8510
+== b3orig  exit=0  x switch { 0 => 10, 1 => 11, _ => 12 }
+== b3mut   exit=1  x switch { 1 => 10, 1 => 11, _ => 12 }      error CS8510   (literal 0 -> 1)
+== s4orig  exit=0  x switch { > 5 => 2, > 0 => 1, _ => 0 }
+== s4gte   exit=0  x switch { >= 5 => 2, > 0 => 1, _ => 0 }    (boundary flip, still compiles)
+== s4mut   exit=1  x switch { > 0 => 2, > 0 => 1, _ => 0 }     error CS8510
+== s5orig  exit=0  x switch { < 0 => -1, > 5 => 2, _ => 0 }
+== s5mut   exit=1  x switch { >= 0 => -1, > 5 => 2, _ => 0 }   error CS8510
+== s3given exit=1  x switch { > 0 => 1, > 5 => 2, _ => 0 }     error CS8510: the requested ORIGINAL does not compile
+== s3givenmut exit=1 x switch { >= 0 => 1, > 5 => 2, _ => 0 }  error CS8510
+
+exhaustive switch without `_`: a flip opens a gap
+== s6orig  exit=0  x switch { > 0 => 1, <= 0 => 0 }
+== s6mut2  exit=0  x switch { > 0 => 1, < 0 => 0 }             warning CS8509   (TWAE) exit=1
+== b6mut   (same text as s6mut2)                                 warning CS8509   (TWAE) exit=1
+== s6mut   exit=0  x switch { < 0 => 1, <= 0 => 0 }            warning CS8509   (TWAE) exit=1
+
+switch statements
+== s7orig  exit=0  switch (x) { case > 5: return 2; case > 0: return 1; default: return 0; }
+== s7mut2  exit=1  switch (x) { case >= 0: ... case > 0: ... }  error CS8120: The switch case is unreachable.
+== s7mut   exit=1  switch (x) { case > 0: ... case > 0: ... }   error CS8120
+== b5orig  exit=0  switch (x) { case > 5: return 2; case 5: return 1; default: return 0; }
+== b5mut   exit=1  switch (x) { case >= 5: return 2; case 5: ... }  error CS8120
+== b4orig  exit=0  switch (x) { case 0: return 10; case 1: return 11; default: return 12; }
+== b4mut   exit=1  switch (x) { case 1: return 10; case 1: ... }    error CS0152: The switch statement contains multiple cases with the label value '1'
+```
+
+A mutant that does not compile counts as killed (MU-15), and the port adds no status for it.
+
+### §21: the type pairs
+
+Script `p2/cases.sh` with `p2/i10.txt`, output `p2/i10.out`. Body of `public static bool F(int x, object? o)`.
+
+```
+== t1: exit=0  o is System.IO.Stream and System.IDisposable        (class + interface it implements)
+== t2: exit=1  o is string and System.IDisposable                  error CS8121
+== t3: exit=0  o is System.IDisposable and System.IComparable      (two interfaces)
+== t4: exit=1  o is string and System.IO.Stream                    error CS8121
+== t5: exit=1  o is System.IO.Stream and System.Exception          error CS8121
+== t6: exit=0  o is System.IO.Stream and System.IComparable        (non-sealed class + unrelated interface)
+== t7: exit=0  o is string and System.IComparable                  (sealed class + interface it implements)
+== t8: exit=0  o is int and System.IComparable                     (struct + interface it implements)
+== t9: exit=1  o is int and System.IDisposable                     error CS8121
+```
+
+No diagnostic: 5 of 9 pairs. CS8121: 4 of 9 pairs. Whether a pair compiles depends on type facts that a syntax tree does not hold, so `add_or` keeps the site of two type patterns, and the mutant counts as killed when it does not compile. The test is `mu_42_csharp_or_of_types_keeps_its_and_site`.
+
+## 2026-12-11: the C# rules after the tests (MU-42, AC-40)
+
+- Checks so far: `cargo test --test mu42_csharp_sites` (26 tests). The base probe on the plan branch code failed 16 of the 26 cases.
