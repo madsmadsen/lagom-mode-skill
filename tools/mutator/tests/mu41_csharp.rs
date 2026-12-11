@@ -120,6 +120,8 @@ fn mu_41_csharp_obj_is_skipped() {
     assert_eq!(found(root), vec![canonical(root, "src/Demo/Board.cs")]);
     assert!(below_obj(&root.join("src/obj/Demo.AssemblyInfo.cs"), root));
     assert!(!below_obj(&root.join("src/Demo/Board.cs"), root));
+    // A file whose own name is `obj` is not below a folder named `obj`.
+    assert!(!below_obj(&root.join("src/obj"), root));
 }
 
 // AC-39 (MU-6, MU-41, D14): the obj rule reads C# files only, so a Python or Go file below `obj`
