@@ -269,17 +269,35 @@ folder, and it never changes that folder. The first run of the tool that owns a 
 recovers it. A left folder whose `pid.txt` names the process ID of the running run is dead,
 because that run has not claimed it: the next run restores it. A crapper folder whose `pid.txt`
 names the running process counts as dead too, so it does not block the install. If the warning
-"Another mutator run (process <pid>) is changing the C# project files" repeats and no other
-mutator run is active, first run `ps -p <pid>` with the process ID from the warning. Restore the
-files by hand only when that command prints no process. When it prints a process that is not
-mutator, the process ID now belongs to another program: wait until that process ends, and the next
-mutator run restores the files. To restore by hand, copy each file in
-`<root>/target/.mutator-csharp-restore/before/root/` back to the same path below `<root>`, copy
-each file in `<root>/target/.mutator-csharp-restore/before/above/` back to the absolute path that
-the rest of the name gives, delete each file that `before/absent.txt` lists with `<root>` in
-place of the `root/` prefix, and then delete `<root>/target/.mutator-csharp-restore/`. If the
-folder has no `before/`, no file changed, so delete only the folder. If the warning "A crapper
-run (process <pid>) is changing the C# project files" repeats, follow the C# section of the
+"Another mutator run (process <pid>) is changing the C# project files" repeats and no other mutator
+run is active, first run `ps -p <pid>` with the process ID from the warning. Restore the files by
+hand only when that command prints no process. When it prints a process that is not mutator, the
+process ID now belongs to another program: wait until that process ends, and the next mutator run
+restores the files. To restore by hand, restore only the names that the install itself writes:
+`root/<path>`, where `<path>` has no `..` part and its last part is `*.csproj`,
+`packages.lock.json`, or `Directory.Packages.props`, and `above/<path>`, where `<path>` has no `..`
+part and is the absolute path of the nearest `Directory.Packages.props` above `<root>` that exists,
+without the leading `/`. A name of `before/absent.txt` counts only when it starts with `root/`.
+Ignore every other name, and read only a saved copy that is a plain file: skip a copy that is a
+symbolic link, or that lies below a symbolic link, because the copy would hold the bytes of another
+file. A file needs no work when it still equals its copy from before the run, or when it is absent
+and `before/absent.txt` lists it. The killed run wrote a file below `<root>` when the folder has no
+`after/`, or when the file still equals its `after/` copy (a name in `after/absent.txt` counts only
+when the file is absent). It wrote a file above `<root>` only when `after/` holds its copy and the
+file still equals it. Copy each file in `<root>/target/.mutator-csharp-restore/before/root/` back
+to the same path below `<root>` only when the killed run wrote it. Copy each file in
+`<root>/target/.mutator-csharp-restore/before/above/` back to the absolute path that the rest of
+the name gives only when the killed run wrote it. Delete each file that `before/absent.txt` lists
+with `<root>` in place of the `root/` prefix only when the killed run wrote it. Leave each file
+that the killed run did not write as it is, because a file that differs from its `after/` copy is
+not its work. Skip a destination whose last part is a symbolic link, or whose folder below `<root>`
+is one, because the write would leave `<root>`, and leave that file as it is too. When you leave no
+file as it is, delete `<root>/target/.mutator-csharp-restore/`. When you leave a file as it is,
+rename the folder to `<root>/target/.mutator-csharp-restore-kept-<seconds>`, with the whole number
+of seconds that keeps the name free, because the bytes of each left file from before the killed run
+are only there, and name each left file with that folder. The kept folder stays until you remove
+it. If the folder has no `before/`, no file changed, so delete only the folder. If the warning "A
+crapper run (process <pid>) is changing the C# project files" repeats, follow the C# section of the
 crapper README for `<root>/target/.crapper-csharp-restore/`.
 
 Only the next mutator run restores a folder that a killed mutator run left.
