@@ -146,7 +146,7 @@ class ApprovedFixIds(unittest.TestCase):
         # AGENTS.md "Parity with the original" rule 3: only Mads Madsen approves an
         # entry. He approved the first eight on 2026-11-20, eight more on 2026-11-29,
         # and the five coverage entries (exit code 4, --coverage-only, --coverage-report)
-        # on 2026-12-01. This test names them, so a worker who approves another entry
+        # on 2026-12-01, and three C# entries on 2026-12-11. This test names them, so a worker who approves another entry
         # makes it fail. Do not widen the set unless Mads Madsen approves the new entry.
         self.assertEqual(run.approved_fix_ids(), {
             "second-run-near-timeout", "idempotent-tested-at", "worker-cap-half-the-cores",
@@ -157,7 +157,8 @@ class ApprovedFixIds(unittest.TestCase):
             "worker-baseline", "worker-output-directories", "worker-html-copies",
             "worker-config-module-copies", "coverage-command-exit-code",
             "coverage-command-killed-by-signal", "coverage-command-start-failure",
-            "coverage-only", "coverage-report"})
+            "coverage-only", "coverage-report", "help-short-names-csharp",
+            "help-long-names-csharp", "csharp-mutation-rules"})
 
 
 class CoverageFixIds(unittest.TestCase):

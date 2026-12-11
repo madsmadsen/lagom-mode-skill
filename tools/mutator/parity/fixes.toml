@@ -328,7 +328,7 @@ changed_behavior = "The short help text names C# in the language list, the cover
 fixture = "tests/mu41_csharp.rs (project built inline)"
 test = "tests/mu41_csharp.rs::mu_41_csharp_help_names_the_language"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "help-long-names-csharp"
@@ -340,7 +340,7 @@ changed_behavior = "The long help text names C# in the language list, the covera
 fixture = "tests/mu41_csharp.rs (project built inline)"
 test = "tests/mu41_csharp.rs::mu_41_csharp_help_names_the_language"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "csharp-mutation-rules"
@@ -353,7 +353,7 @@ changed_behavior = "A C# file gets sites for the common row of TypeScript. `a ??
 fixture = "fixtures/csharp"
 test = "tests/mu42_csharp_sites.rs::mu_42_csharp_common_row_is_applied"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "csharp-default-test-command"
