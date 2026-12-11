@@ -391,11 +391,13 @@ fix = ["snapshot-storage-identity", "naming-parity"]
 
 # MU-42: the C# row of the TypeScript mutation rules. The fixture keeps its source as a *.cs.txt file, so the
 # quality gates do not read it as source of the port. The setup renames it, and the test command is a shell
-# script, so no .NET SDK is needed.
+# script, so no .NET SDK is needed. The original finds no source file and writes no .metrics folder, so the
+# setup also excludes .metrics in the local git config of each tree. Otherwise the git status of the two trees
+# differs, and the runner never excuses that difference, also for an approved fix.
 [[run]]
 name = "fix-csharp-mutation-rules"
 fixture = "fixtures/csharp"
-setup = ["mv src/Calc.cs.txt src/Calc.cs"]
+setup = ["mv src/Calc.cs.txt src/Calc.cs", "echo .metrics/ >> .git/info/exclude"]
 args = ["--no-coverage", "--test-command", "sh check.sh"]
 expect_exit = 0
 covers = ["MU-42", "exit 0"]

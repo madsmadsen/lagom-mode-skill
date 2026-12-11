@@ -1219,3 +1219,14 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
   below `obj`, the C# test file, and the file that is not source stay out.
 - Proof: `cargo test` passes 848 cases, and `cargo fmt --check` and `cargo clippy --all-targets`
   pass.
+
+## 2026-12-11: the C# parity entry excludes .metrics (MU-42, MU-PB-6)
+
+- Why: the first parity run showed `fix-csharp-mutation-rules` as FAIL for a reason that approval
+  does not excuse. The original finds no `.cs` source and writes no `.metrics` folder, and the port
+  writes one. The `git status` lines of the two trees differed, and the runner never excuses a git
+  status difference.
+- What: the setup of the entry adds `.metrics/` to `.git/info/exclude` of each tree. The entry
+  still shows the stdout and snapshot differences, and `csharp-mutation-rules` stays `approved = false`.
+- Proof: on a scratch copy with the entry approved, the entry prints `DIFF-ALLOWED`. On the real
+  file it prints `FAIL` for the stdout and snapshot differences only, with no git status line.
