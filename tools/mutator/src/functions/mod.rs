@@ -107,6 +107,52 @@ mod tests {
         assert_eq!(pairs, vec![("Sample", "run")]);
     }
 
+    // MU-41: each language arm of the dispatch reaches its own reader, the C# arm included.
+    #[test]
+    fn mu_41_csharp_dispatch_reaches_each_language_reader() {
+        let cases = [
+            (Language::Clojure, "(defn run [] 1)\n", "run.clj", "run"),
+            (
+                Language::Java,
+                "class Sample { int run() { return 1; } }",
+                "Sample.java",
+                "run",
+            ),
+            (
+                Language::Go,
+                "package sample\n\nfunc Run() {}\n",
+                "sample.go",
+                "Run",
+            ),
+            (
+                Language::TypeScript,
+                "export function run(): number { return 1; }\n",
+                "app.ts",
+                "run",
+            ),
+            (Language::Rust, "fn run() -> i32 { 1 }\n", "lib.rs", "run"),
+            (
+                Language::Python,
+                "def run():\n    return 1\n",
+                "app.py",
+                "run",
+            ),
+            (
+                Language::CSharp,
+                "class Sample { int Run() { return 1; } }\n",
+                "Sample.cs",
+                "Run",
+            ),
+        ];
+        for (language, source, path, name) in cases {
+            let found = functions_in_file(language, source, path, "/nonexistent-mu41");
+            assert!(
+                found.iter().any(|function| function.name == name),
+                "{language:?} has no entry {name}: {found:?}"
+            );
+        }
+    }
+
     /// MU-9: the Go reader is selected for Language::Go and resolves the package name.
     #[test]
     fn mu_9_dispatches_go_source_to_go_reader() {

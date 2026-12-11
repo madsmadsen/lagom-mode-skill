@@ -1210,6 +1210,37 @@ mod tests {
         assert_eq!(directory, root.canonicalize().expect("canonical root"));
     }
 
+    // MU-41: each language arm of the default plan gives its command in the project root, the C#
+    // arm included.
+    #[test]
+    fn mu_41_csharp_test_plan_covers_each_language() {
+        let tmp = tempdir().expect("tempdir");
+        let root = tmp.path().join("proj");
+        write_file(&root.join("src/app.py"), "x = 1\n");
+        let root_resolved = root.canonicalize().expect("canonical root");
+        let source = root_resolved.join("src/app.py");
+        let cases: Vec<(Language, Vec<&str>)> = vec![
+            (Language::Clojure, vec!["clj", "-M:test"]),
+            (
+                Language::Java,
+                vec!["mvn", "-q", "test", "-DexcludeTags=no-mutate"],
+            ),
+            (Language::Go, vec!["go", "test", "-count=1", "./src"]),
+            (Language::TypeScript, vec!["npm", "test"]),
+            (Language::Rust, vec!["cargo", "test"]),
+            (
+                Language::Python,
+                vec!["python3", "-m", "unittest", "discover"],
+            ),
+            (Language::CSharp, vec!["dotnet", "test"]),
+        ];
+        for (language, parts) in cases {
+            let (command, directory) = test_plan(&root_resolved, &source, language, None);
+            assert_eq!(command, argv(parts), "{language:?}");
+            assert_eq!(directory, root_resolved, "{language:?}");
+        }
+    }
+
     // MU-14: python uses the project's .venv interpreter when pyproject mentions pytest.
     #[test]
     fn mu_14_test_plan_python_uses_the_project_venv() {

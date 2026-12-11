@@ -724,3 +724,10 @@ Worktree `/tmp/lagom-mode-skill-lagom-fix-b`, loop branch `lagom-mode/fix-review
 
 - `mu_41_csharp_help_names_the_language` now runs `-h` and `--help` and asserts that each one names C# and the coverlet collector. Why: the row R92 names the two help runs `flag-help-short` and `flag-help-long`, and the two fixes `help-short-names-csharp` and `help-long-names-csharp` cover the difference of each run.
 - Checks: `cargo test --test mu41_csharp mu_41_csharp_help`.
+
+## 2026-12-11: the C# arm of each dispatch is covered (MU-41, AC-39)
+
+- Rule 3 of the item gate reads the crapper runs that exit 2 through their base runs. `functions_in_file`, `Language::name`, `plan`, and `grammar_language` were one point of complexity worse than at their base, because each gained the C# arm, and their base runs scored them at zero coverage. The base allowance needs the base complexity to be at or above the head complexity, so it gives no allowance for one more arm.
+- Added a dispatch test with a `mu_41_csharp` name for each of the four functions: `mu_41_csharp_dispatch_reaches_each_language_reader`, `mu_41_csharp_language_names_are_the_report_names`, `mu_41_csharp_test_plan_covers_each_language`, and `mu_41_csharp_each_grammar_parses_its_snippet`. Each one covers every arm with an assertion, so crapper reads the C# arm as covered and the function stays under the threshold.
+- Why this shape: the work item test command runs only the tests whose names hold `mu_41_csharp` or `mu_33_ac_31_csharp`, so the other arms of a legacy dispatch have no coverage in this gate. The tests pin behavior that each arm gives.
+- Checks: `cargo test --lib mu_41_csharp` (12 tests).

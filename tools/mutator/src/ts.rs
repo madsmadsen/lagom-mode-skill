@@ -96,6 +96,7 @@ mod tests {
         ("javascript", "const n = 1;\n"),
         ("rust", "fn f() -> i32 { 1 }\n"),
         ("python", "def f():\n    return 1\n"),
+        ("csharp", "class A { int F() { return 1; } }\n"),
     ];
 
     fn find_kind<'t>(root: Node<'t>, kind: &str) -> Option<Node<'t>> {
@@ -120,6 +121,18 @@ mod tests {
             let tree = parse(source, grammar).expect("grammar is known");
             assert!(!tree.root_node().has_error(), "{grammar}");
         }
+    }
+
+    // MU-41: each grammar arm parses its snippet, the C# arm included, and an unknown grammar
+    // gives no tree.
+    #[test]
+    fn mu_41_csharp_each_grammar_parses_its_snippet() {
+        for (grammar, source) in SNIPPETS {
+            let tree = parse(source, grammar).expect("grammar is known");
+            assert!(!tree.root_node().has_error(), "{grammar}");
+        }
+        assert!(parse("class A { }\n", "csharp").is_some());
+        assert!(parse("x", "cobol").is_none());
     }
 
     #[test]
