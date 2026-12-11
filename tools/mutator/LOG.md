@@ -1240,3 +1240,8 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Proof: a parity run against the original gives 36 PASS and 5 DIFF-ALLOWED, and
   `fix-csharp-mutation-rules` is DIFF-ALLOWED. `flag-help-short` and `flag-help-long` stay FAIL
   because they also name `sole-worker-baseline` and `fast-test-command`, which are not approved.
+
+## 2026-12-11: the README hand-restore text matches the skill (MU-45, SK-32)
+
+- Replaced the hand-restore paragraph of the C# section of `README.md` with the text of `skills/mutator/SKILL.md`. Why: the skill review found that the old text had no name limits, no `after/` check, no link rule, and no kept folder, so it told the reader to do more than the restore of the crate does (`snapshot_copy_name`, `snapshot_ours`, `finish_recovery` in `src/cover_run.rs`).
+- Checks: the paragraph is the same text as the skill, except that the last sentence says "crapper README" in place of "crapper skill". No code changed.
