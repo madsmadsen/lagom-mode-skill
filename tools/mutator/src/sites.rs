@@ -309,8 +309,10 @@ fn visit_binary(at: At, token: &str, data: &[u8], language: Language, found: &mu
     if let Some(mutant) = binary_mutant(language, token) {
         add(found, at, token, mutant, category(token));
     }
-    if language == Language::CSharp && token == "??" {
-        add_null_coalescing(at, data, found);
+    if language == Language::CSharp {
+        if token == "??" {
+            add_null_coalescing(at, data, found);
+        }
     }
     if language == Language::Python {
         add_python(at, token, token, found);
@@ -366,13 +368,19 @@ fn unary_host(at: At, language: Language) -> bool {
 }
 
 fn visit_not(at: At, token: &str, language: Language, found: &mut Vec<RawSite>) {
-    if matches!(token, "!" | "not") && unary_host(at, language) {
+    if !matches!(token, "!" | "not") {
+        return;
+    }
+    if unary_host(at, language) {
         add(found, at, token, "", "unary");
     }
 }
 
 fn visit_negation(at: At, token: &str, language: Language, found: &mut Vec<RawSite>) {
-    if token == "-" && unary_host(at, language) {
+    if token != "-" {
+        return;
+    }
+    if unary_host(at, language) {
         add(found, at, token, "", "unary");
     }
 }
@@ -421,7 +429,7 @@ fn add_or(found: &mut Vec<RawSite>, at: At) {
     let (Some(left), Some(right)) = sides(parent) else {
         return;
     };
-    if is_constant_or_relational(left) && is_constant_or_relational(right) {
+    if constant_or_relational_pair(left, right) {
         return;
     }
     add(found, at, "or", "and", "logical");
@@ -434,8 +442,14 @@ fn sides(parent: Node) -> (Option<Node>, Option<Node>) {
     )
 }
 
-fn is_constant_or_relational(node: Node) -> bool {
-    matches!(node.kind(), "constant_pattern" | "relational_pattern")
+fn constant_or_relational_pair(left: Node, right: Node) -> bool {
+    matches!(
+        (left.kind(), right.kind()),
+        (
+            "constant_pattern" | "relational_pattern",
+            "constant_pattern" | "relational_pattern"
+        )
+    )
 }
 
 /// True when the subtree holds an identifier in the `name` field of a declaration pattern,
@@ -454,14 +468,6 @@ fn has_designation(node: Node) -> bool {
 }
 
 fn named_identifier(node: Node) -> bool {
-    if node.kind() == "parenthesized_variable_designation" {
-        return (0..node.child_count()).any(|index| {
-            node.field_name_for_child(index) == Some("name")
-                && node
-                    .child(index)
-                    .is_some_and(|child| child.kind() == "identifier")
-        });
-    }
     node.child_by_field_name("name")
         .is_some_and(|name| name.kind() == "identifier")
 }
@@ -472,12 +478,12 @@ fn add_is_null(at: At, data: &[u8], found: &mut Vec<RawSite>) {
     let Some(pattern) = at.node.child_by_field_name("pattern") else {
         return;
     };
-    if pattern.kind() != "constant_pattern" || direct_child(pattern, "null_literal").is_none() {
-        return;
-    }
     let Some(is_token) = direct_child(at.node, "is") else {
         return;
     };
+    if constant_null(pattern).is_none() {
+        return;
+    }
     mount(
         found,
         at,
@@ -487,6 +493,12 @@ fn add_is_null(at: At, data: &[u8], found: &mut Vec<RawSite>) {
         "is not null",
         "equality",
     );
+}
+
+fn constant_null(pattern: Node) -> Option<Node> {
+    (pattern.kind() == "constant_pattern")
+        .then(|| direct_child(pattern, "null_literal"))
+        .flatten()
 }
 
 fn direct_child<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
@@ -575,10 +587,15 @@ fn visit_node(at: At, data: &[u8], language: Language, found: &mut Vec<RawSite>)
 
 // A Python `is not` or `not in` is one non-leaf node under a comparison, so it is visited here.
 fn visit_compound(at: At, data: &[u8], language: Language, found: &mut Vec<RawSite>) {
-    if language == Language::Python {
-        add_python(at, ts::node_text(data, at.node), at.node.kind(), found);
+    match language {
+        Language::Python => add_python(at, ts::node_text(data, at.node), at.node.kind(), found),
+        Language::CSharp => visit_csharp_compound(at, data, found),
+        _ => {}
     }
-    if language == Language::CSharp && at.node.kind() == "is_pattern_expression" {
+}
+
+fn visit_csharp_compound(at: At, data: &[u8], found: &mut Vec<RawSite>) {
+    if at.node.kind() == "is_pattern_expression" {
         add_is_null(at, data, found);
     }
 }

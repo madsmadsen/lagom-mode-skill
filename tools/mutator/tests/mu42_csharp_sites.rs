@@ -439,6 +439,8 @@ fn mu_42_csharp_designation_in_a_nested_side_is_left_out() {
 fn mu_42_csharp_discard_is_not_a_designation() {
     let found = sites("class C { bool F(object o) { return o is string _ or int; } }\n");
     assert!(has(&found, "or", "and"), "{:?}", pairs(&found));
+    let with_and = sites("class C { bool F(object o) { return o is string _ and int; } }\n");
+    assert!(has(&with_and, "and", "or"), "{:?}", pairs(&with_and));
 }
 
 // AC-40 (MU-42, R108, D8, EVIDENCE §3): no `or` to `and` site when each side is a constant or
