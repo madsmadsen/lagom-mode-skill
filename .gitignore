@@ -24,3 +24,6 @@ id_ed25519*
 .vscode/
 .claude/settings.local.json
 .nono-args
+
+# Agent review records (local only)
+plans/.review/
