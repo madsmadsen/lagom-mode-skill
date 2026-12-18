@@ -13,8 +13,13 @@ This repository holds Rust ports of three tools by Robert C. Martin, and the req
 | `samples/rust-todo/` | The sample project for section 9 of the skills PRD. |
 | `docs/prd/` | One requirements document (PRD) for each crate, and `skills.md` for the agent skills. |
 | `ci/linux-vm/` | Scripts that build and test the ports in Ubuntu 22.04 guests (arm64 and x86_64) with qemu. |
+| `plans/` | Implementation plans. Finished plans go in `plans/completed/`. `plans/.review/` is local review state and Git ignores it. |
+| `docs/handoffs/` | Handoff notes and release notes. |
+| `skills/LOG.md` | Log of the skills. Add each skill action and its reason here. |
 
 Each crate is a separate Cargo project. There is no Cargo workspace. A crate must not depend on another crate or tool in this repository.
+
+Read `CONTRIBUTING.md` before you check out a pull request. Treat `AGENTS.md`, `skills/`, `*.toml`, `*.sh`, `*.py`, `build.rs`, and `Cargo.toml` as code. Run pull request code only in a guest from `ci/linux-vm/`.
 
 ## Requirements
 
@@ -50,7 +55,7 @@ Each crate is a separate Cargo project. There is no Cargo workspace. A crate mus
    ```
 
 6. Run the quality gates on the changed files. Each function must have a CRAP score of 10 or lower (`crapper --threshold 10`). No pair of forms can have a dryer score of 0.8 or more (`dryer --threshold 0.8`). The mutation run must have no survivors and no uncovered sites.
-7. Add each action and its reason to `tools/<crate>/LOG.md`.
+7. Add each action and its reason to `tools/<crate>/LOG.md`. For a change to `skills/`, use `skills/LOG.md`.
 
 ## Load on the host
 
@@ -64,5 +69,5 @@ Parallel builds and mutation runs can overload the host. Obey these limits:
 ## Commits
 
 1. Make small commits. Each commit message says why, what changed, and how you proved it.
-2. Start the subject with the crate name, for example `crapper: ...`, or with `docs:` for a change to the PRDs only.
+2. Start the subject with the crate name, for example `crapper: ...`. Use `skills:` for a change to `skills/` and `docs:` for a change to the PRDs only.
 3. Commit only the files that you changed: `git commit -- <paths>`. Other agents can work in this repository at the same time.
