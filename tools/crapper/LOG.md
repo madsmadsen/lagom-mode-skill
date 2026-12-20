@@ -816,3 +816,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 
 - Replaced the hand-restore paragraph of the C# section of `README.md` with the text of `skills/crapper/SKILL.md`. Why: the skill review found that the old text had no name limits, no `after/` check, no link rule, and no kept folder, so it told the reader to do more than the restore of the crate does (`snapshot_copy_name`, `snapshot_ours`, `finish_recovery` in `src/runners/csharp_cov.rs`).
 - Checks: the paragraph is the same text as the skill, except that the last sentence says "mutator README" in place of "mutator skill". No code changed.
+
+## 2026-12-11: PRD text for CR-44 to CR-50 and AC-56 to AC-63 (issue 2)
+
+- Reason: Issue 2 of madsmadsen/lagom-mode-skill asks for coverage evidence in crapper. Unit 0 of plan `crapper-coverage-evidence` writes the requirements CR-44 to CR-50 and the acceptance criteria AC-56 to AC-63 into the PRD. Those numbers were free at master.
+- Change: `docs/prd/crapper.md` adds CR-44 to CR-50 and AC-56 to AC-63. It also changes CR-3, CR-8, CR-10, CR-29, CR-31, CR-38, AC-8, AC-49, and the count of section 7 to match. `docs/prd/skills.md` adds SK-33 and AC-19, and it changes the gate row and SK-7 item 2. `docs/PRD.md` changes two sentences about the rule of a gate.
+- Checks: greps for the new numbers and the removed sentences in `docs/`. No tool runs and no code changed.
