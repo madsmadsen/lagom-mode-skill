@@ -1841,6 +1841,38 @@ mod tests {
         assert!(lock(&shared.results).is_empty());
     }
 
+    /// The marker that a test command makes for its own group: `<temp>/mu46-marked-<pgid>`. The
+    /// shell is the leader of its group, so its `$$` is the group id.
+    fn marker_path(pgid: i32) -> PathBuf {
+        PathBuf::from(format!("{}{pgid}", marker_prefix()))
+    }
+
+    fn marker_prefix() -> String {
+        std::env::temp_dir()
+            .join("mu46-marked-")
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// Reads 2 bytes for a group whose command made its marker, and 0 before that. A command that
+    /// stays under a budget of 1 byte until it marks itself no longer depends on how fast the
+    /// host allocates or on when the poll comes.
+    fn marked_reader(pgid: i32) -> io::Result<u64> {
+        Ok(if marker_path(pgid).exists() { 2 } else { 0 })
+    }
+
+    /// Shell text that makes the marker of its group, then runs `rest`.
+    fn marking(rest: &str) -> String {
+        format!("touch '{}'$$; {rest}", marker_prefix())
+    }
+
+    /// Removes the markers of the groups that the log names (one `$$` for each line).
+    fn clean_markers(log: &Path) {
+        for pid in fs::read_to_string(log).unwrap_or_default().lines() {
+            let _ = fs::remove_file(marker_path(pid.trim().parse().unwrap_or_default()));
+        }
+    }
+
     // MU-25, MU-46 rule 12: a mutant over the memory limit survives, and its test command runs
     // once. The name keeps "killed" because the approved entry `max-memory-limit` names it.
     #[test]
@@ -1853,8 +1885,9 @@ mod tests {
         let log = dir.path().join("runs.log");
         let sites = [site(2, 3, ">", "<", "big-id")];
         let command = Command::Shell(format!(
-            "grep -q 'a > b' src/x.txt || {{ echo run >> {}; sleep 30; }}",
-            log.display()
+            "grep -q 'a > b' src/x.txt || {{ echo $$ >> '{0}'; {1}; }}",
+            log.display(),
+            marking("sleep 30")
         ));
         let mut outcomes = BTreeMap::new();
 
@@ -1869,9 +1902,9 @@ mod tests {
                 command: &command,
                 fast: None,
                 cwd: &root,
-                baseline: Baseline::Worker(10.0),
+                baseline: Baseline::Root(Duration::from_secs(60)),
                 memory: MemoryBudget::fixed(u64::MAX, 1),
-                read_memory: memory::group_memory_bytes,
+                read_memory: marked_reader,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1879,6 +1912,7 @@ mod tests {
 
         assert_eq!(outcomes.get("big-id"), Some(&Status::Survived));
         assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+        clean_markers(&log);
     }
 
     // MU-46 rule 12: a run that the memory killed lets its mutant survive, whatever its code or
@@ -1918,8 +1952,30 @@ mod tests {
         sixty_once(&FIRST_READ_B)
     }
 
-    /// Slot 0 holds 60 of a budget of 100 and ends 600 ms later. A command in slot 1 reads 60 at
-    /// its first read, so it gives way. Returns its final result and whether slot 0 had ended.
+    /// Waits until `condition` holds, at most 20 seconds. False when it never held.
+    fn wait_until(condition: impl Fn() -> bool) -> bool {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !condition() {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+
+    /// A command that logs a line for each run. The first run stays alive until the pool kills it,
+    /// and the second run exits with `code`, so the test does not depend on when a poll comes.
+    fn gives_way_once(dir: &Path, code: i32) -> Command {
+        Command::Shell(format!(
+            "echo run >> '{0}'; [ \"$(wc -l < '{0}')\" -ge 2 ] || sleep 30; exit {code}",
+            dir.join("runs.log").display()
+        ))
+    }
+
+    /// Slot 0 holds 60 of a budget of 100. A command in slot 1 reads 60 at its first read, so it
+    /// gives way. Slot 0 ends only after slot 1 gave way, so the run again has to wait for that
+    /// end. Returns its final result and whether slot 0 had ended.
     fn run_beside_a_neighbor(
         reader: MemoryReader,
         command: &Command,
@@ -1928,10 +1984,13 @@ mod tests {
         let pool = MemoryPool::new(100, 2, reader);
         pool.share(0).start(0);
         assert_eq!(pool.share(0).store(60), memory::Decision::Keep);
+        let log = dir.join("runs.log");
         let ended = std::sync::atomic::AtomicBool::new(false);
         thread::scope(|scope| {
             scope.spawn(|| {
-                thread::sleep(Duration::from_millis(600));
+                // The command started (a log line), and then slot 1 gave way (one slot active).
+                wait_until(|| fs::read_to_string(&log).is_ok_and(|text| !text.is_empty()));
+                wait_until(|| pool.counts().1 == 1);
                 ended.store(true, Ordering::SeqCst);
                 pool.share(0).end();
             });
@@ -1946,20 +2005,20 @@ mod tests {
     #[test]
     fn mu_46_a_kill_with_another_command_active_is_run_again_later() {
         let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("runs.log");
-        let command = Command::Shell(format!("echo run >> '{}'; sleep 0.3", log.display()));
+        let command = gives_way_once(dir.path(), 0);
         let (result, neighbor_ended) = run_beside_a_neighbor(sixty_once_a, &command, dir.path());
         assert!(neighbor_ended, "the run did not wait for the neighbor");
         assert!(!result.memory_killed && result.gave_way.is_none());
         assert_eq!(result.code, 0);
-        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+        let log = fs::read_to_string(dir.path().join("runs.log")).unwrap();
+        assert_eq!(log.lines().count(), 2);
     }
 
     // MU-46 rule 11: a run again that stays under the budget gives its own test result.
     #[test]
     fn mu_46_a_run_again_that_stays_under_the_budget_keeps_its_result() {
         let dir = tempfile::tempdir().unwrap();
-        let command = Command::Shell("sleep 0.3; exit 3".to_string());
+        let command = gives_way_once(dir.path(), 3);
         let (result, _) = run_beside_a_neighbor(sixty_once_b, &command, dir.path());
         assert_eq!(result.code, 3);
         assert!(!result.memory_killed);
@@ -1987,9 +2046,9 @@ mod tests {
                 command,
                 fast,
                 cwd: &root,
-                baseline: Baseline::Worker(10.0),
+                baseline: Baseline::Root(Duration::from_secs(60)),
                 memory: MemoryBudget::fixed(u64::MAX, 1),
-                read_memory: memory::group_memory_bytes,
+                read_memory: marked_reader,
             },
             "src/x.txt",
             &mut outcomes,
@@ -2004,9 +2063,15 @@ mod tests {
     fn mu_46_a_fast_command_killed_for_its_own_memory_is_a_survivor_without_the_full_run() {
         let dir = tempfile::tempdir().unwrap();
         let full_log = dir.path().join("full.log");
-        let fast = Command::Shell("grep -q 'a > b' src/x.txt || sleep 30".to_string());
+        let fast_log = dir.path().join("fast.log");
+        let fast = Command::Shell(format!(
+            "grep -q 'a > b' src/x.txt || {{ echo $$ >> '{}'; {}; }}",
+            fast_log.display(),
+            marking("sleep 30")
+        ));
         let full = Command::Shell(format!("echo full >> '{}'", full_log.display()));
         assert_eq!(run_over_budget_mutant(Some(&fast), &full), Status::Survived);
+        clean_markers(&fast_log);
         let ran = fs::read_to_string(&full_log).unwrap_or_default();
         assert_eq!(
             ran.lines().count(),
@@ -2026,8 +2091,12 @@ mod tests {
         let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
         let workers = create_workers(&base, root, "src/demo.py", &original, 2, root).unwrap();
         let log = root.join("runs.log");
-        let command = Command::Shell(format!("echo run >> '{}'; sleep 30", log.display()));
-        let pool = MemoryPool::new(1, 2, memory::group_memory_bytes);
+        let command = Command::Shell(format!(
+            "echo $$ >> '{}'; {}",
+            log.display(),
+            marking("sleep 30")
+        ));
+        let pool = MemoryPool::new(1, 2, marked_reader);
 
         let failure = check_workers(
             &workers,
@@ -2043,6 +2112,7 @@ mod tests {
         assert!(!failure.passes_alone);
         assert_eq!(failure.reason, "memory limit of 0 MiB");
         assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+        clean_markers(&log);
         delete_tree(&base).unwrap();
     }
 
@@ -2058,15 +2128,26 @@ mod tests {
         let workers = [root.join("w0"), root.join("w1")];
         workers.iter().for_each(|w| fs::create_dir(w).unwrap());
         let pool = MemoryPool::new(u64::MAX, 2, seven);
-        let command = Command::Shell("sleep 0.3".to_string());
-        let alone = passes_alone(
-            &workers,
-            root,
-            root,
-            &CommandRunner::default(),
-            &command,
-            limits(20, &pool),
-        );
+        // The command ends only after slot 0 has a read, so no poll can come too late.
+        let go = root.join("go");
+        let command = Command::Shell(format!(
+            "while [ ! -e '{}' ]; do sleep 0.05; done",
+            go.display()
+        ));
+        let alone = thread::scope(|scope| {
+            scope.spawn(|| {
+                wait_until(|| pool.read_of_slot(0).is_some());
+                fs::write(&go, "").unwrap();
+            });
+            passes_alone(
+                &workers,
+                root,
+                root,
+                &CommandRunner::default(),
+                &command,
+                limits(60, &pool),
+            )
+        });
         assert!(alone);
         assert_eq!(pool.read_of_slot(0), Some(7));
         assert_eq!(pool.read_of_slot(1), None);
