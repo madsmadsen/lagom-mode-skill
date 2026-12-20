@@ -23,17 +23,6 @@ fn command(counter: &std::path::Path) -> String {
     )
 }
 
-/// The same, but it doubles a 10 MiB string 5 times, so it reaches 320 MiB in about a second
-/// and exits 0 by itself. That is over 256 MiB and fast to run.
-fn doubling_command(counter: &std::path::Path) -> String {
-    format!(
-        "sleep 1; if grep -q 'a <= b' src/m.py; then echo x >> {c}; \
-         s=$(head -c 10485760 /dev/zero | tr '\\0' a); i=0; \
-         while [ $i -lt 5 ]; do s=$s$s; i=$((i+1)); done; fi; exit 0",
-        c = counter.display()
-    )
-}
-
 fn args<'a>(command: &'a str, memory: &'a [&'a str]) -> Vec<&'a str> {
     let mut all = vec![
         "--no-coverage",
@@ -81,30 +70,6 @@ fn mu_25_ac17_a_mutant_over_the_memory_limit_is_killed_once_and_fast() {
     assert!(seconds < 12.0, "the run took {seconds} s");
 }
 
-// AC-17 (MU-25): `--max-memory-mb 0` turns the limit off, so a mutant that uses 320 MiB survives.
-#[test]
-fn mu_25_ac17_limit_zero_turns_the_memory_limit_off() {
-    let scratch = tempfile::tempdir().unwrap();
-    let counter = scratch.path().join("counter");
-    let dir = project();
-    write(dir.path(), "src/m.py", M_PY);
-    git_commit_all(dir.path());
-    let test_command = doubling_command(&counter);
-    let out = run(dir.path(), &args(&test_command, &["--max-memory-mb", "0"]));
-    assert_eq!(
-        out.code, 3,
-        "stdout:\n{}\nstderr:\n{}",
-        out.stdout, out.stderr
-    );
-    assert!(
-        out.stdout
-            .lines()
-            .any(|l| l == "SURVIVED  src/m.py:2 < -> <="),
-        "stdout:\n{}",
-        out.stdout
-    );
-}
-
 // AC-17 (MU-25): a negative value and a value that is not an integer exit 1.
 #[test]
 fn mu_25_ac17_a_bad_value_exits_one() {
@@ -128,5 +93,10 @@ fn mu_25_help_lists_the_flag_and_its_default() {
         "{}",
         out.stdout
     );
-    assert!(out.stdout.contains("Default: 4096."), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("The value 0 and the default give 50 percent"),
+        "{}",
+        out.stdout
+    );
 }

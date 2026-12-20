@@ -14,11 +14,12 @@ fn want_workers(site_count: usize) -> usize {
     (cores / 2).max(1).min(site_count)
 }
 
-/// MU-17, AC-19: the default worker count is half the cores, at least one, and an explicit cap is honored.
+/// MU-17, AC-19, MU-46: the default worker count is 3, at most half the cores, at least one,
+/// and an explicit cap is honored up to half the cores.
 #[test]
 fn mu_17_default_worker_count_is_half_the_cores_at_least_one() {
     let want = want_workers(10_000);
-    assert_eq!(mutator::workers::worker_count(10_000, None), want);
+    assert_eq!(mutator::workers::worker_count(10_000, None), want.min(3));
     assert_eq!(mutator::workers::worker_count(10_000, Some(10_000)), want);
     assert_eq!(mutator::workers::worker_count(1, None), 1);
 }
@@ -115,8 +116,12 @@ fn mu_17_help_says_half_the_cores_not_one_per_core() {
     assert!(out.status.success(), "mutator --help exited {}", out.status);
     let help = String::from_utf8(out.stdout).expect("help is UTF-8");
     assert!(
-        help.contains("Default: half the cores, at least one."),
-        "help does not state the half-the-cores default:\n{help}"
+        help.contains("Default: 3, at most half the cores, at least one."),
+        "help does not state the default of 3:\n{help}"
+    );
+    assert!(
+        help.contains("The run uses the smaller of this limit, half"),
+        "help does not state the half-the-cores cap:\n{help}"
     );
     assert!(
         !help.contains("one per core"),

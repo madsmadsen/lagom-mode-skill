@@ -1245,3 +1245,13 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 
 - Replaced the hand-restore paragraph of the C# section of `README.md` with the text of `skills/mutator/SKILL.md`. Why: the skill review found that the old text had no name limits, no `after/` check, no link rule, and no kept folder, so it told the reader to do more than the restore of the crate does (`snapshot_copy_name`, `snapshot_ours`, `finish_recovery` in `src/cover_run.rs`).
 - Checks: the paragraph is the same text as the skill, except that the last sentence says "crapper README" in place of "crapper skill". No code changed.
+
+## 2026-12-20: the memory budget, the default of 3 workers, the notice and the help text (MU-46, AC-44)
+
+- Added `MemoryBudget` and `host_memory_bytes` to `src/memory.rs`, and removed `limit_bytes`. Why: the cap is 80 percent and the default budget is 50 percent of the host memory, and the old "0 means no limit" meaning is gone (MU-46 rule 1).
+- `engine.rs`: `MutateOptions.max_memory_mb` became `memory: MemoryBudget`, and each run gets the budget divided by the number of workers, at least 1 byte. Why: without the division each worker could use the whole budget, which is more than the old 4 GiB for each run. The `Baselines` type became a struct that also holds the once-flag of the notice of rule 3. Why: the notice prints once per run, and only when a test command starts.
+- `cli.rs`: `execute` calls `execute_with`, which reads the host memory after the check for no source files, before `restore`, and not for `--scan`. `coverage_only` only checks that the host is readable. Why: help, usage errors, `--scan` and a run with no source file must not read it or fail for it (rule 1 of the repository). The host reader is a `fn() -> io::Result<u64>` so that a test can pass a failing one.
+- `workers.rs`: the default of `--max-workers` is 3, and half the cores and the selected sites still cap it. The default of `Options.max_memory_mb` is 0. Why: MU-46 rule 2 and rule 1.
+- Help text, README, PRD (MU-2, MU-17, MU-20, MU-25, MU-46, AC-17, AC-44, risks), `parity/fixes.toml` (`memory-cap`, `approved = false`) and `parity/coverage.toml` (the two help runs). Why: the texts of the rules that this change makes true. The entry `max-memory-limit` is approved and was not edited.
+- Tests: deleted `mu_25_ac17_limit_zero_turns_the_memory_limit_off` and its helper `doubling_command`, because the value 0 no longer turns the limit off. `tests/worker_cap.rs` and `tests/memory_limit.rs` assert the new help text and the default of 3. New `tests/mu46_memory_cap.rs`.
+- Not run: the scratch copy with a 6 GiB host reading and the real guest of `ci/linux-vm` (step 7 of Unit 1).

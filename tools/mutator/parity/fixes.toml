@@ -396,3 +396,20 @@ fixture = "tests/mu45_csharp_coverage.rs (project built inline)"
 test = "tests/mu45_csharp_coverage.rs::mu_45_csharp_coverage_installs_the_collector_restores_the_files_and_merges_the_reports"
 changes_snapshot_keys_or_shape = false
 approved = false
+
+[[fix]]
+id = "memory-cap"
+requirement = "MU-46"
+description = """The original has no memory limit. The port caps the memory of the mutant runs and the
+worker baselines of one run together. The cap is 80 percent of the physical memory of the host, and the
+default budget is 50 percent. The budget is the smaller of `--max-memory-mb` and the cap, and the default
+value and `--max-memory-mb 0` give the default budget.
+The budget is for all test commands together, not for each one. The default of `--max-workers` is 3.
+The port exits 1 when it cannot read the host memory. The port prints one stderr line when the cap lowers
+an explicit `--max-memory-mb` value. This entry also replaces the sentence of `worker-cap-half-the-cores` that says the default worker count is half the cores. This entry replaces three sentences of `max-memory-limit`: the limit
+is for each run, the limit of 0 turns it off, and the default is 4096 MiB."""
+changed_behavior = "`--max-memory-mb` is now the memory of all test commands together, its default and the value 0 mean 50 percent of the host memory, and a value above 80 percent is lowered to 80 percent. The default number of workers is 3, and it can be lower than before on hosts with many cores. The help text of `--max-memory-mb` and of the worker paragraph changes. A stderr line names the cap when it lowers a value."
+fixture = "tests/mu46_memory_cap.rs (project built inline)"
+test = "tests/mu46_memory_cap.rs::mu_46_a_value_above_the_cap_prints_the_notice"
+changes_snapshot_keys_or_shape = false
+approved = false

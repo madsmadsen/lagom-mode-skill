@@ -5,9 +5,88 @@
 
 const BYTES_PER_MIB: u64 = 1024 * 1024;
 
-/// The limit in bytes for a `--max-memory-mb` value; `None` when the value is 0 (limit off).
-pub fn limit_bytes(megabytes: u64) -> Option<u64> {
-    (megabytes != 0).then(|| megabytes.saturating_mul(BYTES_PER_MIB))
+/// What `from_host` says when the host memory is unreadable or too small (MU-46).
+pub const HOST_UNREADABLE: &str = "Cannot read the physical memory of the host.";
+
+/// The memory budget of a run (MU-46). The cap is 80 percent of the host memory and the default
+/// budget is 50 percent, both in bytes and rounded down. The budget is the smaller of the
+/// `--max-memory-mb` value and the cap, and the value 0 gives the default budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryBudget {
+    pub cap: u64,
+    pub budget: u64,
+    /// The `--max-memory-mb` value that the user gave, 0 for the default.
+    requested_mb: u64,
+}
+
+impl MemoryBudget {
+    pub fn new(host_bytes: u64, max_memory_mb: u64) -> Self {
+        let cap = percent_of(host_bytes, 80);
+        let budget = if max_memory_mb == 0 {
+            percent_of(host_bytes, 50)
+        } else {
+            max_memory_mb.saturating_mul(BYTES_PER_MIB).min(cap)
+        };
+        Self {
+            cap,
+            budget,
+            requested_mb: max_memory_mb,
+        }
+    }
+
+    /// The budget for a host reading, or the message when the host is unreadable or its default
+    /// budget is 0.
+    pub fn from_host(host: std::io::Result<u64>, max_memory_mb: u64) -> Result<Self, &'static str> {
+        let host = host.map_err(|_| HOST_UNREADABLE)?;
+        if percent_of(host, 50) == 0 {
+            return Err(HOST_UNREADABLE);
+        }
+        Ok(Self::new(host, max_memory_mb))
+    }
+
+    /// A budget with a given cap and budget, for tests.
+    #[cfg(test)]
+    pub fn fixed(cap: u64, budget: u64) -> Self {
+        Self {
+            cap,
+            budget,
+            requested_mb: 0,
+        }
+    }
+
+    /// The limit of one run when `workers` runs share the budget: at least 1 byte.
+    pub fn per_worker(&self, workers: usize) -> u64 {
+        let workers = u64::try_from(workers).unwrap_or(u64::MAX).max(1);
+        (self.budget / workers).max(1)
+    }
+
+    /// The line that says the cap lowered an explicit `--max-memory-mb` value, if it did.
+    pub fn notice(&self) -> Option<String> {
+        let asked = self.requested_mb.saturating_mul(BYTES_PER_MIB);
+        (asked > self.cap).then(|| {
+            format!(
+                "Memory budget {} MiB: the cap of {} MiB lowered the value of --max-memory-mb.",
+                self.budget / BYTES_PER_MIB,
+                self.cap / BYTES_PER_MIB
+            )
+        })
+    }
+}
+
+fn percent_of(bytes: u64, percent: u128) -> u64 {
+    u64::try_from(u128::from(bytes) * percent / 100).unwrap_or(u64::MAX)
+}
+
+/// The physical memory of the host in bytes: pages times the page size.
+pub fn host_memory_bytes() -> std::io::Result<u64> {
+    let value = |name| {
+        // SAFETY: `sysconf` reads a system constant and has no other effect.
+        let value = unsafe { libc::sysconf(name) };
+        u64::try_from(value).map_err(|_| std::io::Error::last_os_error())
+    };
+    value(libc::_SC_PHYS_PAGES)?
+        .checked_mul(value(libc::_SC_PAGESIZE)?)
+        .ok_or_else(|| std::io::Error::other("host memory overflows"))
 }
 
 /// True when `used` is more than `limit`. No limit is never over.
@@ -136,13 +215,81 @@ pub fn parse_stat(text: &str) -> Option<(i32, u64)> {
 mod tests {
     use super::*;
 
-    /// MU-25: 0 turns the limit off, and N is N MiB in bytes.
+    const GIB: u64 = 1024 * 1024 * 1024;
+
     #[test]
-    fn mu_25_limit_bytes_is_mebibytes_and_zero_is_off() {
-        assert_eq!(limit_bytes(0), None);
-        assert_eq!(limit_bytes(1), Some(1_048_576));
-        assert_eq!(limit_bytes(4096), Some(4_294_967_296));
-        assert_eq!(limit_bytes(u64::MAX), Some(u64::MAX));
+    fn mu_46_cap_is_80_percent_of_the_host_rounded_down() {
+        assert_eq!(MemoryBudget::new(10 * GIB, 0).cap, 8 * GIB);
+        assert_eq!(MemoryBudget::new(1003, 0).cap, 802);
+    }
+
+    #[test]
+    fn mu_46_default_budget_is_50_percent_of_the_host_rounded_down() {
+        assert_eq!(MemoryBudget::new(10 * GIB, 0).budget, 5 * GIB);
+        assert_eq!(MemoryBudget::new(1003, 0).budget, 501);
+    }
+
+    #[test]
+    fn mu_46_a_host_under_two_bytes_has_no_cap() {
+        for host in [0, 1] {
+            assert_eq!(
+                MemoryBudget::from_host(Ok(host), 0),
+                Err(HOST_UNREADABLE),
+                "{host}"
+            );
+        }
+        assert!(MemoryBudget::from_host(Ok(2), 0).is_ok());
+        let error = std::io::Error::other("no");
+        assert_eq!(MemoryBudget::from_host(Err(error), 0), Err(HOST_UNREADABLE));
+    }
+
+    #[test]
+    fn mu_46_budget_is_the_smaller_of_flag_and_cap() {
+        let host = 10 * GIB;
+        assert_eq!(MemoryBudget::new(host, 6144).budget, 6 * GIB);
+        assert_eq!(MemoryBudget::new(host, 100).budget, 100 * BYTES_PER_MIB);
+        assert_eq!(MemoryBudget::new(host, 8192).budget, 8 * GIB);
+    }
+
+    #[test]
+    fn mu_46_budget_zero_and_default_give_the_default_budget_and_above_the_cap_gives_the_cap() {
+        let host = 10 * GIB;
+        let default = MemoryBudget::new(host, 0);
+        assert_eq!(default.budget, 5 * GIB);
+        assert_eq!(MemoryBudget::new(host, 99_999_999).budget, default.cap);
+        assert_eq!(MemoryBudget::new(host, u64::MAX).budget, default.cap);
+    }
+
+    #[test]
+    fn mu_46_notice_when_the_cap_lowers_an_explicit_value() {
+        let budget = MemoryBudget::new(10 * GIB, 99_999);
+        assert_eq!(
+            budget.notice().as_deref(),
+            Some(
+                "Memory budget 8192 MiB: the cap of 8192 MiB lowered the value of --max-memory-mb."
+            )
+        );
+    }
+
+    #[test]
+    fn mu_46_no_notice_for_the_default_zero_or_a_value_under_the_cap() {
+        for mb in [0, 1, 8192] {
+            assert_eq!(MemoryBudget::new(10 * GIB, mb).notice(), None, "{mb}");
+        }
+    }
+
+    #[test]
+    fn mu_46_host_memory_is_read_from_the_system() {
+        assert!(host_memory_bytes().expect("host memory") > 0);
+    }
+
+    #[test]
+    fn mu_46_each_worker_gets_the_budget_divided_rounded_down_and_at_least_one() {
+        let budget = MemoryBudget::fixed(100, 10);
+        assert_eq!(budget.per_worker(1), 10);
+        assert_eq!(budget.per_worker(3), 3);
+        assert_eq!(budget.per_worker(30), 1);
+        assert_eq!(budget.per_worker(0), 10);
     }
 
     /// MU-25: the memory is over the limit only when it is more than the limit.

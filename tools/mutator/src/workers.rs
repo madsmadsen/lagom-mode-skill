@@ -156,10 +156,16 @@ fn cap_for(cores: usize) -> usize {
     (cores / 2).max(1)
 }
 
-/// The smaller of the sites, half the cores, and an explicit --max-workers.
+/// The default of --max-workers (MU-46 rule 2).
+const DEFAULT_WORKERS: usize = 3;
+
+/// The smaller of the sites, half the cores, and --max-workers, which is 3 unless given.
 pub fn worker_count(site_count: usize, requested: Option<usize>) -> usize {
-    let cap = worker_cap();
-    let limit = requested.unwrap_or(cap);
+    count_for(site_count, requested, worker_cap())
+}
+
+fn count_for(site_count: usize, requested: Option<usize>, cap: usize) -> usize {
+    let limit = requested.unwrap_or(DEFAULT_WORKERS);
     site_count.min(cap).min(limit).max(1)
 }
 
@@ -1227,11 +1233,33 @@ mod tests {
     fn mu_17_worker_count_follows_sites_half_the_cores_and_the_requested_cap() {
         let cap = (processors() / 2).max(1);
         assert_eq!(worker_cap(), cap);
-        assert_eq!(worker_count(1000, None), cap);
+        assert_eq!(worker_count(1000, None), cap.min(3));
         assert_eq!(worker_count(1000, Some(10_000)), cap);
         assert_eq!(worker_count(10, Some(1)), 1);
         assert_eq!(worker_count(2, Some(8)), cap.min(2));
         assert_eq!(worker_count(0, None), 1);
+    }
+
+    #[test]
+    fn mu_46_default_workers_is_three() {
+        assert_eq!(count_for(1000, None, 100), 3);
+    }
+
+    #[test]
+    fn mu_46_workers_do_not_depend_on_the_cap() {
+        // The only inputs are the sites, the cores, and the flag. An explicit value replaces 3.
+        assert_eq!(count_for(1000, Some(5), 100), 5);
+        assert_eq!(count_for(1000, Some(1), 100), 1);
+        assert_eq!(count_for(1000, None, 100), count_for(1000, None, 10));
+    }
+
+    #[test]
+    fn mu_46_default_workers_stay_under_half_the_cores_and_the_sites() {
+        assert_eq!(count_for(1000, None, 2), 2);
+        assert_eq!(count_for(1000, None, cap_for(1)), 1);
+        assert_eq!(count_for(2, None, 100), 2);
+        assert_eq!(count_for(0, None, 100), 1);
+        assert_eq!(count_for(1000, Some(10_000), 4), 4);
     }
 
     // MU-17: half the cores, and at least one worker on a host with 0, 1, or 2 cores.

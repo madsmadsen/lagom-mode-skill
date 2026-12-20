@@ -30,13 +30,13 @@ mutator --mutate-all                 # rerun killed mutants too
 mutator --no-coverage                # treat every site as covered
 mutator --test-command "pytest -q tests/test_demo.py"
 mutator --max-workers 3 src/demo/core.clj
-mutator --max-memory-mb 1024         # kill a mutant test run over 1024 MiB (default 4096, 0 = off)
+mutator --max-memory-mb 1024         # memory of all test commands together (default = 50% of the host memory, 0 = the default, at most 80%)
 ```
 
 `mutator --help` lists every flag. Flags, arguments, exit codes, and snapshots match the original,
 apart from two flags. `--max-memory-mb` is a flag that only the port has (MU-25). `--max-workers`
-is a flag that both have, but the port caps it at half the cores and uses that cap as the default
-(MU-17):
+is a flag that both have, but the port caps it at half the cores and uses 3 as the default
+(MU-17 and MU-46):
 
 | Exit code | Meaning |
 | --- | --- |
@@ -88,8 +88,8 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    runs once more with 2 times the timeout. The second result decides.
 2. `idempotent-tested-at` (MU-NFR-1). The `:tested-at` line of a snapshot changes only when another
    value in the snapshot changes, so repeated runs give byte-identical files.
-3. `worker-cap-half-the-cores` (MU-17). The default worker count is half the cores, at least one,
-   and `--help` says so. The original runs one mutant per core. No run uses more workers than
+3. `worker-cap-half-the-cores` (MU-17). The default worker count is 3, at most half the cores, at
+   least one (MU-46), and `--help` says so. The original runs one mutant per core. No run uses more workers than
    half the cores, even when `--max-workers` asks for more.
 4. `ts-dot-imports-are-relative` (MU-22, upstream issue 29). A TypeScript or JavaScript test that
    imports its module from `'.'` or `'..'` runs against the mutant. The original reports a killed
@@ -101,7 +101,9 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
    that no test runs is an uncovered site.
 7. `max-memory-limit` (MU-25). The port kills a mutant test run whose process group uses more than
    the limit, and counts the mutant as killed. The flag `--max-memory-mb N` sets the limit in MiB.
-   The default is 4096, and 0 turns the limit off. The original has no limit and rejects the flag.
+   The limit of one run is the memory budget divided by the workers. The budget is 50 percent of
+   the host memory by default, and 0 gives the default budget (MU-46). The original has no limit
+   and rejects the flag.
 8. `rust-test-code-by-attribute` (MU-26). The port leaves out a Rust function in a `#[cfg(test)]`
    module, and a function with `#[test]` or `#[cfg(test)]`. The original leaves out only the
    functions of a `mod` named `tests`.
@@ -240,6 +242,12 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
     files back byte for byte from a drop guard, and runs `dotnet test <solution> --no-restore`.
     A failed add or restore warns and skips the unit. `--coverage-report` accepts a C# `lcov.info`,
     which the port reads as it reads a TypeScript report. The original reads no C# file.
+24. `memory-cap` (MU-46). The memory of the mutant runs and the worker baselines of one run is
+    capped together. The cap is 80 percent of the host memory, and the default budget is 50
+    percent. `--max-memory-mb N` sets the budget, and 0 gives the default. A value above the cap
+    gives the cap, and the port prints one line on stderr when that happens. Each worker gets the
+    budget divided by the number of workers as the limit of one run. The default of `--max-workers`
+    is 3. The port exits 1 when it cannot read the host memory. The original has no memory limit.
 
 ## C# coverage
 

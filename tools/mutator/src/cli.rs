@@ -16,6 +16,7 @@ use crate::discover::{
 };
 use crate::engine::{Baselines, MutateOptions, mutate_file, restore_backups, scan_file};
 use crate::fs_util::resolve;
+use crate::memory::{self, MemoryBudget};
 use crate::model::{FormResult, Language, LineSet, RunResult};
 use crate::report::{format_results, format_site_log};
 use crate::runner::{Command as RunCommand, CommandResult, CommandRunner};
@@ -73,12 +74,18 @@ Options:
   --mutation-warning <number>   Warn when a file selects more covered sites
                                 than this. Default: 50.
   --max-workers <number>        Run at most this many mutants of one file at
-                                once. Default: half the cores, at least one.
+                                once.
+                                Default: 3, at most half the cores, at least one.
                                 The run uses the smaller of this limit, half
                                 the cores, and the number of selected sites.
-  --max-memory-mb <number>      Kill a mutant test run when its process group
-                                uses more than this many MiB of resident
-                                memory. Default: 4096. 0 turns the limit off.
+  --max-memory-mb <number>      The memory of all test commands together, in
+                                MiB. A test run is killed when its process
+                                group uses more than its share of it, which
+                                is this budget divided by the workers.
+                                The value 0 and the default give 50 percent
+                                of the host memory. The cap is 80 percent of
+                                the host memory, and a larger value is
+                                lowered to the cap.
                                 The baseline run in the project root has no
                                 memory limit. A worker baseline has it.
   --verbose                     Print each test command and each mutant.
@@ -180,7 +187,7 @@ impl Default for Options {
             timeout_factor: 10.0,
             mutation_warning: 50,
             max_workers: None,
-            max_memory_mb: 4096,
+            max_memory_mb: 0,
             changed: false,
             verbose: false,
         }
@@ -707,10 +714,13 @@ fn coverage_failure_reason(code: i32, signal: Option<i32>, start_error: Option<&
 
 /// Runs `--coverage-only`: the command once in the project root, with its stdout on stderr,
 /// then the paths of the reports it wrote.
-fn coverage_only(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
+fn coverage_only(options: &Options, root: &Path, files: &[PathBuf], read_host: HostReader) -> i32 {
     if files.is_empty() {
         eprintln!("No source files. The coverage command did not run.");
         return 0;
+    }
+    if let Err(code) = read_budget(options, read_host) {
+        return code;
     }
     let command = options.coverage_command.as_deref().unwrap_or_default();
     if run_coverage_only_command(root, command) != 0 {
@@ -909,7 +919,13 @@ fn finish(baseline_failed: bool, survived: bool) -> i32 {
     }
 }
 
-fn mutate_files(options: &Options, root: &Path, reports: &[PathBuf], files: &[PathBuf]) -> i32 {
+fn mutate_files(
+    options: &Options,
+    root: &Path,
+    reports: &[PathBuf],
+    files: &[PathBuf],
+    memory: MemoryBudget,
+) -> i32 {
     let runner = CommandRunner {
         verbose: options.verbose,
     };
@@ -927,7 +943,7 @@ fn mutate_files(options: &Options, root: &Path, reports: &[PathBuf], files: &[Pa
             timeout_factor: options.timeout_factor,
             mutation_warning: options.mutation_warning,
             max_workers: options.max_workers,
-            max_memory_mb: options.max_memory_mb,
+            memory,
         };
         tally.record(mutate_file(
             path,
@@ -941,15 +957,42 @@ fn mutate_files(options: &Options, root: &Path, reports: &[PathBuf], files: &[Pa
     finish(tally.baseline_failed, tally.survived)
 }
 
+type HostReader = fn() -> std::io::Result<u64>;
+
+/// The memory budget of MU-46, or the exit code after the message when the host is unreadable.
+fn read_budget(options: &Options, read_host: HostReader) -> Result<MemoryBudget, i32> {
+    MemoryBudget::from_host(read_host(), options.max_memory_mb).map_err(|message| {
+        eprintln!("{message}");
+        1
+    })
+}
+
 fn execute(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
-    if options.coverage_only {
-        return coverage_only(options, root, files);
-    }
-    if !options.coverage_reports.is_empty()
+    execute_with(options, root, files, memory::host_memory_bytes)
+}
+
+/// True when `--coverage-report` is given and a selected file is Clojure, which it does not support.
+fn clojure_report_conflict(options: &Options, files: &[PathBuf]) -> bool {
+    !options.coverage_reports.is_empty()
         && files
             .iter()
             .any(|path| language_of(path) == Some(Language::Clojure))
-    {
+}
+
+/// The budget of a run that runs test commands, `None` for a `--scan` run, which runs none.
+/// An unreadable host is the exit code.
+fn budget_for_run(options: &Options, read_host: HostReader) -> Result<Option<MemoryBudget>, i32> {
+    if options.scan {
+        return Ok(None);
+    }
+    read_budget(options, read_host).map(Some)
+}
+
+fn execute_with(options: &Options, root: &Path, files: &[PathBuf], read_host: HostReader) -> i32 {
+    if options.coverage_only {
+        return coverage_only(options, root, files, read_host);
+    }
+    if clojure_report_conflict(options, files) {
         eprintln!("--coverage-report is not supported for Clojure files");
         return 1;
     }
@@ -958,17 +1001,20 @@ fn execute(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
         return 0;
     }
     let reports = named_reports(options, root);
-    if !options.scan {
+    let budget = match budget_for_run(options, read_host) {
+        Ok(budget) => budget,
+        Err(code) => return code,
+    };
+    if budget.is_some() {
         restore(root);
     }
     let coverage = prepare_coverage(options, root, files);
     if coverage != 0 {
         return coverage;
     }
-    if options.scan {
-        scan(options, root, &reports, files)
-    } else {
-        mutate_files(options, root, &reports, files)
+    match budget {
+        None => scan(options, root, &reports, files),
+        Some(budget) => mutate_files(options, root, &reports, files, budget),
     }
 }
 
@@ -1039,15 +1085,61 @@ mod tests {
         assert!(options.max_workers.is_none());
     }
 
-    /// MU-25: the memory limit is 4096 MiB by default, and the flag sets it; 0 turns it off.
+    /// MU-25, MU-46: the flag takes a whole number. The default 0 gives the default budget.
     #[test]
-    fn mu_25_max_memory_mb_defaults_to_4096_and_takes_a_whole_number() {
-        assert_eq!(parse_args(&[]).max_memory_mb, 4096);
+    fn mu_25_max_memory_mb_defaults_to_zero_and_takes_a_whole_number() {
+        assert_eq!(parse_args(&[]).max_memory_mb, 0);
         for (value, expected) in [("256", 256), ("0", 0), (" 7 ", 7)] {
             let options = parse_args(&args(&["--max-memory-mb", value]));
             assert_eq!(options.exit_code, 0, "{value:?}");
             assert_eq!(options.max_memory_mb, expected, "{value:?}");
         }
+    }
+
+    /// MU-46: a host that cannot be read exits 1 before any test command starts.
+    #[test]
+    fn mu_46_an_unreadable_host_exits_one_and_starts_no_command() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let marker = dir.path().join("ran");
+        fs::create_dir_all(dir.path().join("src")).expect("mkdir");
+        let source = dir.path().join("src/m.py");
+        fs::write(&source, "def f(a):\n    return a < 1\n").expect("write");
+        let command = format!("touch {}", marker.display());
+        let mut options = parse_args(&args(&["--no-coverage", "--test-command", &command]));
+        options.project_root = dir.path().to_path_buf();
+        let files = [source];
+        let code = execute_with(&options, dir.path(), &files, || {
+            Err(std::io::Error::other("no sysconf"))
+        });
+        assert_eq!(code, 1);
+        assert!(!marker.exists(), "a test command ran");
+        let code = execute_with(&options, dir.path(), &files, || Ok(1));
+        assert_eq!(code, 1, "a host under 2 bytes has no budget");
+        assert!(!marker.exists(), "a test command ran");
+    }
+
+    /// MU-46: a scan run reads no host memory, and a mutate run does.
+    #[test]
+    fn mu_46_only_a_run_with_test_commands_reads_the_host() {
+        let unreadable: HostReader = || Err(std::io::Error::other("no"));
+        let scan = parse_args(&args(&["--scan"]));
+        assert_eq!(budget_for_run(&scan, unreadable), Ok(None));
+        let mutate = parse_args(&[]);
+        assert_eq!(budget_for_run(&mutate, unreadable).err(), Some(1));
+        let budget = budget_for_run(&mutate, || Ok(1 << 30)).expect("budget");
+        assert_eq!(budget.map(|b| b.budget), Some(1 << 29));
+    }
+
+    /// MU-46: `--coverage-report` with a Clojure file is a conflict.
+    #[test]
+    fn mu_46_clojure_report_conflict_needs_a_report_and_a_clojure_file() {
+        let with = parse_args(&args(&["--coverage-report", "lcov.info"]));
+        let without = parse_args(&[]);
+        let clj = [PathBuf::from("a.clj")];
+        let py = [PathBuf::from("a.py")];
+        assert!(clojure_report_conflict(&with, &clj));
+        assert!(!clojure_report_conflict(&with, &py));
+        assert!(!clojure_report_conflict(&without, &clj));
     }
 
     /// MU-25: a value that is not a whole number of 0 or more exits 1.

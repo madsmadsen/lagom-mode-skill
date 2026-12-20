@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use crate::bind::{self, Span};
 use crate::discover;
-use crate::memory;
+use crate::memory::MemoryBudget;
 use crate::metrics;
 use crate::model::{FormResult, History, Language, LineSet, RunResult, Site, Status};
 use crate::report;
@@ -18,7 +18,20 @@ use crate::runner::{self, Command, CommandRunner};
 use crate::workers::{self, WorkerFailure};
 
 /// Baseline cache: (command key, cwd) -> (passed, seconds, failure tail).
-pub type Baselines = HashMap<(String, String), (bool, f64, String)>;
+type BaselineCache = HashMap<(String, String), (bool, f64, String)>;
+
+/// The baseline cache, and whether the notice of MU-46 rule 3 has printed in this run.
+#[derive(Default)]
+pub struct Baselines {
+    cache: BaselineCache,
+    noticed: bool,
+}
+
+impl Baselines {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
 
 type FormKey = (String, String);
 type Digests = BTreeMap<FormKey, String>;
@@ -39,7 +52,7 @@ pub struct MutateOptions<'a> {
     pub timeout_factor: f64,
     pub mutation_warning: usize,
     pub max_workers: Option<usize>,
-    pub max_memory_mb: u64,
+    pub memory: MemoryBudget,
 }
 
 struct Target<'a> {
@@ -343,6 +356,16 @@ fn failed_baseline(file_key: &str, head: &str, tail: &str) -> RunResult {
     }
 }
 
+/// The notice of MU-46 rule 3 the first time that a file starts test commands, and nothing after
+/// that. The first call sets the flag, whether or not there is a notice, because the notice does
+/// not change during a run.
+fn take_notice(noticed: &mut bool, notice: Option<String>) -> Option<String> {
+    if std::mem::replace(noticed, true) {
+        return None;
+    }
+    notice
+}
+
 /// Run the selected mutants. The worker count comes before the baseline (MU-38 rule 1). A run
 /// with one worker measures the timeout in that worker and runs no baseline in the project root
 /// (MU-38 rule 3). A run with more workers keeps the cached root baseline of MU-14 (MU-38
@@ -358,6 +381,9 @@ fn apply_selected(
     if selected.is_empty() {
         return None;
     }
+    if let Some(notice) = take_notice(&mut baselines.noticed, opts.memory.notice()) {
+        eprintln!("{notice}");
+    }
     let (command, cwd) =
         runner::test_plan(target.root, target.path, target.language, opts.test_command);
     let fast = opts
@@ -372,6 +398,7 @@ fn apply_selected(
             cwd.to_string_lossy().into_owned(),
         );
         let (passed, seconds, tail) = baselines
+            .cache
             .entry(key)
             .or_insert_with(|| measure_baseline(runner, &command, &cwd));
         if !*passed {
@@ -384,7 +411,7 @@ fn apply_selected(
         fast: fast.as_ref(),
         cwd: &cwd,
         baseline,
-        max_memory: memory::limit_bytes(opts.max_memory_mb),
+        max_memory: Some(opts.memory.per_worker(count)),
     };
     workers::run_mutants(
         target.root,
@@ -559,8 +586,20 @@ mod tests {
             timeout_factor: 10.0,
             mutation_warning: 50,
             max_workers: Some(1),
-            max_memory_mb: 0,
+            memory: MemoryBudget::fixed(u64::MAX, 4 << 30),
         }
+    }
+
+    // MU-46: the notice prints once per run, not once per file.
+    #[test]
+    fn mu_46_the_notice_is_taken_once_per_run() {
+        let mut noticed = false;
+        let text = || Some("notice".to_string());
+        assert_eq!(take_notice(&mut noticed, text()), text());
+        assert!(noticed);
+        assert_eq!(take_notice(&mut noticed, text()), None);
+        let mut none = false;
+        assert_eq!(take_notice(&mut none, None), None);
     }
 
     fn project(source: &str) -> (TempDir, PathBuf) {
