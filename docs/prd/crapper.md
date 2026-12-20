@@ -29,7 +29,7 @@ crapper gives a CRAP score to each function, so that a human or an agent can fin
 ## 4. Non-goals
 
 1. The port does not add metrics. It adds one language, C#, with links to [PR 18](https://github.com/unclebob/crapper/pull/18) and [PR 6](https://github.com/unclebob/crapper/pull/6). Its rules follow the TypeScript rules of the port (CR-40 to CR-43). The port also adds five options that the original does not have: `--lines` (CR-26), `--coverage-only` (CR-37), `--coverage-report` (CR-38), `--explain` (CR-47), and `--coverage-basis` (CR-48).
-2. The port does not change the formula or the threshold logic of the original. A bug fix is not a change of formula. A fixes.toml entry is not a change of formula.
+2. The port does not change the formula of the original. The one change to the threshold logic is exit code 6 of CR-46 item 3, for a table with no row. A bug fix is not a change of formula. A fixes.toml entry is not a change of formula.
 3. Mads Madsen says that the port is published in a public repository on GitHub. This document does not check that. The port is not published to crates.io.
 4. The port does not support Windows.
 
@@ -42,9 +42,9 @@ crapper gives a CRAP score to each function, so that a human or an agent can fin
 - CR-5: The port detects the language of each file by its extension, the same as the original. It also maps `.cs` to `csharp` (CR-40).
 - CR-6: The port skips the same directories as the original. The behavior of the original is normative. The list `test`, `spec`, `vendor`, `node_modules`, and `target` is informative. A `.cs` file below a folder named `obj` is left out (CR-40). `obj` does not join the shared skip list, so a file of another language below `obj` stays in the scan.
 - CR-7: The port supports `--changed` with the same Git selection of files as the original.
-- CR-8: The port names functions and namespaces for each language with the table in the README of the original. The one exception is test code in Rust files (CR-25). A lambda in a Java constructor is outside a function body, so it makes no entry.
+- CR-8: The port names functions and namespaces for each language with the table in the README of the original. The one exception is test code in Rust files (CR-25). A Java constructor makes no entry, and neither does a lambda in it, because the Java port builds entries only from method declarations.
 - CR-9: The port parses source with tree-sitter grammars for Java, Go, TypeScript, JavaScript, Rust, Python, and C#, as the original does with `tree-sitter-language-pack`. For Clojure, the port copies the scanner of the original, which comes from crap4clj: it counts decision points with regular expressions and bracket depth, and it does not read EDN.
-- CR-10: The port computes `CRAP = CC² × (1 − coverage)³ + CC` for each function. Coverage is the value that the original computes for the function at the pinned commit: a percentage from 0 to 100, measured as LCOV branches or LCOV lines, as CR-49 chooses for the function (the Basis column of CR-50 shows which one), JaCoCo instructions, Go statements, and Cloverage forms. The formula uses coverage / 100. Under `--no-coverage`, `:coverage` and `:crap` are nil, as in the original. For a function that the coverage report does not mention, `:coverage` is `0.0` and `:crap` is the score for coverage 0, as in the original. The C# coverage is the LCOV line or branch percentage of the report that CR-42 merges.
+- CR-10: The port computes `CRAP = CC² × (1 − coverage)³ + CC` for each function. Coverage is the value that the original computes for the function at the pinned commit: a percentage from 0 to 100, measured as LCOV branches or LCOV lines, JaCoCo instructions, Go statements, and Cloverage forms. For LCOV, the original uses branch coverage, and `--coverage-basis branch` (CR-48) keeps that rule. Under `auto`, the default, the port uses LCOV line coverage for some functions, as CR-49 chooses, and the Basis column of CR-50 shows which one. The formula uses coverage / 100. Under `--no-coverage`, `:coverage` and `:crap` are nil, as in the original. For a function that the coverage report does not mention, `:coverage` is `0.0` and `:crap` is the score for coverage 0, as in the original. The C# coverage is the LCOV line or branch percentage of the report that CR-42 merges.
 - CR-11: The port counts decision points for each language with the rules in the README of the original, section "What each language counts". The C# rules are in CR-40.
 - CR-12: The port reads coverage in each format of the original. At the pinned commit, the complete list is: Cloverage form counts, LCOV, JaCoCo XML, and the Go coverage profile. Cloverage form counts are the HTML files that Cloverage writes under `target/coverage/` (`target/coverage/**/*.html`). The original reads the per-line counts "N out of M forms covered" from these files. The port reads each number in a Go profile and in a JaCoCo report with the rules of Python `int()` for ASCII digits: an optional sign, underscores between digits, and any number of digits. The port clamps a number above 2^63 − 1 to 2^63 − 1. The port reads JaCoCo XML as the original does, except for the DOCTYPE rule: it deletes the DOCTYPE declaration first with the rule in CR-24, and it rejects a malformed XML declaration. A malformed Go profile, a malformed JaCoCo XML file, and a coverage report without read permission stop the port with exit code 1 (CR-3). The port reads `lcov.info` only below `coverage/` and below `target/coverage/` of the project root, at any depth. It reads no `lcov.info` at another path. A report at another path gives every function a coverage of `0.0`, and the port prints no warning. For C#, the port reads the LCOV report that CR-42 merges for each solution.
 - CR-13: The port runs the default coverage command for each language from the README of the original, section "Coverage commands". It supports `--coverage-command`, `--use-existing-coverage`, and `--no-coverage`. With no coverage command, the default Rust run writes its LCOV report to `target/coverage/rust/lcov.info`, and a Rust package below the root writes it to `target/coverage/rust/<slug>/lcov.info`. The port reads both (CR-12). CR-36 sets the rule for a failed explicit `--coverage-command`. The default C# command is the `dotnet test` run of CR-42.
@@ -268,7 +268,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 5. AC-5 (CR-13): On a fixture, the original and the port give the same exit code and snapshot with `--coverage-command <cmd>` and with `--no-coverage`.
 6. AC-6 (CR-14, CR-15): On a Rust fixture on a host without `cargo-llvm-cov`, the port installs it, prints the install on stderr, and writes a snapshot with coverage values.
 7. AC-7 (CR-14): On a Vitest fixture without `@vitest/coverage-v8`, the port installs it in `node_modules`, and `package.json` is unchanged. On a Python fixture without `coverage` and `pytest`, the port installs them in the interpreter of the project.
-8. AC-8 (CR-16): On each fixture, the table that the port prints on stdout equals the table of the original, except the Languages line of CR-27 (AC-38), and the Basis column of CR-50 (AC-63), which the parity normalizer removes from both tables before it compares them.
+8. AC-8 (CR-16): On each fixture, the table that the port prints on stdout equals the table of the original, except the Languages line of CR-27 (AC-38), which the parity normalizer removes from both tables before it compares them, and the Basis column of CR-50 (AC-63), which the normalizer removes from the port's table only, because the table of the original has no Basis column.
 9. AC-9 (CR-2): A flag that the original rejects is also rejected by the port, with the same exit code.
 10. AC-10 (CR-NFR-1): Two runs on each fixture with `--use-existing-coverage` write byte-identical snapshots.
 11. AC-11 (Goal 3): The fixtures for Clojure, Java, Go, TypeScript, and Rust pass with the port on a host that has no Python installed. The expected results come from an earlier parity run.
@@ -366,7 +366,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 
 55. AC-55 (CR-43): On the fixture `parity/fixtures/csharp-collector-install`, which the run `fix-csharp-collector-install` analyzes, the stub `dotnet` adds `coverlet.collector` to the test project and to `Directory.Packages.props`, and it exits 2 when the project file still names the collector at test time. The port restores both files byte for byte before the test run, so the run writes coverage and `Add` is covered at 100.0%, and the two files hold the bytes of the fixture after the run. The unit tests of `src/runners/csharp_cov.rs` check the test project marker, the collector in `Directory.Build.props`, the snapshot files, the claim and the warnings, the mutator back off, the recovery, the live check, and the drop guard.
 
-56. AC-56 (CR-44): The test file is `tools/crapper/tests/coverage_conflict.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
+56. AC-56 (CR-44): The test file is `tools/crapper/tests/cr44_conflict.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
     1. Two LCOV files with records for one source file, with different hits, give exit code 5, the message `Coverage reports conflict for <key>: <path>, <path>` on stderr, an empty stdout, and no snapshot. The message names the report of the first record and the first later record that differs, in the order that the caller gave the files.
     2. Two LCOV files with equal records for one source file give exit code 0 and the snapshot of one file.
     3. Two LCOV files with different records for a key that no selected source file resolves to give exit code 0 and no message.
@@ -374,7 +374,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     5. With `--no-coverage` and with `--coverage-only`, the same conflict gives no message and no exit code 5.
     6. A Go source file and a Java source file with the same key in two reports give no exit code 5.
 
-57. AC-57 (CR-45): The test file is `tools/crapper/tests/coverage_incomplete.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
+57. AC-57 (CR-45): The test file is `tools/crapper/tests/cr45_incomplete.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
     1. An LCOV report whose last non-empty line is not `end_of_record` gives the line `Coverage report is incomplete: <path>` on stderr in a normal run, with `--use-existing-coverage`, with `--coverage-report`, and with `--coverage-only`.
     2. In a normal run where each coverage command exits with 0, an incomplete report gives exit code 5, an empty stdout, and no snapshot.
     3. In a normal run where one of two default commands exits with 1, an incomplete report gives the note and no exit code 5.
@@ -382,34 +382,34 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     5. A report with only white space gives no note. A report that stops between two whole records gives no note.
     6. A run with an incomplete report and a conflict prints both messages and exits with 5. A run with an incomplete report and a row-less table under `--threshold` exits with 5, and not 6. A run with an incomplete report and an error that gives exit code 1 exits with 1.
 
-58. AC-58 (CR-46 items 1, 2, 4, and 5): The test file is `tools/crapper/tests/no_row_notes.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
+58. AC-58 (CR-46 items 1, 2, 4, and 5): The test file is `tools/crapper/tests/cr46_notes.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
     1. A selected file that holds no function gives `No row: no source file holds a function` on stderr and the usual `Wrote <path>` line, with the exit code of the original.
     2. A run with no selected source file gives exactly the line `No source files to analyze.` on stdout, no table, no snapshot, no `Wrote` line, and exit code 0.
     3. With `--lines 1` on a function that starts at line 5, stderr has `Line 1 is in no scored function of <path>`. A line beyond the last line of the file gives `Line <n> is past the end of <path>`. With 25 such lines, stderr has 20 of them and then `and 5 more`.
     4. A source file that changes while the coverage command runs gives `Source file changed while coverage ran: <path>` on stderr.
     5. Without `--threshold`, stdout, the snapshot, and the exit code of each case above match the output of the same run before this change, except for the new stderr lines.
 
-59. AC-59 (CR-46 item 3): The test file is `tools/crapper/tests/no_row_threshold.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
+59. AC-59 (CR-46 item 3): The test file is `tools/crapper/tests/cr46_notes.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
     1. `--threshold 10` with a table that has no row gives exit code 6, the line `CRAP threshold cannot be checked: the table has no row` on stderr, the empty table on stdout, and the snapshot.
     2. `--threshold 10` with no selected source file gives exit code 0, no table, and no snapshot.
     3. Without `--threshold`, a table with no row gives exit code 0.
     4. `--coverage-only` with `--threshold 10` never gives exit code 6.
     5. `--threshold 10` with one row above 10 gives exit code 2, and with one row at 10 or below gives exit code 0.
 
-60. AC-60 (CR-47): The test file is `tools/crapper/tests/explain.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
+60. AC-60 (CR-47): The test file is `tools/crapper/tests/cr47_explain.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
     1. `--explain outer` on a Rust file with one LCOV report prints the block on stderr with the labels of CR-47, in their order, and the counts of the row.
     2. A Go row prints `  reports: <path>` with no record count and no `branches:` line. A JaCoCo row prints `  chosen: <class>` with the class name and no `matched:` line.
     3. A name that matches no row prints `No function named <name> in the table`, then the entries of the selected files.
     4. `--explain` as the last word, and `--explain ''`, give exit code 1 and `--explain requires a value`. `--explain -h` prints the help and no block.
     5. With and without `--explain`, stdout, the snapshot, and the exit code are the same. With `--coverage-only`, `--explain` has no effect.
 
-61. AC-61 (CR-48): The test file is `tools/crapper/tests/coverage_basis.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
+61. AC-61 (CR-48): The test file is `tools/crapper/tests/cr48_basis.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
     1. On one LCOV report, a function with branch records gives its line coverage with `--coverage-basis line`, and its branch coverage with `--coverage-basis branch`.
     2. `--coverage-basis other` gives exit code 1, the message `--coverage-basis requires line, branch, or auto`, the help text on stderr, an empty stdout, and no snapshot.
     3. On a Go report, a JaCoCo report, a Cloverage form report, under `--no-coverage`, and under `--coverage-only`, each value of the option gives the same stdout and the same snapshot.
     4. A run without the option gives the same snapshot as `--coverage-basis auto`.
 
-62. AC-62 (CR-49): The test file is `tools/crapper/tests/coverage_basis.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
+62. AC-62 (CR-49): The test file is `tools/crapper/tests/cr49_sparse_branches.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
     1. A function with complexity 4 and two branch records in its span gives line coverage and the Basis value `line` under `auto`.
     2. A function with complexity 4 and three branch records in its span gives branch coverage and the Basis value `branch` under `auto`.
     3. A function with complexity 1 and one branch record in its span gives branch coverage and the Basis value `branch`.
@@ -417,7 +417,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     5. Branch records in a nested function span do not count for the outer function (CR-39).
     6. The rule does not change the coverage of a Go, JaCoCo, or Cloverage form row.
 
-63. AC-63 (CR-50): The test file is `tools/crapper/tests/basis_column.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
+63. AC-63 (CR-50): The test file is `tools/crapper/tests/cr50_basis_column.rs`. Each case checks the exit code, stdout, stderr, and the snapshot.
     1. The table has the last column `Basis` with a width of 11 characters and one space before it, and the separator has the width of the header.
     2. The Basis value is `line` or `branch` for LCOV, `statement` for Go, `instruction` for JaCoCo, `form` for Cloverage form coverage, and `none` under `--no-coverage` and for a row with no coverage record.
     3. The columns before `Basis` keep their widths and places, and two runs on the same input write byte-identical snapshots with the keys of the original.
