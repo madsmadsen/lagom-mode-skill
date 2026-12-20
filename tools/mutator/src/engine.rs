@@ -10,15 +10,25 @@ use std::time::Duration;
 
 use crate::bind::{self, Span};
 use crate::discover;
-use crate::memory::MemoryBudget;
+use crate::memory::{self, MemoryBudget, MemoryPool, MemoryReader};
 use crate::metrics;
 use crate::model::{FormResult, History, Language, LineSet, RunResult, Site, Status};
 use crate::report;
 use crate::runner::{self, Command, CommandRunner};
 use crate::workers::{self, WorkerFailure};
 
-/// Baseline cache: (command key, cwd) -> (passed, seconds, failure tail).
-type BaselineCache = HashMap<(String, String), (bool, f64, String)>;
+/// What the baseline in the project root measured (MU-14).
+pub struct Measured {
+    pub passed: bool,
+    pub seconds: f64,
+    /// The tail of the output of a failed baseline.
+    pub tail: String,
+    /// The memory budget killed the baseline (MU-46 rule 5).
+    pub memory_killed: bool,
+}
+
+/// Baseline cache: (command key, cwd) -> what the baseline measured.
+type BaselineCache = HashMap<(String, String), Measured>;
 
 /// The baseline cache, and whether the notice of MU-46 rule 3 has printed in this run.
 #[derive(Default)]
@@ -53,6 +63,8 @@ pub struct MutateOptions<'a> {
     pub mutation_warning: usize,
     pub max_workers: Option<usize>,
     pub memory: MemoryBudget,
+    /// Reads the memory of a process group.
+    pub read_memory: MemoryReader,
 }
 
 struct Target<'a> {
@@ -311,30 +323,65 @@ fn tail_of(output: &str) -> String {
     lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n")
 }
 
-fn measure_baseline(runner: &CommandRunner, command: &Command, cwd: &Path) -> (bool, f64, String) {
-    let result = runner.run(command, cwd, None);
-    if result.code == 0 {
-        (true, result.seconds, String::new())
-    } else {
-        (false, result.seconds, tail_of(&result.output))
+/// Runs the baseline in the project root with the whole budget of the pool as its limit (MU-46
+/// rule 5). A run that the memory killed fails, whatever its exit code says.
+pub fn measure_baseline(
+    runner: &CommandRunner,
+    command: &Command,
+    cwd: &Path,
+    pool: &MemoryPool,
+) -> Measured {
+    let result = runner.run_limited(command, cwd, None, pool.share(0));
+    let passed = result.code == 0 && !result.memory_killed;
+    Measured {
+        passed,
+        seconds: result.seconds,
+        tail: if passed {
+            String::new()
+        } else {
+            tail_of(&result.output)
+        },
+        memory_killed: result.memory_killed,
     }
 }
 
-fn baseline_failure(file_key: &str, command: &Command, tail: &str) -> RunResult {
-    let head = format!(
+/// The failure of the baseline in the project root. A memory kill adds the reason and the last
+/// line of MU-46 rule 5 after the first line.
+pub fn baseline_failure(
+    file_key: &str,
+    command: &Command,
+    measured: &Measured,
+    memory: MemoryBudget,
+) -> RunResult {
+    let mut head = format!(
         "Baseline failed for {file_key}: {}",
         runner::display_command(command)
     );
-    failed_baseline(file_key, &head, tail)
+    if measured.memory_killed {
+        head.push_str(&format!(
+            "\n{}\n{}",
+            memory::limit_reason(memory.budget),
+            memory.baseline_message()
+        ));
+    }
+    failed_baseline(file_key, &head, &measured.tail)
 }
 
 /// The failure of the unmutated command in one worker (MU-27). It names the worker, the command
 /// that failed (MU-39), and the reason, and says so when the command passes alone.
-fn worker_baseline_failure(file_key: &str, failure: &WorkerFailure) -> RunResult {
+fn worker_baseline_failure(
+    file_key: &str,
+    failure: &WorkerFailure,
+    memory: MemoryBudget,
+) -> RunResult {
     let mut head = format!(
         "Baseline failed for {file_key} in worker {}: {}\n{}",
         failure.worker, failure.command, failure.reason
     );
+    if failure.memory_killed {
+        head.push('\n');
+        head.push_str(&memory.baseline_message());
+    }
     if failure.passes_alone {
         head.push_str("\nThe command passes alone. Run with --max-workers 1.");
     }
@@ -397,21 +444,27 @@ fn apply_selected(
             runner::command_key(&command),
             cwd.to_string_lossy().into_owned(),
         );
-        let (passed, seconds, tail) = baselines
-            .cache
-            .entry(key)
-            .or_insert_with(|| measure_baseline(runner, &command, &cwd));
-        if !*passed {
-            return Some(baseline_failure(target.file_key, &command, tail));
+        let measured = baselines.cache.entry(key).or_insert_with(|| {
+            let pool = MemoryPool::new(opts.memory.budget, 1, opts.read_memory);
+            measure_baseline(runner, &command, &cwd, &pool)
+        });
+        if !measured.passed {
+            return Some(baseline_failure(
+                target.file_key,
+                &command,
+                measured,
+                opts.memory,
+            ));
         }
-        workers::Baseline::Root(timeout_for(*seconds, opts.timeout_factor))
+        workers::Baseline::Root(timeout_for(measured.seconds, opts.timeout_factor))
     };
     let spec = workers::RunSpec {
         command: &command,
         fast: fast.as_ref(),
         cwd: &cwd,
         baseline,
-        max_memory: Some(opts.memory.per_worker(count)),
+        memory: opts.memory,
+        read_memory: opts.read_memory,
     };
     workers::run_mutants(
         target.root,
@@ -424,7 +477,7 @@ fn apply_selected(
         target.file_key,
         outcomes,
     )
-    .map(|failure| worker_baseline_failure(target.file_key, &failure))
+    .map(|failure| worker_baseline_failure(target.file_key, &failure, opts.memory))
 }
 
 fn group_by_form(sites: &[Site]) -> HashMap<FormKey, Vec<&Site>> {
@@ -587,6 +640,7 @@ mod tests {
             mutation_warning: 50,
             max_workers: Some(1),
             memory: MemoryBudget::fixed(u64::MAX, 4 << 30),
+            read_memory: memory::group_resident_bytes,
         }
     }
 
@@ -600,6 +654,115 @@ mod tests {
         assert_eq!(take_notice(&mut noticed, text()), None);
         let mut none = false;
         assert_eq!(take_notice(&mut none, None), None);
+    }
+
+    const MIB: u64 = 1024 * 1024;
+
+    /// A command that prints `held`, then touches `megabytes` of memory and waits.
+    fn holding(megabytes: u64) -> Command {
+        Command::Shell(format!(
+            "python3 -c \"import time; print('held', flush=True); b = bytearray({megabytes} * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)\""
+        ))
+    }
+
+    fn measure(command: &Command, budget: u64) -> Measured {
+        let dir = tempdir().expect("tempdir");
+        let pool = MemoryPool::new(budget, 1, memory::group_resident_bytes);
+        measure_baseline(&CommandRunner::default(), command, dir.path(), &pool)
+    }
+
+    // MU-46 rule 5: a root baseline that allocates more than the budget fails with a memory kill,
+    // and the failure writes the reason and the last line after its first line.
+    #[test]
+    fn mu_46_root_baseline_over_the_budget_reports_the_memory_reason() {
+        let command = holding(200);
+        let measured = measure(&command, 32 * MIB);
+        assert!(!measured.passed && measured.memory_killed);
+        let budget = MemoryBudget::fixed(u64::MAX, 32 * MIB);
+        let failure = baseline_failure("src/x.py", &command, &measured, budget);
+        assert!(failure.baseline_failed);
+        let lines: Vec<&str> = failure.baseline_message.lines().collect();
+        assert!(
+            lines[0].starts_with("Baseline failed for src/x.py: "),
+            "{lines:?}"
+        );
+        assert_eq!(lines[1], "memory limit of 32 MiB");
+        assert_eq!(lines[2], budget.baseline_message());
+        assert_eq!(lines[3], "held");
+        assert!(
+            !failure
+                .baseline_message
+                .contains("The command passes alone.")
+        );
+    }
+
+    // MU-46 rule 5: a budget at the cap says that nothing is left to raise.
+    #[test]
+    fn mu_46_root_baseline_at_the_cap_says_to_fix_the_tests() {
+        let measured = Measured {
+            passed: false,
+            seconds: 0.0,
+            tail: String::new(),
+            memory_killed: true,
+        };
+        let budget = MemoryBudget::fixed(32 * MIB, 32 * MIB);
+        let failure = baseline_failure("src/x.py", &Command::Shell("t".into()), &measured, budget);
+        assert_eq!(
+            failure.baseline_message,
+            "Baseline failed for src/x.py: t\nmemory limit of 32 MiB\nMutator cannot run: the baseline tests need more than the memory cap of 32 MiB. Fix the tests."
+        );
+    }
+
+    // MU-46 rule 5: a baseline under the budget keeps its result, and a failure that is not a
+    // memory kill gets no memory text.
+    #[test]
+    fn mu_46_root_baseline_under_the_budget_keeps_its_result() {
+        let passed = measure(&Command::Shell("exit 0".into()), 4096 * MIB);
+        assert!(passed.passed && !passed.memory_killed && passed.tail.is_empty());
+        let command = Command::Shell("echo noise; exit 3".into());
+        let failed = measure(&command, 4096 * MIB);
+        assert!(!failed.passed && !failed.memory_killed);
+        assert_eq!(failed.tail, "noise");
+        let budget = MemoryBudget::fixed(u64::MAX, 4096 * MIB);
+        let result = baseline_failure("src/x.py", &command, &failed, budget);
+        assert_eq!(
+            result.baseline_message,
+            "Baseline failed for src/x.py: echo noise; exit 3\nnoise"
+        );
+    }
+
+    // MU-46 rule 5: a worker baseline that its own memory killed gets the lines of rule 5 after
+    // the reason, and no line that the command passes alone.
+    #[test]
+    fn mu_46_a_worker_baseline_over_the_budget_by_itself_fails_with_the_memory_message() {
+        let budget = MemoryBudget::fixed(u64::MAX, 32 * MIB);
+        let failure = WorkerFailure {
+            worker: 1,
+            reason: memory::limit_reason(budget.budget),
+            output: "held\n".into(),
+            command: "t".into(),
+            passes_alone: false,
+            memory_killed: true,
+        };
+        let result = worker_baseline_failure("src/x.py", &failure, budget);
+        assert_eq!(
+            result.baseline_message,
+            format!(
+                "Baseline failed for src/x.py in worker 1: t\nmemory limit of 32 MiB\n{}\nheld",
+                budget.baseline_message()
+            )
+        );
+        let plain = WorkerFailure {
+            reason: "exit code 1".into(),
+            memory_killed: false,
+            passes_alone: true,
+            ..failure
+        };
+        let result = worker_baseline_failure("src/x.py", &plain, budget);
+        assert_eq!(
+            result.baseline_message,
+            "Baseline failed for src/x.py in worker 1: t\nexit code 1\nThe command passes alone. Run with --max-workers 1.\nheld"
+        );
     }
 
     fn project(source: &str) -> (TempDir, PathBuf) {

@@ -26,6 +26,7 @@ use regex::Regex;
 use crate::discover::SKIP_DIRS;
 use crate::engine::timeout_for;
 use crate::fs_util::holds_extension;
+use crate::memory::{self, MemoryBudget, MemoryPool, MemoryReader, MemoryShare};
 use crate::model::{Site, Status};
 use crate::runner::{Command, CommandResult, CommandRunner};
 use crate::sites::apply_site;
@@ -122,7 +123,7 @@ struct Plan<'a> {
     fast: Option<&'a Command>,
     cwd: &'a Path,
     timeout: Duration,
-    max_memory: Option<u64>,
+    pool: &'a MemoryPool,
     file_key: &'a str,
 }
 
@@ -776,18 +777,38 @@ pub fn mapped_cwd(worker: &Path, root: &Path, cwd: &Path) -> PathBuf {
 }
 
 /// Whether the mutant's run is near enough to its timeout that it must run again (MU-21).
-/// A run that the memory limit killed is not run again (MU-25).
+/// A run that the memory limit killed is not run again (MU-25, MU-46).
 pub fn needs_second_run(first: &CommandResult, timeout: Duration) -> bool {
     !first.memory_killed
         && (first.timed_out || first.seconds >= NEAR_TIMEOUT * timeout.as_secs_f64())
 }
 
-/// A timed-out or failing run kills the mutant. A passing run lets it survive.
+/// A timed-out or failing run kills the mutant. A passing run lets it survive. A run that the
+/// memory limit killed lets it survive, whatever its code says (MU-46 rule 12).
 pub fn outcome_of(result: &CommandResult) -> Status {
-    if result.timed_out || result.code != 0 {
+    if !result.memory_killed && (result.timed_out || result.code != 0) {
         Status::Killed
     } else {
         Status::Survived
+    }
+}
+
+/// Runs the command in `cwd` with the slot `slot` of the pool. A run that gave way beside other
+/// commands waits until another command ends and runs again (MU-46 rule 11). The time of the wait
+/// is not part of the timeout.
+fn run_until_it_stays(
+    runner: &CommandRunner,
+    command: &Command,
+    cwd: &Path,
+    timeout: Duration,
+    share: MemoryShare<'_>,
+) -> CommandResult {
+    loop {
+        let result = runner.run_limited(command, cwd, Some(timeout), share);
+        match result.gave_way {
+            Some(seen) => share.wait_after(seen),
+            None => return result,
+        }
     }
 }
 
@@ -798,45 +819,55 @@ fn run_checked(
     command: &Command,
     cwd: &Path,
     limits: Limits,
+    slot: usize,
 ) -> (CommandResult, Duration) {
-    let first = runner.run_limited(command, cwd, Some(limits.timeout), limits.max_memory);
+    let share = limits.pool.share(slot);
+    let first = run_until_it_stays(runner, command, cwd, limits.timeout, share);
     if !needs_second_run(&first, limits.timeout) {
         return (first, limits.timeout);
     }
     let timeout = limits.timeout * 2;
-    let second = runner.run_limited(command, cwd, Some(timeout), limits.max_memory);
-    (second, timeout)
+    (
+        run_until_it_stays(runner, command, cwd, timeout, share),
+        timeout,
+    )
 }
 
 /// Writes one mutant into the worker, runs the fast command and then the full command, and
 /// restores the original text. MU-39 rule 3: a kill by the fast command ends the mutant, and a
 /// pass hands it to the full command.
-fn run_mutant(directory: &Path, plan: &Plan<'_>, mutated: &str) -> io::Result<CommandResult> {
+fn run_mutant(
+    directory: &Path,
+    plan: &Plan<'_>,
+    mutated: &str,
+    slot: usize,
+) -> io::Result<CommandResult> {
     let destination = directory.join(plan.relative);
     fs::write(&destination, mutated)?;
     let cwd = mapped_cwd(directory, plan.root, plan.cwd);
     let limits = Limits {
         timeout: plan.timeout,
-        max_memory: plan.max_memory,
+        pool: plan.pool,
     };
-    let result = mutant_result(plan, &cwd, limits);
+    let result = mutant_result(plan, &cwd, limits, slot);
     fs::write(&destination, plan.text)?;
     Ok(result)
 }
 
 /// The result of one mutant: the fast command first, and the full command only when the fast
-/// command passed.
-fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits) -> CommandResult {
+/// command killed nothing. A memory kill of the fast command ends the mutant too, because the full
+/// command would need at least as much memory (MU-46 rule 12).
+fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> CommandResult {
     if let Some(fast) = plan.fast {
-        let (fast_result, _) = run_checked(plan.runner, fast, cwd, limits);
-        if outcome_of(&fast_result) == Status::Killed {
+        let (fast_result, _) = run_checked(plan.runner, fast, cwd, limits, slot);
+        if fast_result.memory_killed || outcome_of(&fast_result) == Status::Killed {
             return fast_result;
         }
     }
-    run_checked(plan.runner, plan.command, cwd, limits).0
+    run_checked(plan.runner, plan.command, cwd, limits, slot).0
 }
 
-fn execute(directory: &Path, site: &Site, plan: &Plan<'_>) -> io::Result<Status> {
+fn execute(directory: &Path, site: &Site, plan: &Plan<'_>, slot: usize) -> io::Result<Status> {
     if plan.text.get(site.start..site.end) != Some(site.original.as_str()) {
         eprintln!(
             "Skipped {}:{} {}; source bytes moved",
@@ -847,7 +878,7 @@ fn execute(directory: &Path, site: &Site, plan: &Plan<'_>) -> io::Result<Status>
         return Ok(Status::Survived);
     }
     let mutated = apply_site(plan.text, site.start, site.end, &site.mutant);
-    let result = run_mutant(directory, plan, &mutated)?;
+    let result = run_mutant(directory, plan, &mutated, slot)?;
     Ok(outcome_of(&result))
 }
 
@@ -863,12 +894,12 @@ fn report(file_key: &str, site: &Site) {
     eprintln!("{file_key}:{} {}", site.line, site.description());
 }
 
-fn drain(directory: &Path, shared: &Shared<'_>) {
+fn drain(directory: &Path, shared: &Shared<'_>, slot: usize) {
     while let Some(site) = next_site(&shared.queue) {
         if shared.plan.runner.verbose {
             report(shared.plan.file_key, site);
         }
-        let status = execute(directory, site, &shared.plan)
+        let status = execute(directory, site, &shared.plan, slot)
             .unwrap_or_else(|error| panic!("mutant {} failed: {error}", site.mutation_id));
         lock(&shared.results).insert(site.mutation_id.clone(), status);
     }
@@ -882,11 +913,12 @@ fn relative_key(root: &Path, source: &Path) -> io::Result<String> {
     relative_posix(&source.canonicalize()?, &root.canonicalize()?)
 }
 
-/// What ends a mutant's test run: its time and, when set, the memory of its process group in bytes.
+/// What ends a mutant's test run: its time and the memory pool that its process group shares with
+/// the other running commands (MU-46).
 #[derive(Clone, Copy, Debug)]
-pub struct Limits {
+pub struct Limits<'a> {
     pub timeout: Duration,
-    pub max_memory: Option<u64>,
+    pub pool: &'a MemoryPool,
 }
 
 /// Where the mutant timeout comes from (MU-15, MU-38 rule 4).
@@ -908,7 +940,10 @@ pub struct RunSpec<'a> {
     /// The directory where the commands run, mapped into each worker.
     pub cwd: &'a Path,
     pub baseline: Baseline,
-    pub max_memory: Option<u64>,
+    /// The budget of the run, shared by all running commands (MU-46).
+    pub memory: MemoryBudget,
+    /// Reads the memory of a process group.
+    pub read_memory: MemoryReader,
 }
 
 /// The unmutated command failed in a worker (MU-27).
@@ -924,6 +959,8 @@ pub struct WorkerFailure {
     pub command: String,
     /// True only when more than one worker ran and worker 0 passes when run alone after the failure.
     pub passes_alone: bool,
+    /// The run was killed because its own memory was over the budget (MU-46 rule 5).
+    pub memory_killed: bool,
 }
 
 /// Whether a run fails the baseline: it timed out, was killed for memory, or exited non-zero.
@@ -936,14 +973,10 @@ fn reason_of(result: &CommandResult, timeout: Duration, limits: Limits) -> Strin
     if result.timed_out {
         format!("timed out after {} seconds", timeout.as_secs())
     } else if result.memory_killed {
-        format!("memory limit of {} MiB", memory_mib(limits.max_memory))
+        memory::limit_reason(limits.pool.budget())
     } else {
         format!("exit code {}", result.code)
     }
-}
-
-fn memory_mib(max_memory: Option<u64>) -> u64 {
-    max_memory.unwrap_or_default() / (1024 * 1024)
 }
 
 /// Runs the unmutated command in every worker at the same time, one thread per worker.
@@ -958,9 +991,10 @@ fn run_all(
     thread::scope(|scope| {
         let handles: Vec<_> = directories
             .iter()
-            .map(|directory| {
+            .enumerate()
+            .map(|(slot, directory)| {
                 let worker_cwd = mapped_cwd(directory, root, cwd);
-                scope.spawn(move || run_checked(runner, command, &worker_cwd, limits))
+                scope.spawn(move || run_checked(runner, command, &worker_cwd, limits, slot))
             })
             .collect();
         handles
@@ -982,7 +1016,7 @@ fn passes_alone(
     match directories {
         [first, _, ..] => {
             let worker_cwd = mapped_cwd(first, root, cwd);
-            let (result, _) = run_checked(runner, command, &worker_cwd, limits);
+            let (result, _) = run_checked(runner, command, &worker_cwd, limits, 0);
             !failed(&result)
         }
         _ => false,
@@ -1023,7 +1057,9 @@ fn check_command(
         reason: reason_of(result, *timeout, limits),
         output: result.output.clone(),
         command: crate::runner::display_command(command),
-        passes_alone: passes_alone(directories, root, cwd, runner, command, limits),
+        passes_alone: !result.memory_killed
+            && passes_alone(directories, root, cwd, runner, command, limits),
+        memory_killed: result.memory_killed,
     })
 }
 
@@ -1036,16 +1072,16 @@ fn sole_baseline(
     cwd: &Path,
     runner: &CommandRunner,
     commands: &[&Command],
-    max_memory: Option<u64>,
+    pool: &MemoryPool,
 ) -> Result<f64, WorkerFailure> {
     let worker_cwd = mapped_cwd(directory, root, cwd);
     let limits = Limits {
         timeout: Duration::ZERO,
-        max_memory,
+        pool,
     };
     let mut full_seconds = None;
     for command in commands {
-        let result = runner.run_limited(command, &worker_cwd, None, max_memory);
+        let result = runner.run_limited(command, &worker_cwd, None, pool.share(0));
         if failed(&result) {
             return Err(WorkerFailure {
                 worker: 0,
@@ -1053,6 +1089,7 @@ fn sole_baseline(
                 output: result.output.clone(),
                 command: crate::runner::display_command(command),
                 passes_alone: false,
+                memory_killed: result.memory_killed,
             });
         }
         full_seconds.get_or_insert(result.seconds);
@@ -1115,6 +1152,7 @@ pub fn run_mutants(
             "command modules",
         );
     }
+    let pool = MemoryPool::new(spec.memory.budget, count, spec.read_memory);
     let commands: Vec<&Command> = spec
         .fast
         .map_or_else(|| vec![spec.command], |fast| vec![spec.command, fast]);
@@ -1122,7 +1160,7 @@ pub fn run_mutants(
         Baseline::Root(timeout) => {
             let limits = Limits {
                 timeout,
-                max_memory: spec.max_memory,
+                pool: &pool,
             };
             if let Some(failure) =
                 check_workers(&directories, root, spec.cwd, runner, &commands, limits)
@@ -1132,14 +1170,7 @@ pub fn run_mutants(
             timeout
         }
         Baseline::Worker(factor) => {
-            match sole_baseline(
-                &directories[0],
-                root,
-                spec.cwd,
-                runner,
-                &commands,
-                spec.max_memory,
-            ) {
+            match sole_baseline(&directories[0], root, spec.cwd, runner, &commands, &pool) {
                 Ok(seconds) => timeout_for(seconds, factor),
                 Err(failure) => return Some(failure),
             }
@@ -1155,16 +1186,16 @@ pub fn run_mutants(
             fast: spec.fast,
             cwd: spec.cwd,
             timeout,
-            max_memory: spec.max_memory,
+            pool: &pool,
             file_key,
         },
         queue: Mutex::new(sites.iter().collect()),
         results: Mutex::new(BTreeMap::new()),
     };
     thread::scope(|scope| {
-        for directory in &directories {
+        for (slot, directory) in directories.iter().enumerate() {
             let shared = &shared;
-            scope.spawn(move || drain(directory, shared));
+            scope.spawn(move || drain(directory, shared, slot));
         }
     });
     outcomes.extend(
@@ -1216,11 +1247,21 @@ mod tests {
         }
     }
 
+    fn roomy() -> MemoryBudget {
+        MemoryBudget::fixed(u64::MAX, 4 << 30)
+    }
+
+    /// A pool that no run reaches the budget of, with room for the workers of a test.
+    fn roomy_pool() -> MemoryPool {
+        MemoryPool::new(u64::MAX, 8, memory::group_resident_bytes)
+    }
+
     fn result(code: i32, timed_out: bool) -> CommandResult {
         CommandResult {
             code,
             timed_out,
             memory_killed: false,
+            gave_way: None,
             seconds: 0.0,
             output: String::new(),
             signal: None,
@@ -1482,7 +1523,8 @@ mod tests {
                 fast: None,
                 cwd: root,
                 baseline: Baseline::Root(Duration::from_secs(20)),
-                max_memory: None,
+                memory: roomy(),
+                read_memory: memory::group_resident_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1523,7 +1565,8 @@ mod tests {
                 fast: None,
                 cwd: root,
                 baseline: Baseline::Worker(10.0),
-                max_memory: None,
+                memory: roomy(),
+                read_memory: memory::group_resident_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1569,15 +1612,17 @@ mod tests {
     fn mu_25_a_memory_kill_needs_no_second_run() {
         let killed = CommandResult {
             memory_killed: true,
+            gave_way: None,
             timed_out: true,
             seconds: 99.0,
             ..result(137, false)
         };
         assert!(!needs_second_run(&killed, Duration::from_secs(10)));
-        assert_eq!(outcome_of(&killed), Status::Killed);
+        assert_eq!(outcome_of(&killed), Status::Survived);
     }
 
-    // MU-25: a mutant over the memory limit is killed, and its test command runs once.
+    // MU-25, MU-46 rule 12: a mutant over the memory limit survives, and its test command runs
+    // once. The name keeps "killed" because the approved entry `max-memory-limit` names it.
     #[test]
     fn mu_25_a_mutant_over_the_memory_limit_is_killed_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -1605,14 +1650,205 @@ mod tests {
                 fast: None,
                 cwd: &root,
                 baseline: Baseline::Worker(10.0),
-                max_memory: Some(1),
+                memory: MemoryBudget::fixed(u64::MAX, 1),
+                read_memory: memory::group_resident_bytes,
             },
             "src/x.txt",
             &mut outcomes,
         );
 
-        assert_eq!(outcomes.get("big-id"), Some(&Status::Killed));
+        assert_eq!(outcomes.get("big-id"), Some(&Status::Survived));
         assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+    }
+
+    // MU-46 rule 12: a run that the memory killed lets its mutant survive, whatever its code or
+    // its timeout says.
+    #[test]
+    fn mu_46_a_mutant_killed_for_its_own_memory_counts_as_survived() {
+        let killed = CommandResult {
+            memory_killed: true,
+            ..result(137, false)
+        };
+        assert_eq!(outcome_of(&killed), Status::Survived);
+        let late = CommandResult {
+            memory_killed: true,
+            ..result(124, true)
+        };
+        assert_eq!(outcome_of(&late), Status::Survived);
+        assert_eq!(outcome_of(&result(137, false)), Status::Killed);
+    }
+
+    static FIRST_READ_A: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    static FIRST_READ_B: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+    /// The first read of a group is 60 bytes, and every later read is 0.
+    fn sixty_once(flag: &std::sync::atomic::AtomicBool) -> io::Result<u64> {
+        Ok(if flag.swap(false, Ordering::SeqCst) {
+            60
+        } else {
+            0
+        })
+    }
+
+    fn sixty_once_a(_pgid: i32) -> io::Result<u64> {
+        sixty_once(&FIRST_READ_A)
+    }
+
+    fn sixty_once_b(_pgid: i32) -> io::Result<u64> {
+        sixty_once(&FIRST_READ_B)
+    }
+
+    /// Slot 0 holds 60 of a budget of 100 and ends 600 ms later. A command in slot 1 reads 60 at
+    /// its first read, so it gives way. Returns its final result and whether slot 0 had ended.
+    fn run_beside_a_neighbor(
+        reader: MemoryReader,
+        command: &Command,
+        dir: &Path,
+    ) -> (CommandResult, bool) {
+        let pool = MemoryPool::new(100, 2, reader);
+        pool.share(0).start();
+        assert_eq!(pool.share(0).store(60), memory::Decision::Keep);
+        let ended = std::sync::atomic::AtomicBool::new(false);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(600));
+                ended.store(true, Ordering::SeqCst);
+                pool.share(0).end();
+            });
+            let runner = CommandRunner::default();
+            let (result, _) = run_checked(&runner, command, dir, limits(60, &pool), 1);
+            (result, ended.load(Ordering::SeqCst))
+        })
+    }
+
+    // MU-46 rule 11: a command that gave way beside another command waits until that command
+    // ends, and then runs again.
+    #[test]
+    fn mu_46_a_kill_with_another_command_active_is_run_again_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("runs.log");
+        let command = Command::Shell(format!("echo run >> '{}'; sleep 0.3", log.display()));
+        let (result, neighbor_ended) = run_beside_a_neighbor(sixty_once_a, &command, dir.path());
+        assert!(neighbor_ended, "the run did not wait for the neighbor");
+        assert!(!result.memory_killed && result.gave_way.is_none());
+        assert_eq!(result.code, 0);
+        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+    }
+
+    // MU-46 rule 11: a run again that stays under the budget gives its own test result.
+    #[test]
+    fn mu_46_a_run_again_that_stays_under_the_budget_keeps_its_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = Command::Shell("sleep 0.3; exit 3".to_string());
+        let (result, _) = run_beside_a_neighbor(sixty_once_b, &command, dir.path());
+        assert_eq!(result.code, 3);
+        assert!(!result.memory_killed);
+        assert_eq!(outcome_of(&result), Status::Killed);
+    }
+
+    /// One mutant `>` to `<` whose test command sleeps for ever when the mutant is in, with a
+    /// budget of 1 byte. The baseline passes before the first read.
+    fn run_over_budget_mutant(fast: Option<&Command>, command: &Command) -> Status {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        put(&root, "src/x.txt", "a > b\n");
+        let source = root.join("src/x.txt");
+        let original = fs::read(&source).unwrap();
+        let sites = [site(2, 3, ">", "<", "big-id")];
+        let mut outcomes = BTreeMap::new();
+        let failure = run_mutants(
+            &root,
+            &source,
+            &original,
+            &sites,
+            1,
+            &CommandRunner::default(),
+            &RunSpec {
+                command,
+                fast,
+                cwd: &root,
+                baseline: Baseline::Worker(10.0),
+                memory: MemoryBudget::fixed(u64::MAX, 1),
+                read_memory: memory::group_resident_bytes,
+            },
+            "src/x.txt",
+            &mut outcomes,
+        );
+        assert!(failure.is_none());
+        outcomes["big-id"]
+    }
+
+    // MU-46 rule 12: a memory kill of the fast command lets the mutant survive, and the full
+    // command does not run.
+    #[test]
+    fn mu_46_a_fast_command_killed_for_its_own_memory_is_a_survivor_without_the_full_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let full_log = dir.path().join("full.log");
+        let fast = Command::Shell("grep -q 'a > b' src/x.txt || sleep 30".to_string());
+        let full = Command::Shell(format!("echo full >> '{}'", full_log.display()));
+        assert_eq!(run_over_budget_mutant(Some(&fast), &full), Status::Survived);
+        let ran = fs::read_to_string(&full_log).unwrap_or_default();
+        assert_eq!(
+            ran.lines().count(),
+            1,
+            "only the baseline ran the full command"
+        );
+    }
+
+    // MU-46 rule 5: a worker baseline that its own memory killed fails with the memory reason and
+    // gets no run alone.
+    #[test]
+    fn mu_46_a_baseline_killed_for_its_memory_gets_no_run_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
+        let original = fs::read(root.join("src/demo.py")).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let workers = create_workers(&base, root, "src/demo.py", &original, 2, root).unwrap();
+        let log = root.join("runs.log");
+        let command = Command::Shell(format!("echo run >> '{}'; sleep 30", log.display()));
+        let pool = MemoryPool::new(1, 2, memory::group_resident_bytes);
+
+        let failure = check_workers(
+            &workers,
+            root,
+            root,
+            &CommandRunner::default(),
+            &[&command],
+            limits(20, &pool),
+        )
+        .expect("both workers go over the budget");
+        assert!(failure.memory_killed);
+        assert!(!failure.passes_alone);
+        assert_eq!(failure.reason, "memory limit of 0 MiB");
+        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+        delete_tree(&base).unwrap();
+    }
+
+    fn seven(_pgid: i32) -> io::Result<u64> {
+        Ok(7)
+    }
+
+    // MU-46 rule 4: the run alone of MU-27 occupies slot 0 of the pool, never another slot.
+    #[test]
+    fn mu_46_the_run_alone_uses_slot_zero() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let workers = [root.join("w0"), root.join("w1")];
+        workers.iter().for_each(|w| fs::create_dir(w).unwrap());
+        let pool = MemoryPool::new(u64::MAX, 2, seven);
+        let command = Command::Shell("sleep 0.3".to_string());
+        let alone = passes_alone(
+            &workers,
+            root,
+            root,
+            &CommandRunner::default(),
+            &command,
+            limits(20, &pool),
+        );
+        assert!(alone);
+        assert_eq!(pool.read_of_slot(0), Some(7));
+        assert_eq!(pool.read_of_slot(1), None);
     }
 
     // MU-21: a timeout or a nonzero exit kills the mutant, a clean exit lets it survive.
@@ -1736,7 +1972,8 @@ mod tests {
                 fast: None,
                 cwd: &root,
                 baseline: Baseline::Root(Duration::from_secs(1)),
-                max_memory: None,
+                memory: roomy(),
+                read_memory: memory::group_resident_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1774,7 +2011,8 @@ mod tests {
                 fast: None,
                 cwd: &root,
                 baseline: Baseline::Root(Duration::from_secs(20)),
-                max_memory: None,
+                memory: roomy(),
+                read_memory: memory::group_resident_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1784,10 +2022,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
     }
 
-    fn limits(seconds: u64) -> Limits {
+    fn limits(seconds: u64, pool: &MemoryPool) -> Limits<'_> {
         Limits {
             timeout: Duration::from_secs(seconds),
-            max_memory: None,
+            pool,
         }
     }
 
@@ -1810,7 +2048,7 @@ mod tests {
             root,
             &CommandRunner::default(),
             &[&command],
-            limits(20),
+            limits(20, &roomy_pool()),
         )
         .expect("worker 0 fails");
         assert_eq!(failure.worker, 0);
@@ -1843,7 +2081,7 @@ mod tests {
             root,
             &CommandRunner::default(),
             &[&command],
-            limits(20),
+            limits(20, &roomy_pool()),
         )
         .expect("one worker loses the lock");
         assert!(failure.worker < 2);
@@ -1869,7 +2107,7 @@ mod tests {
                 root,
                 &CommandRunner::default(),
                 &[&command],
-                limits(20),
+                limits(20, &roomy_pool()),
             )
             .is_none()
         );
@@ -1885,6 +2123,7 @@ mod tests {
             code: 0,
             timed_out: false,
             memory_killed: true,
+            gave_way: None,
             seconds: 0.0,
             output: String::new(),
             signal: None,
@@ -1898,15 +2137,15 @@ mod tests {
     #[test]
     fn mu_27_ac_21_the_reason_names_the_timeout_memory_limit_or_exit_code() {
         let timeout = Duration::from_secs(7);
-        let no_memory_cap = limits(7);
-        let capped = Limits {
-            timeout,
-            max_memory: Some(300 * 1024 * 1024),
-        };
+        let roomy = roomy_pool();
+        let no_memory_cap = limits(7, &roomy);
+        let pool = MemoryPool::new(300 * 1024 * 1024, 1, memory::group_resident_bytes);
+        let capped = limits(7, &pool);
         let memory_killed = CommandResult {
             code: 0,
             timed_out: false,
             memory_killed: true,
+            gave_way: None,
             seconds: 0.0,
             output: String::new(),
             signal: None,
@@ -1916,6 +2155,7 @@ mod tests {
             code: 0,
             timed_out: true,
             memory_killed: true,
+            gave_way: None,
             seconds: 0.0,
             output: String::new(),
             signal: None,
@@ -1957,7 +2197,7 @@ mod tests {
             root,
             &CommandRunner::default(),
             &[&command],
-            limits(20),
+            limits(20, &roomy_pool()),
         )
         .expect("the only worker fails");
         assert_eq!(failure.worker, 0);
@@ -2367,7 +2607,8 @@ mod tests {
                 fast: None,
                 cwd: &work,
                 baseline: Baseline::Worker(10.0),
-                max_memory: None,
+                memory: roomy(),
+                read_memory: memory::group_resident_bytes,
             };
             let failure = run_mutants(
                 &work,

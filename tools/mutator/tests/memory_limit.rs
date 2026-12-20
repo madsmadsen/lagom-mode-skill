@@ -36,8 +36,10 @@ fn args<'a>(command: &'a str, memory: &'a [&'a str]) -> Vec<&'a str> {
     all
 }
 
-// AC-17 (MU-25): with `--max-memory-mb 256` the allocating mutant is killed within 10 s of the
-// start of its test run, and it runs once (a kill for memory is not a MU-21 second run).
+// AC-17 (MU-25, MU-46 rule 12): with `--max-memory-mb 256` the allocating mutant is stopped within
+// 10 s of the start of its test run, it counts as survived and the run exits 3, and it runs once
+// (a kill for memory is not a MU-21 second run). The name keeps "killed" because the approved
+// entry `max-memory-limit` of `fixes.toml` names this test.
 #[test]
 fn mu_25_ac17_a_mutant_over_the_memory_limit_is_killed_once_and_fast() {
     let scratch = tempfile::tempdir().unwrap();
@@ -53,14 +55,14 @@ fn mu_25_ac17_a_mutant_over_the_memory_limit_is_killed_once_and_fast() {
     );
     let seconds = started.elapsed().as_secs_f64();
     assert_eq!(
-        out.code, 0,
+        out.code, 3,
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
     assert!(
         out.stdout
             .lines()
-            .any(|l| l == "KILLED    src/m.py:2 < -> <="),
+            .any(|l| l == "SURVIVED  src/m.py:2 < -> <="),
         "stdout:\n{}",
         out.stdout
     );

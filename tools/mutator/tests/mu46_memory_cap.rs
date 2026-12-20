@@ -97,3 +97,74 @@ fn mu_46_the_help_text_names_the_cap() {
         assert!(help.contains(want), "missing {want:?} in:\n{help}");
     }
 }
+
+/// A test command that holds about 200 MiB of touched memory for half a second and then fails
+/// when its source file differs from the copy of the original. Every worker directory it runs
+/// in is logged.
+fn holding_command(original: &str, log: &str) -> String {
+    format!(
+        "case \"$(basename \"$PWD\")\" in worker-*) basename \"$PWD\" >> '{log}';; esac; \
+         python3 -c \"import time; b = bytearray(200 * 1024 * 1024); \
+         b[::4096] = b'x' * len(b[::4096]); time.sleep(0.5)\"; cmp -s src/m.py '{original}'"
+    )
+}
+
+fn verdicts(stdout: &str) -> Vec<String> {
+    let mut lines: Vec<String> = stdout
+        .lines()
+        .filter(|line| line.starts_with("KILLED") || line.starts_with("SURVIVED"))
+        .map(str::to_owned)
+        .collect();
+    lines.sort();
+    lines
+}
+
+// AC-44 case 14 (MU-46 rules 4 and 11): with a budget of 300 MiB, two workers whose test command
+// holds about 200 MiB each cannot run together. One gives way, waits and runs again, so the
+// verdicts are the same as with one worker, and no mutant counts as survived for its memory.
+#[test]
+fn mu_46_two_workers_give_the_same_verdicts_as_one_worker() {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if cores < 4 {
+        eprintln!("SKIP: needs 4 cores");
+        return;
+    }
+    let source = "def f(a, b):\n    return a < b\n\n\ndef g(a, b):\n    return a > b\n\n\ndef h(a, b):\n    return a == b\n";
+    let scratch = tempfile::tempdir().unwrap();
+    let original = scratch.path().join("m.py");
+    std::fs::write(&original, source).unwrap();
+    let run_with = |workers: &str| {
+        let dir = project();
+        write(dir.path(), "src/m.py", source);
+        git_commit_all(dir.path());
+        let log = scratch.path().join(format!("workers-{workers}.log"));
+        let command = holding_command(&original.to_string_lossy(), &log.to_string_lossy());
+        let out = run(
+            dir.path(),
+            &[
+                "--no-coverage",
+                "--max-workers",
+                workers,
+                "--max-memory-mb",
+                "300",
+                "--test-command",
+                &command,
+            ],
+        );
+        let ran: std::collections::BTreeSet<String> = std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        (out, ran)
+    };
+    let (one, one_dirs) = run_with("1");
+    let (two, two_dirs) = run_with("2");
+    assert_eq!(one.code, 0, "{}\n{}", one.stdout, one.stderr);
+    assert_eq!(two.code, 0, "{}\n{}", two.stdout, two.stderr);
+    assert!(!two.stdout.contains("SURVIVED"), "{}", two.stdout);
+    assert_eq!(verdicts(&one.stdout), verdicts(&two.stdout));
+    assert!(!verdicts(&two.stdout).is_empty(), "{}", two.stdout);
+    assert_eq!(one_dirs.len(), 1, "{one_dirs:?}");
+    assert_eq!(two_dirs.len(), 2, "{two_dirs:?}");
+}

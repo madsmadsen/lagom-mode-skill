@@ -16,7 +16,7 @@ use crate::discover::{
 };
 use crate::engine::{Baselines, MutateOptions, mutate_file, restore_backups, scan_file};
 use crate::fs_util::resolve;
-use crate::memory::{self, MemoryBudget};
+use crate::memory::{self, MemoryBudget, MemoryPool, MemoryReader};
 use crate::model::{FormResult, Language, LineSet, RunResult};
 use crate::report::{format_results, format_site_log};
 use crate::runner::{Command as RunCommand, CommandResult, CommandRunner};
@@ -79,15 +79,19 @@ Options:
                                 The run uses the smaller of this limit, half
                                 the cores, and the number of selected sites.
   --max-memory-mb <number>      The memory of all test commands together, in
-                                MiB. A test run is killed when its process
-                                group uses more than its share of it, which
-                                is this budget divided by the workers.
+                                MiB. Each worker reads the memory of its test
+                                run often. When the sum is over the budget,
+                                the smallest run is killed and runs again
+                                after another run ends. A run that is over the
+                                budget by itself is killed for good: a mutant
+                                counts as survived and a baseline fails.
                                 The value 0 and the default give 50 percent
                                 of the host memory. The cap is 80 percent of
                                 the host memory, and a larger value is
                                 lowered to the cap.
-                                The baseline run in the project root has no
-                                memory limit. A worker baseline has it.
+                                The baseline run in the project root and the
+                                explicit coverage command have the budget as
+                                their limit. A worker baseline shares it.
   --verbose                     Print each test command and each mutant.
 
 Arguments:
@@ -689,12 +693,25 @@ fn select_files(options: &Options, root: &Path) -> Result<Vec<PathBuf>, GitStatu
     Ok(selected)
 }
 
-fn run_coverage_command(options: &Options, root: &Path, command: &str) -> i32 {
+/// Runs the explicit coverage command with the budget as its limit (MU-46 rule 6).
+fn run_coverage_command(
+    options: &Options,
+    root: &Path,
+    command: &str,
+    memory: MemoryBudget,
+    read_memory: MemoryReader,
+) -> i32 {
     let runner = CommandRunner {
         verbose: options.verbose,
     };
-    let result = runner.run(&RunCommand::Shell(command.to_string()), root, None);
-    match coverage_failure_report(&result) {
+    let pool = MemoryPool::new(memory.budget, 1, read_memory);
+    let result = runner.run_limited(
+        &RunCommand::Shell(command.to_string()),
+        root,
+        None,
+        pool.share(0),
+    );
+    match coverage_failure_report(&result, memory) {
         Some(report) => {
             eprint!("{report}");
             COVERAGE_COMMAND_FAILED_CODE
@@ -776,14 +793,26 @@ fn run_coverage_only_command(root: &Path, command: &str) -> i32 {
     }
 }
 
-/// What a failed coverage command prints: why it failed and the last 20 lines of its output.
-/// The output is left out when the command could not start, because it repeats the error text.
-fn coverage_failure_report(result: &CommandResult) -> Option<String> {
+/// Why a coverage command that the pool ran failed. The budget kill comes first (MU-46 rule 6).
+fn coverage_reason(result: &CommandResult, memory: MemoryBudget) -> String {
+    if result.memory_killed {
+        memory::limit_reason(memory.budget)
+    } else {
+        coverage_failure_reason(result.code, result.signal, result.start_error.as_deref())
+    }
+}
+
+/// What a failed coverage command prints: why it failed, the last 20 lines of its output, and for
+/// a memory kill the message of MU-46 rule 13. The output is left out when the command could not
+/// start, because it repeats the error text.
+fn coverage_failure_report(result: &CommandResult, memory: MemoryBudget) -> Option<String> {
     if result.code == 0 {
         return None;
     }
-    let reason = coverage_failure_reason(result.code, result.signal, result.start_error.as_deref());
-    let mut report = format!("Coverage command failed: {reason}\n");
+    let mut report = format!(
+        "Coverage command failed: {}\n",
+        coverage_reason(result, memory)
+    );
     if result.start_error.is_none() {
         let lines = splitlines(&result.output);
         let tail = lines[lines.len().saturating_sub(20)..].join("\n");
@@ -792,19 +821,30 @@ fn coverage_failure_report(result: &CommandResult) -> Option<String> {
             report.push('\n');
         }
     }
+    if result.memory_killed {
+        report.push_str(&memory.coverage_message());
+        report.push('\n');
+    }
     Some(report)
 }
 
-fn prepare_coverage(options: &Options, root: &Path, files: &[PathBuf]) -> i32 {
-    if options.no_coverage
-        || options.use_existing_coverage
-        || options.scan
-        || !options.coverage_reports.is_empty()
+fn prepare_coverage(
+    options: &Options,
+    root: &Path,
+    files: &[PathBuf],
+    memory: Option<MemoryBudget>,
+) -> i32 {
+    let Some(memory) = memory else {
+        return 0;
+    };
+    if options.no_coverage || options.use_existing_coverage || !options.coverage_reports.is_empty()
     {
         return 0;
     }
     match &options.coverage_command {
-        Some(command) => run_coverage_command(options, root, command),
+        Some(command) => {
+            run_coverage_command(options, root, command, memory, memory::group_resident_bytes)
+        }
         None => cover_run::run_coverage(root, files),
     }
 }
@@ -944,6 +984,7 @@ fn mutate_files(
             mutation_warning: options.mutation_warning,
             max_workers: options.max_workers,
             memory,
+            read_memory: memory::group_resident_bytes,
         };
         tally.record(mutate_file(
             path,
@@ -1008,7 +1049,7 @@ fn execute_with(options: &Options, root: &Path, files: &[PathBuf], read_host: Ho
     if budget.is_some() {
         restore(root);
     }
-    let coverage = prepare_coverage(options, root, files);
+    let coverage = prepare_coverage(options, root, files, budget);
     if coverage != 0 {
         return coverage;
     }
@@ -1060,11 +1101,16 @@ mod tests {
         assert!(status.success(), "git {git_args:?} failed");
     }
 
+    fn roomy() -> MemoryBudget {
+        MemoryBudget::fixed(u64::MAX, 4 << 30)
+    }
+
     fn command_result(code: i32, output: &str) -> CommandResult {
         CommandResult {
             code,
             timed_out: false,
             memory_killed: false,
+            gave_way: None,
             seconds: 0.0,
             output: output.to_string(),
             signal: None,
@@ -1688,10 +1734,19 @@ mod tests {
     fn mu_3_successful_coverage_command_returns_zero() {
         let dir = tempfile::tempdir().expect("temp dir");
         assert_eq!(
-            run_coverage_command(&Options::default(), dir.path(), "true"),
+            run_coverage_command(
+                &Options::default(),
+                dir.path(),
+                "true",
+                roomy(),
+                memory::group_resident_bytes
+            ),
             0
         );
-        assert_eq!(coverage_failure_report(&command_result(0, "noise")), None);
+        assert_eq!(
+            coverage_failure_report(&command_result(0, "noise"), roomy()),
+            None
+        );
     }
 
     /// MU-3: a coverage command that fails makes the run return 4.
@@ -1699,7 +1754,13 @@ mod tests {
     fn mu_3_run_coverage_command_returns_4_when_it_fails() {
         let dir = tempfile::tempdir().expect("temp dir");
         assert_eq!(
-            run_coverage_command(&Options::default(), dir.path(), "exit 2"),
+            run_coverage_command(
+                &Options::default(),
+                dir.path(),
+                "exit 2",
+                roomy(),
+                memory::group_resident_bytes
+            ),
             COVERAGE_COMMAND_FAILED_CODE
         );
     }
@@ -1708,8 +1769,8 @@ mod tests {
     #[test]
     fn mu_3_coverage_failure_report_names_code_and_tail() {
         let output: String = (0..25).map(|n| format!("l{n}\n")).collect();
-        let report =
-            coverage_failure_report(&command_result(3, &output)).expect("failure reported");
+        let report = coverage_failure_report(&command_result(3, &output), roomy())
+            .expect("failure reported");
         assert!(report.starts_with("Coverage command failed: exited with code 3\n"));
         assert!(report.contains("l5\n"));
         assert!(!report.contains("l4\n"));
@@ -1720,7 +1781,7 @@ mod tests {
     #[test]
     fn mu_3_coverage_failure_without_output_has_no_tail() {
         assert_eq!(
-            coverage_failure_report(&command_result(2, "")),
+            coverage_failure_report(&command_result(2, ""), roomy()),
             Some("Coverage command failed: exited with code 2\n".to_string())
         );
     }
@@ -1731,7 +1792,7 @@ mod tests {
         let mut result = command_result(137, "noise\n");
         result.signal = Some(9);
         assert_eq!(
-            coverage_failure_report(&result),
+            coverage_failure_report(&result, roomy()),
             Some("Coverage command failed: killed by signal 9\nnoise\n".to_string())
         );
     }
@@ -1743,7 +1804,7 @@ mod tests {
         let mut result = command_result(127, "No such file or directory (os error 2)\n");
         result.start_error = Some("No such file or directory (os error 2)".to_string());
         assert_eq!(
-            coverage_failure_report(&result),
+            coverage_failure_report(&result, roomy()),
             Some(
                 "Coverage command failed: could not start: No such file or directory (os error 2)\n"
                     .to_string()
@@ -1766,7 +1827,8 @@ mod tests {
                 ..Options::default()
             };
             set(&mut options);
-            assert_eq!(prepare_coverage(&options, dir.path(), &[]), 0);
+            let memory = (!options.scan).then(roomy);
+            assert_eq!(prepare_coverage(&options, dir.path(), &[], memory), 0);
         }
     }
 
@@ -1869,6 +1931,72 @@ mod tests {
             coverage_reports: vec!["lcov.info".to_string()],
             ..Options::default()
         };
-        assert_eq!(prepare_coverage(&options, dir.path(), &[]), 0);
+        assert_eq!(
+            prepare_coverage(&options, dir.path(), &[], Some(roomy())),
+            0
+        );
+    }
+
+    const MIB: u64 = 1024 * 1024;
+
+    /// A coverage command that holds `megabytes` of touched memory for a while.
+    fn holding_command(megabytes: u64) -> String {
+        format!(
+            "python3 -c \"import time; print('held', flush=True); b = bytearray({megabytes} * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)\""
+        )
+    }
+
+    /// MU-46 rule 6: an explicit coverage command over the budget gives the reason, the tail, the
+    /// message of rule 13 and the exit code 4.
+    #[test]
+    fn mu_46_explicit_coverage_command_over_the_budget_reports_memory_and_exit_4() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let budget = MemoryBudget::fixed(u64::MAX, 32 * MIB);
+        let command = RunCommand::Shell(holding_command(200));
+        let pool = MemoryPool::new(budget.budget, 1, memory::group_resident_bytes);
+        let result =
+            CommandRunner::default().run_limited(&command, dir.path(), None, pool.share(0));
+        let report = coverage_failure_report(&result, budget).expect("a failure");
+        assert!(
+            report.starts_with("Coverage command failed: memory limit of 32 MiB\n"),
+            "{report}"
+        );
+        assert!(report.contains("held\n"), "{report}");
+        assert!(
+            report.ends_with(&format!("{}\n", budget.coverage_message())),
+            "{report}"
+        );
+        let code = run_coverage_command(
+            &Options::default(),
+            dir.path(),
+            &holding_command(200),
+            budget,
+            memory::group_resident_bytes,
+        );
+        assert_eq!(code, COVERAGE_COMMAND_FAILED_CODE);
+    }
+
+    /// MU-46 rule 6: a coverage command under the limit keeps its status and gets no extra text.
+    #[test]
+    fn mu_46_explicit_coverage_command_under_the_budget_keeps_its_status() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let budget = MemoryBudget::fixed(u64::MAX, 4096 * MIB);
+        let run = |command: &str| {
+            run_coverage_command(
+                &Options::default(),
+                dir.path(),
+                command,
+                budget,
+                memory::group_resident_bytes,
+            )
+        };
+        assert_eq!(run("exit 0"), 0);
+        assert_eq!(run("exit 3"), COVERAGE_COMMAND_FAILED_CODE);
+        let failed = command_result(3, "noise\n");
+        let report = coverage_failure_report(&failed, budget).expect("a failure");
+        assert_eq!(
+            report,
+            "Coverage command failed: exited with code 3\nnoise\n"
+        );
     }
 }

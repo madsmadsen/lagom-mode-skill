@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::fs_util::holds_extension;
-use crate::memory;
+use crate::memory::{self, Decision, MemoryShare};
 use crate::model::Language;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -22,8 +22,8 @@ const SPAWN_FAILED_CODE: i32 = 127;
 const UNKNOWN_EXIT_CODE: i32 = 1;
 /// The code of a run that `SIGKILL` ended: 128 plus the signal, as a shell reports it.
 const KILLED_CODE: i32 = 128 + libc::SIGKILL;
-/// A run is measured for memory at least this often (MU-25 asks for once each second).
-const MEMORY_POLL: Duration = Duration::from_millis(200);
+/// A run is measured for memory every 50 milliseconds or later (MU-46 rule 4).
+const MEMORY_POLL: Duration = Duration::from_millis(50);
 
 /// A test command: a shell string the user typed, or an argument vector run without a shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,8 +37,11 @@ pub enum Command {
 pub struct CommandResult {
     pub code: i32,
     pub timed_out: bool,
-    /// The run was killed because its process group went over the memory limit (MU-25).
+    /// The run was killed because of its memory (MU-25, MU-46 rule 4).
     pub memory_killed: bool,
+    /// `Some(seen)` when the pool made the run give way beside other commands (MU-46 rule 11).
+    /// Then the kill is not a result, and `seen` is the end count for `wait_after`.
+    pub gave_way: Option<u64>,
     pub seconds: f64,
     pub output: String,
     /// The signal that ended the run, when the tool did not send it itself.
@@ -54,29 +57,25 @@ pub struct CommandRunner {
 }
 
 impl CommandRunner {
-    /// Run `command` in `cwd`, merging stdout and stderr into `output`. No memory limit.
-    pub fn run(&self, command: &Command, cwd: &Path, timeout: Option<Duration>) -> CommandResult {
-        self.run_limited(command, cwd, timeout, None)
-    }
-
-    /// Like `run`. When `max_memory` is set, the run is killed once the resident memory of its
-    /// process group is over that many bytes (MU-25).
+    /// Run `command` in `cwd`, merging stdout and stderr into `output`. The pool of `share`
+    /// kills the run when its memory goes over the budget (MU-25, MU-46 rule 4).
     pub fn run_limited(
         &self,
         command: &Command,
         cwd: &Path,
         timeout: Option<Duration>,
-        max_memory: Option<u64>,
+        share: MemoryShare<'_>,
     ) -> CommandResult {
         if self.verbose {
             eprintln!("+ ({}) {}", cwd.display(), display_command(command));
         }
         let started = Instant::now();
-        let (finish, output) = execute(command, cwd, timeout, max_memory);
+        let (finish, output) = execute(command, cwd, timeout, share);
         CommandResult {
             code: finish.code,
             timed_out: finish.timed_out,
             memory_killed: finish.memory_killed,
+            gave_way: finish.gave_way,
             seconds: started.elapsed().as_secs_f64(),
             output,
             signal: finish.signal,
@@ -152,6 +151,7 @@ struct Finish {
     code: i32,
     timed_out: bool,
     memory_killed: bool,
+    gave_way: Option<u64>,
     signal: Option<i32>,
     start_error: Option<String>,
 }
@@ -160,7 +160,7 @@ fn execute(
     command: &Command,
     cwd: &Path,
     timeout: Option<Duration>,
-    max_memory: Option<u64>,
+    share: MemoryShare<'_>,
 ) -> (Finish, String) {
     let (mut child, reader) = match spawn(command, cwd) {
         Ok(parts) => parts,
@@ -175,7 +175,9 @@ fn execute(
         }
     };
     let drain = thread::spawn(move || read_all(reader));
-    let finish = finish(&mut child, timeout, max_memory);
+    share.start();
+    let finish = finish(&mut child, timeout, share);
+    release(&finish, share);
     (finish, drain.join().unwrap_or_default())
 }
 
@@ -224,11 +226,19 @@ fn read_all(mut reader: PipeReader) -> String {
 enum Wait {
     Exited(ExitStatus),
     TimedOut,
-    OverMemory,
+    /// The pool killed the run. `Some(seen)` when it gave way (MU-46 rule 11).
+    OverMemory(Option<u64>),
 }
 
-fn finish(child: &mut Child, timeout: Option<Duration>, max_memory: Option<u64>) -> Finish {
-    let outcome = wait_for(child, timeout, memory_watch(child, max_memory));
+/// Releases the slot of a command that ended. A memory kill has released it already, in the pool.
+fn release(finish: &Finish, share: MemoryShare<'_>) {
+    if !finish.memory_killed {
+        share.end();
+    }
+}
+
+fn finish(child: &mut Child, timeout: Option<Duration>, share: MemoryShare<'_>) -> Finish {
+    let outcome = wait_for(child, timeout, memory_watch(child, share));
     if let Ok(Wait::Exited(status)) = outcome {
         return Finish {
             code: exit_code(status),
@@ -243,9 +253,10 @@ fn finish(child: &mut Child, timeout: Option<Duration>, max_memory: Option<u64>)
             timed_out: true,
             ..Finish::default()
         },
-        Ok(Wait::OverMemory) => Finish {
+        Ok(Wait::OverMemory(gave_way)) => Finish {
             code: KILLED_CODE,
             memory_killed: true,
+            gave_way,
             ..Finish::default()
         },
         _ => Finish {
@@ -255,58 +266,59 @@ fn finish(child: &mut Child, timeout: Option<Duration>, max_memory: Option<u64>)
     }
 }
 
-/// Reads the memory of a process group, at most once each `MEMORY_POLL`.
-struct MemoryWatch {
+/// Reads the memory of a process group and stores it in the slot of its command.
+struct MemoryWatch<'a> {
     pgid: i32,
-    limit: u64,
     last: Instant,
-    sample: fn(i32) -> io::Result<u64>,
+    share: MemoryShare<'a>,
 }
 
-impl MemoryWatch {
-    /// Whether the group is over the limit. False when it is too soon to read again.
-    fn over_limit(&mut self) -> io::Result<bool> {
-        // Some once `MEMORY_POLL` has passed since the last read.
-        if self.last.elapsed().checked_sub(MEMORY_POLL).is_none() {
-            return Ok(false);
+/// Whether a watch reads again, from the time since the start or the last read (MU-46 rule 4).
+fn read_due(elapsed: Duration) -> bool {
+    elapsed.checked_sub(MEMORY_POLL).is_some()
+}
+
+impl MemoryWatch<'_> {
+    /// What the pool says after a read. Keep when it is too soon to read again.
+    fn poll(&mut self) -> io::Result<Decision> {
+        if !read_due(self.last.elapsed()) {
+            return Ok(Decision::Keep);
         }
         self.last = Instant::now();
-        let used = (self.sample)(self.pgid)?;
-        Ok(memory::is_over(used, Some(self.limit)))
+        let used = (self.share.reader())(self.pgid)?;
+        Ok(self.share.store(used))
     }
 }
 
-fn memory_watch(child: &Child, max_memory: Option<u64>) -> Option<MemoryWatch> {
+fn memory_watch<'a>(child: &Child, share: MemoryShare<'a>) -> Option<MemoryWatch<'a>> {
     Some(MemoryWatch {
         pgid: i32::try_from(child.id()).ok()?,
-        limit: max_memory?,
         last: Instant::now(),
-        sample: memory::group_resident_bytes,
+        share,
     })
 }
 
-/// True when the watch finds the group over the limit. When the memory cannot be read, the
-/// watch says so on stderr once and ends, and the run goes on under its timeout alone.
-fn over_memory(watch: &mut Option<MemoryWatch>) -> bool {
-    match watch.as_mut().map(MemoryWatch::over_limit) {
-        Some(Ok(over)) => over,
+/// What the watch decides. When the memory cannot be read, the watch says so on stderr once,
+/// forgets the read and ends, and the run goes on under its timeout alone.
+fn over_memory(watch: &mut Option<MemoryWatch<'_>>) -> Decision {
+    match watch.as_mut().map(MemoryWatch::poll) {
+        Some(Ok(decision)) => decision,
         Some(Err(error)) => {
             eprintln!("{}", memory::unreadable_notice(&error));
-            *watch = None;
-            false
+            if let Some(ended) = watch.take() {
+                ended.share.clear_read();
+            }
+            Decision::Keep
         }
-        None => false,
+        None => Decision::Keep,
     }
 }
 
 fn wait_for(
     child: &mut Child,
     timeout: Option<Duration>,
-    mut watch: Option<MemoryWatch>,
+    mut watch: Option<MemoryWatch<'_>>,
 ) -> io::Result<Wait> {
-    if timeout.is_none() && watch.is_none() {
-        return child.wait().map(Wait::Exited);
-    }
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
@@ -316,8 +328,10 @@ fn wait_for(
         if timeout.is_some_and(|limit| started.elapsed().checked_sub(limit).is_some()) {
             return Ok(Wait::TimedOut);
         }
-        if over_memory(&mut watch) {
-            return Ok(Wait::OverMemory);
+        match over_memory(&mut watch) {
+            Decision::Keep => {}
+            Decision::GiveWay { seen } => return Ok(Wait::OverMemory(Some(seen))),
+            Decision::KillOwn => return Ok(Wait::OverMemory(None)),
         }
         thread::sleep(POLL_INTERVAL);
     }
@@ -581,6 +595,7 @@ fn absolute(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::MemoryPool;
     use crate::model::Language;
     use std::os::unix::fs::symlink;
     use std::sync::{Mutex, PoisonError};
@@ -592,7 +607,13 @@ mod tests {
     }
 
     fn run_in(command: &Command, cwd: &Path) -> CommandResult {
-        CommandRunner::default().run(command, cwd, None)
+        run_unlimited(command, cwd, None)
+    }
+
+    /// Runs with a pool of one slot whose budget no run reaches.
+    fn run_unlimited(command: &Command, cwd: &Path, timeout: Option<Duration>) -> CommandResult {
+        let pool = MemoryPool::new(u64::MAX, 1, memory::group_resident_bytes);
+        CommandRunner::default().run_limited(command, cwd, timeout, pool.share(0))
     }
 
     fn write_file(path: &Path, text: &str) {
@@ -770,7 +791,7 @@ mod tests {
     fn mu_15_timeout_kills_the_process_group() {
         let dir = tempdir().expect("tempdir");
         let started = Instant::now();
-        let result = CommandRunner::default().run(
+        let result = run_unlimited(
             &shell("sleep 5"),
             dir.path(),
             Some(Duration::from_millis(200)),
@@ -788,7 +809,7 @@ mod tests {
     #[test]
     fn mu_15_timeout_keeps_output_written_before_the_kill() {
         let dir = tempdir().expect("tempdir");
-        let result = CommandRunner::default().run(
+        let result = run_unlimited(
             &shell("echo started; sleep 5"),
             dir.path(),
             Some(Duration::from_millis(200)),
@@ -801,7 +822,7 @@ mod tests {
     #[test]
     fn mu_14_spawn_failure_is_not_a_timeout() {
         let dir = tempdir().expect("tempdir");
-        let result = CommandRunner::default().run(
+        let result = run_unlimited(
             &argv(["mu-no-such-binary-xyz"]),
             dir.path(),
             Some(Duration::from_secs(5)),
@@ -819,7 +840,7 @@ mod tests {
             "(sleep 1; touch '{}') >/dev/null 2>&1 & sleep 30 >/dev/null 2>&1",
             display(&marker)
         );
-        let result = CommandRunner::default().run(
+        let result = run_unlimited(
             &shell(&script),
             dir.path(),
             Some(Duration::from_millis(200)),
@@ -833,60 +854,93 @@ mod tests {
     }
 
     // MU-25: a run whose process group is over the limit is killed, and it is not a timeout.
+    // MU-46 rule 4: the kill of its own memory is for good, so it did not give way.
     #[test]
     fn mu_25_a_run_over_the_memory_limit_is_killed_and_is_not_a_timeout() {
         let dir = tempdir().expect("tempdir");
+        let pool = MemoryPool::new(1, 1, memory::group_resident_bytes);
         let result = CommandRunner::default().run_limited(
             &shell("sleep 30"),
             dir.path(),
             Some(Duration::from_secs(60)),
-            Some(1),
+            pool.share(0),
         );
         assert!(result.memory_killed);
+        assert_eq!(result.gave_way, None);
         assert!(!result.timed_out);
         assert_eq!(result.code, 137);
         assert!(result.seconds < 5.0, "took {} s", result.seconds);
     }
 
-    // MU-25: a run under the limit, or with no limit, ends by itself. The limit also works
-    // with no timeout.
+    // MU-25: a run under the limit ends by itself. The limit also works with no timeout.
     #[test]
-    fn mu_25_a_run_under_the_limit_or_with_no_limit_is_not_killed() {
+    fn mu_25_a_run_under_the_limit_is_not_killed() {
         let dir = tempdir().expect("tempdir");
         let runner = CommandRunner::default();
-        for (timeout, limit) in [
-            (Some(Duration::from_secs(60)), Some(u64::MAX)),
-            (Some(Duration::from_secs(60)), None),
-            (None, Some(u64::MAX)),
-            (None, None),
-        ] {
-            let result =
-                runner.run_limited(&shell("sleep 0.5; exit 3"), dir.path(), timeout, limit);
+        for timeout in [Some(Duration::from_secs(60)), None] {
+            let pool = MemoryPool::new(u64::MAX, 1, memory::group_resident_bytes);
+            let result = runner.run_limited(
+                &shell("sleep 0.5; exit 3"),
+                dir.path(),
+                timeout,
+                pool.share(0),
+            );
             assert!(!result.memory_killed && !result.timed_out);
             assert_eq!(result.code, 3);
         }
-        let result = runner.run_limited(&shell("sleep 30"), dir.path(), None, Some(1));
+        let pool = MemoryPool::new(1, 1, memory::group_resident_bytes);
+        let result = runner.run_limited(&shell("sleep 30"), dir.path(), None, pool.share(0));
         assert!(result.memory_killed, "no timeout, limit 1 byte");
+    }
+
+    // MU-46 rule 4: the watch reads again from 50 milliseconds on.
+    #[test]
+    fn mu_46_a_watch_reads_again_from_50_ms() {
+        assert!(read_due(Duration::from_millis(50)));
+        assert!(read_due(Duration::from_secs(5)));
+    }
+
+    // MU-46 rule 4: the watch does not read before 50 milliseconds.
+    #[test]
+    fn mu_46_a_watch_does_not_read_before_50_ms() {
+        assert!(!read_due(Duration::ZERO));
+        assert!(!read_due(Duration::from_millis(49)));
+    }
+
+    fn pgid_reader(pgid: i32) -> io::Result<u64> {
+        Ok(u64::try_from(pgid).expect("pgid"))
+    }
+
+    fn old_watch(pgid: i32, share: MemoryShare<'_>, age: Duration) -> MemoryWatch<'_> {
+        MemoryWatch {
+            pgid,
+            last: Instant::now().checked_sub(age).expect("instant"),
+            share,
+        }
     }
 
     // MU-25: the memory is read once each `MEMORY_POLL`, and it is over only above the limit.
     #[test]
     fn mu_25_memory_watch_reads_after_the_poll_time_and_compares_with_the_limit() {
-        let watch = |pgid: i32, limit: u64, age: Duration| MemoryWatch {
-            pgid,
-            limit,
-            last: Instant::now().checked_sub(age).expect("instant"),
-            sample: |pgid| Ok(u64::try_from(pgid).expect("pgid")),
-        };
         let old = Duration::from_secs(5);
-        let over = |pgid, limit, age| watch(pgid, limit, age).over_limit().unwrap();
-        assert!(!over(1000, 1, Duration::ZERO), "too soon to read");
-        assert!(!over(40, 41, old));
-        assert!(!over(41, 41, old));
-        assert!(over(42, 41, old));
-        let mut again = watch(42, 41, old);
-        assert!(again.over_limit().unwrap());
-        assert!(!again.over_limit().unwrap(), "the read time moved on");
+        let decide = |pgid: i32, limit: u64, age: Duration| {
+            let pool = MemoryPool::new(limit, 1, pgid_reader);
+            pool.share(0).start();
+            old_watch(pgid, pool.share(0), age).poll().unwrap()
+        };
+        assert_eq!(decide(1000, 1, Duration::ZERO), Decision::Keep, "too soon");
+        assert_eq!(decide(40, 41, old), Decision::Keep);
+        assert_eq!(decide(41, 41, old), Decision::Keep);
+        assert_eq!(decide(42, 41, old), Decision::KillOwn);
+        let pool = MemoryPool::new(41, 1, pgid_reader);
+        pool.share(0).start();
+        let mut again = old_watch(42, pool.share(0), old);
+        assert_eq!(again.poll().unwrap(), Decision::KillOwn);
+        assert_eq!(
+            again.poll().unwrap(),
+            Decision::Keep,
+            "the read time moved on"
+        );
     }
 
     static FAILED_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -902,14 +956,12 @@ mod tests {
     fn mu_25_an_unreadable_memory_ends_the_watch_and_the_timeout_still_applies() {
         let dir = tempdir().expect("tempdir");
         let (mut child, _reader) = spawn(&shell("sleep 30"), dir.path()).expect("spawn");
-        let watch = MemoryWatch {
-            pgid: i32::try_from(child.id()).expect("pid"),
-            limit: 1,
-            last: Instant::now()
-                .checked_sub(Duration::from_secs(5))
-                .expect("instant"),
-            sample: failing_sample,
-        };
+        let pool = MemoryPool::new(1, 1, failing_sample);
+        let watch = old_watch(
+            i32::try_from(child.id()).expect("pid"),
+            pool.share(0),
+            Duration::from_secs(5),
+        );
         let started = Instant::now();
         let outcome = wait_for(&mut child, Some(Duration::from_millis(1200)), Some(watch));
         kill_group_and_reap(&mut child);
@@ -918,20 +970,102 @@ mod tests {
         assert_eq!(FAILED_READS.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
-    // MU-25: `over_memory` is false with no watch, and it drops a watch that fails to read.
+    // MU-25: `over_memory` keeps with no watch, and it drops a watch that fails to read.
+    // MU-46 rule 4: the dropped watch clears its read, so it holds no stale value in the sum.
     #[test]
-    fn mu_25_over_memory_is_false_without_a_watch_and_drops_a_failed_watch() {
-        assert!(!over_memory(&mut None));
-        let mut watch = Some(MemoryWatch {
-            pgid: 1,
-            limit: 1,
-            last: Instant::now()
-                .checked_sub(Duration::from_secs(5))
-                .expect("instant"),
-            sample: |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
-        });
-        assert!(!over_memory(&mut watch));
+    fn mu_46_a_dropped_watch_clears_the_read() {
+        assert_eq!(over_memory(&mut None), Decision::Keep);
+        fn refusing(_pgid: i32) -> io::Result<u64> {
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        }
+        let pool = MemoryPool::new(100, 2, refusing);
+        pool.share(0).start();
+        pool.share(1).start();
+        assert_eq!(pool.share(0).store(90), Decision::Keep);
+        let mut watch = Some(old_watch(1, pool.share(0), Duration::from_secs(5)));
+        assert_eq!(over_memory(&mut watch), Decision::Keep);
         assert!(watch.is_none());
+        assert_eq!(
+            pool.share(1).store(60),
+            Decision::Keep,
+            "slot 0 holds no read"
+        );
+    }
+
+    // MU-46 rule 4: a timeout releases the slot and counts one end.
+    #[test]
+    fn mu_46_a_timeout_releases_the_slot() {
+        let dir = tempdir().expect("tempdir");
+        let pool = MemoryPool::new(u64::MAX, 2, memory::group_resident_bytes);
+        let result = CommandRunner::default().run_limited(
+            &shell("sleep 5"),
+            dir.path(),
+            Some(Duration::from_millis(200)),
+            pool.share(0),
+        );
+        assert!(result.timed_out);
+        assert_eq!(pool.counts(), (1, 0));
+    }
+
+    // MU-46 rule 4: a kill for the own memory counts one end, not two.
+    #[test]
+    fn mu_46_a_memory_kill_releases_the_slot_once() {
+        let dir = tempdir().expect("tempdir");
+        let pool = MemoryPool::new(1, 1, memory::group_resident_bytes);
+        let result = CommandRunner::default().run_limited(
+            &shell("sleep 30"),
+            dir.path(),
+            None,
+            pool.share(0),
+        );
+        assert!(result.memory_killed);
+        assert_eq!(pool.counts(), (1, 0));
+    }
+
+    // MU-46 rule 4: the wait-error path (code 1, no mark) releases the slot, and a memory kill
+    // that the pool released already does not release it again.
+    #[test]
+    fn mu_46_the_wait_error_path_releases_the_slot() {
+        let pool = MemoryPool::new(u64::MAX, 1, memory::group_resident_bytes);
+        let share = pool.share(0);
+        share.start();
+        release(
+            &Finish {
+                memory_killed: true,
+                ..Finish::default()
+            },
+            share,
+        );
+        assert_eq!(pool.counts(), (0, 1));
+        release(
+            &Finish {
+                code: UNKNOWN_EXIT_CODE,
+                ..Finish::default()
+            },
+            share,
+        );
+        assert_eq!(pool.counts(), (1, 0));
+    }
+
+    // MU-46 rule 11: a run that gave way says so, with the end count of that moment.
+    #[test]
+    fn mu_46_a_run_that_gave_way_carries_the_end_count() {
+        fn sixty(_pgid: i32) -> io::Result<u64> {
+            Ok(60)
+        }
+        let dir = tempdir().expect("tempdir");
+        let pool = MemoryPool::new(100, 2, sixty);
+        pool.share(0).start();
+        assert_eq!(pool.share(0).store(60), Decision::Keep);
+        let result = CommandRunner::default().run_limited(
+            &shell("sleep 30"),
+            dir.path(),
+            None,
+            pool.share(1),
+        );
+        assert!(result.memory_killed);
+        assert_eq!(result.gave_way, Some(0));
+        assert_eq!(pool.counts(), (0, 1), "a give way is not an end");
     }
 
     // MU-14: display renders shell text as typed and quotes each argument part.

@@ -54,10 +54,34 @@ impl MemoryBudget {
         }
     }
 
-    /// The limit of one run when `workers` runs share the budget: at least 1 byte.
-    pub fn per_worker(&self, workers: usize) -> u64 {
-        let workers = u64::try_from(workers).unwrap_or(u64::MAX).max(1);
-        (self.budget / workers).max(1)
+    /// The budget in MiB, rounded down.
+    pub fn budget_mib(&self) -> u64 {
+        mib(self.budget)
+    }
+
+    /// The last line of the failure text when a baseline needs more than the budget (rule 5).
+    pub fn baseline_message(&self) -> String {
+        self.cannot_run("the baseline tests need", "the tests")
+    }
+
+    /// The last line of the failure text when a coverage command needs more than the budget
+    /// (rule 13).
+    pub fn coverage_message(&self) -> String {
+        self.cannot_run("the coverage command needs", "the command")
+    }
+
+    fn cannot_run(&self, subject: &str, fix: &str) -> String {
+        let cap = mib(self.cap);
+        if self.budget == self.cap {
+            format!(
+                "Mutator cannot run: {subject} more than the memory cap of {cap} MiB. Fix {fix}."
+            )
+        } else {
+            format!(
+                "Mutator cannot run: {subject} more than the memory budget of {} MiB. Fix {fix}, or raise --max-memory-mb (the cap is {cap} MiB).",
+                self.budget_mib()
+            )
+        }
     }
 
     /// The line that says the cap lowered an explicit `--max-memory-mb` value, if it did.
@@ -66,11 +90,21 @@ impl MemoryBudget {
         (asked > self.cap).then(|| {
             format!(
                 "Memory budget {} MiB: the cap of {} MiB lowered the value of --max-memory-mb.",
-                self.budget / BYTES_PER_MIB,
-                self.cap / BYTES_PER_MIB
+                self.budget_mib(),
+                mib(self.cap)
             )
         })
     }
+}
+
+/// Whole MiB in `bytes`, rounded down.
+pub fn mib(bytes: u64) -> u64 {
+    bytes / BYTES_PER_MIB
+}
+
+/// The reason of a run that the memory budget killed (MU-35, MU-27).
+pub fn limit_reason(budget: u64) -> String {
+    format!("memory limit of {} MiB", mib(budget))
 }
 
 fn percent_of(bytes: u64, percent: u128) -> u64 {
@@ -89,9 +123,220 @@ pub fn host_memory_bytes() -> std::io::Result<u64> {
         .ok_or_else(|| std::io::Error::other("host memory overflows"))
 }
 
-/// True when `used` is more than `limit`. No limit is never over.
-pub fn is_over(used: u64, limit: Option<u64>) -> bool {
-    limit.is_some_and(|limit| used > limit)
+/// Reads the memory of a process group in bytes.
+pub type MemoryReader = fn(i32) -> std::io::Result<u64>;
+
+/// What the pool says about a command after a read (MU-46 rule 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    /// The command runs on.
+    Keep,
+    /// The sum is over the budget and this command is the smallest. `seen` is the end count at
+    /// that moment, for `wait_after`. The kill is not a result.
+    GiveWay { seen: u64 },
+    /// The command alone is over the budget. The kill is the result.
+    KillOwn,
+}
+
+/// One running command: whether it runs, and the value of its last read.
+#[derive(Clone, Copy, Debug, Default)]
+struct Slot {
+    active: bool,
+    read: Option<u64>,
+}
+
+#[derive(Debug)]
+struct PoolState {
+    slots: Vec<Slot>,
+    /// How many commands have ended or been killed for their own memory.
+    ended: u64,
+}
+
+/// The shared memory budget of the commands of one run (MU-46 rules 4 and 11). One slot for each
+/// worker. Every decision runs under one lock, so two commands never both give way on one snapshot.
+#[derive(Debug)]
+pub struct MemoryPool {
+    budget: u64,
+    reader: MemoryReader,
+    state: std::sync::Mutex<PoolState>,
+    changed: std::sync::Condvar,
+}
+
+/// What `verdict` says before the pool changes a slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Keep,
+    GiveWay,
+    KillOwn,
+}
+
+fn read_of(slot: &Slot) -> u64 {
+    slot.read.unwrap_or_default()
+}
+
+/// The sum of the reads of the active slots. A slot with no read counts 0.
+fn active_sum(slots: &[Slot]) -> u64 {
+    slots
+        .iter()
+        .filter(|slot| slot.active)
+        .map(read_of)
+        .fold(0, u64::saturating_add)
+}
+
+/// The active slot with the smallest read. A tie goes to the highest index. A slot with no read
+/// is never the one.
+fn smallest_active(slots: &[Slot]) -> Option<usize> {
+    slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.active && slot.read.is_some())
+        .min_by_key(|(index, slot)| (read_of(slot), std::cmp::Reverse(*index)))
+        .map(|(index, _)| index)
+}
+
+/// What slot `index` must do after it stored a read.
+fn verdict(slots: &[Slot], index: usize, budget: u64) -> Verdict {
+    if read_of(&slots[index]) > budget {
+        Verdict::KillOwn
+    } else if active_sum(slots) > budget && smallest_active(slots) == Some(index) {
+        Verdict::GiveWay
+    } else {
+        Verdict::Keep
+    }
+}
+
+impl MemoryPool {
+    pub fn new(budget: u64, slots: usize, reader: MemoryReader) -> Self {
+        Self {
+            budget,
+            reader,
+            state: std::sync::Mutex::new(PoolState {
+                slots: vec![Slot::default(); slots],
+                ended: 0,
+            }),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+
+    pub fn budget(&self) -> u64 {
+        self.budget
+    }
+
+    /// The share of slot `slot`.
+    pub fn share(&self, slot: usize) -> MemoryShare<'_> {
+        MemoryShare { pool: self, slot }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, PoolState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// How many commands ended and how many are active, for tests.
+    #[cfg(test)]
+    pub fn counts(&self) -> (u64, usize) {
+        let state = self.lock();
+        (
+            state.ended,
+            state.slots.iter().filter(|slot| slot.active).count(),
+        )
+    }
+
+    /// The last stored read of slot `slot`, for tests.
+    #[cfg(test)]
+    pub fn read_of_slot(&self, slot: usize) -> Option<u64> {
+        self.lock().slots[slot].read
+    }
+
+    /// Marks slot `slot` active with no read.
+    fn start(&self, slot: usize) {
+        self.lock().slots[slot] = Slot {
+            active: true,
+            read: None,
+        };
+    }
+
+    /// Forgets the read of slot `slot`, for a command whose memory cannot be read any more.
+    fn clear_read(&self, slot: usize) {
+        self.lock().slots[slot].read = None;
+    }
+
+    /// Stores a read of slot `slot` and decides.
+    fn store(&self, slot: usize, bytes: u64) -> Decision {
+        let mut state = self.lock();
+        state.slots[slot].read = Some(bytes);
+        match verdict(&state.slots, slot, self.budget) {
+            Verdict::Keep => Decision::Keep,
+            Verdict::GiveWay => {
+                state.slots[slot].active = false;
+                Decision::GiveWay { seen: state.ended }
+            }
+            Verdict::KillOwn => {
+                state.slots[slot].active = false;
+                state.ended += 1;
+                self.changed.notify_all();
+                Decision::KillOwn
+            }
+        }
+    }
+
+    /// Marks slot `slot` inactive, counts the end and wakes the waiting commands.
+    fn end(&self, slot: usize) {
+        let mut state = self.lock();
+        state.slots[slot].active = false;
+        state.ended += 1;
+        self.changed.notify_all();
+    }
+
+    /// Waits until another command has ended since `seen`, or until no command is active.
+    fn wait_after(&self, seen: u64) {
+        let mut state = self.lock();
+        while state.ended <= seen && state.slots.iter().any(|slot| slot.active) {
+            state = self
+                .changed
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
+/// One slot of a pool: the part of the pool that one command uses.
+#[derive(Clone, Copy, Debug)]
+pub struct MemoryShare<'a> {
+    pool: &'a MemoryPool,
+    slot: usize,
+}
+
+impl MemoryShare<'_> {
+    pub fn budget(&self) -> u64 {
+        self.pool.budget
+    }
+
+    pub fn reader(&self) -> MemoryReader {
+        self.pool.reader
+    }
+
+    /// Waits until another command ends since `seen` (MU-46 rule 11).
+    pub fn wait_after(&self, seen: u64) {
+        self.pool.wait_after(seen);
+    }
+
+    pub fn start(&self) {
+        self.pool.start(self.slot);
+    }
+
+    pub fn clear_read(&self) {
+        self.pool.clear_read(self.slot);
+    }
+
+    pub fn store(&self, bytes: u64) -> Decision {
+        self.pool.store(self.slot, bytes)
+    }
+
+    pub fn end(&self) {
+        self.pool.end(self.slot);
+    }
 }
 
 /// Total resident bytes of every process in the process group `pgid`. Zero when the group is
@@ -283,22 +528,255 @@ mod tests {
         assert!(host_memory_bytes().expect("host memory") > 0);
     }
 
-    #[test]
-    fn mu_46_each_worker_gets_the_budget_divided_rounded_down_and_at_least_one() {
-        let budget = MemoryBudget::fixed(100, 10);
-        assert_eq!(budget.per_worker(1), 10);
-        assert_eq!(budget.per_worker(3), 3);
-        assert_eq!(budget.per_worker(30), 1);
-        assert_eq!(budget.per_worker(0), 10);
+    const MIB: u64 = BYTES_PER_MIB;
+
+    fn quiet(_pgid: i32) -> std::io::Result<u64> {
+        Ok(0)
     }
 
-    /// MU-25: the memory is over the limit only when it is more than the limit.
+    /// A pool whose slots are all active with no read.
+    fn started(budget: u64, slots: usize) -> MemoryPool {
+        let pool = MemoryPool::new(budget, slots, quiet);
+        (0..slots).for_each(|slot| pool.start(slot));
+        pool
+    }
+
+    fn slot(active: bool, read: Option<u64>) -> Slot {
+        Slot { active, read }
+    }
+
+    /// MU-46 rule 4: the sum counts the active slots, and a slot with no read counts 0.
     #[test]
-    fn mu_25_is_over_means_strictly_more_than_the_limit() {
-        assert!(!is_over(u64::MAX, None));
-        assert!(!is_over(99, Some(100)));
-        assert!(!is_over(100, Some(100)));
-        assert!(is_over(101, Some(100)));
+    fn mu_46_the_pool_sums_the_slots() {
+        let slots = [slot(true, Some(5)), slot(true, None), slot(true, Some(7))];
+        assert_eq!(active_sum(&slots), 12);
+        assert_eq!(active_sum(&[]), 0);
+        let huge = [slot(true, Some(u64::MAX)), slot(true, Some(1))];
+        assert_eq!(active_sum(&huge), u64::MAX);
+    }
+
+    /// MU-46 rule 4: a released slot counts 0.
+    #[test]
+    fn mu_46_a_released_slot_counts_as_zero() {
+        assert_eq!(active_sum(&[slot(false, Some(50)), slot(true, Some(7))]), 7);
+        let pool = started(100, 2);
+        assert_eq!(pool.store(0, 60), Decision::Keep);
+        assert_eq!(pool.store(1, 60), Decision::GiveWay { seen: 0 });
+        pool.start(1);
+        pool.end(0);
+        assert_eq!(
+            pool.store(1, 60),
+            Decision::Keep,
+            "slot 0 holds nothing now"
+        );
+    }
+
+    /// MU-46 rule 4: a sum over the budget picks the active slot with the smallest read.
+    #[test]
+    fn mu_46_a_sum_over_the_budget_picks_the_smallest_slot() {
+        let pool = started(100, 3);
+        assert_eq!(pool.store(0, 50), Decision::Keep);
+        assert_eq!(pool.store(2, 40), Decision::Keep);
+        assert_eq!(pool.store(1, 30), Decision::GiveWay { seen: 0 });
+        assert_eq!(pool.counts(), (0, 2), "a give way is not an end");
+        assert_eq!(
+            pool.store(0, 50),
+            Decision::Keep,
+            "slot 1 holds nothing now"
+        );
+    }
+
+    /// MU-46 rule 4: the slot with the largest read is not picked while another slot is active.
+    #[test]
+    fn mu_46_the_largest_slot_is_not_picked_while_another_slot_is_active() {
+        let pool = started(100, 3);
+        assert_eq!(pool.store(1, 30), Decision::Keep);
+        assert_eq!(pool.store(2, 40), Decision::Keep);
+        assert_eq!(
+            pool.store(0, 60),
+            Decision::Keep,
+            "130 is over, but 60 is the largest"
+        );
+        assert_eq!(pool.counts(), (0, 3));
+    }
+
+    /// MU-46 rule 4: on a tie the highest slot gives way and the lowest keeps running.
+    #[test]
+    fn mu_46_a_tie_picks_the_highest_slot() {
+        let slots = [slot(true, Some(60)), slot(true, Some(60))];
+        assert_eq!(smallest_active(&slots), Some(1));
+        assert_eq!(verdict(&slots, 1, 100), Verdict::GiveWay);
+        assert_eq!(verdict(&slots, 0, 100), Verdict::Keep);
+    }
+
+    /// MU-46 rule 4: a sum equal to the budget kills nothing, and a read equal to it is not over.
+    #[test]
+    fn mu_46_a_sum_equal_to_the_budget_kills_nothing() {
+        let pool = started(100, 2);
+        assert_eq!(pool.store(0, 50), Decision::Keep);
+        assert_eq!(pool.store(1, 50), Decision::Keep);
+        let alone = started(100, 1);
+        assert_eq!(alone.store(0, 100), Decision::Keep);
+        assert_eq!(alone.store(0, 101), Decision::KillOwn);
+    }
+
+    /// MU-46 rule 4: a command with no read is never the one that gives way.
+    #[test]
+    fn mu_46_a_command_with_no_read_is_never_the_candidate() {
+        let slots = [slot(true, None), slot(true, Some(90)), slot(true, Some(20))];
+        assert_eq!(smallest_active(&slots), Some(2));
+        let waiting = [slot(true, None), slot(false, Some(1))];
+        assert_eq!(smallest_active(&waiting), None);
+        let pool = started(100, 3);
+        assert_eq!(pool.store(1, 90), Decision::Keep);
+        assert_eq!(pool.store(2, 20), Decision::GiveWay { seen: 0 });
+    }
+
+    /// MU-46 rule 4: a read over the budget by itself is killed at once, whatever the others hold,
+    /// also when it is the smallest and also when a neighbor has no read yet.
+    #[test]
+    fn mu_46_a_command_over_the_budget_by_itself_never_gives_way() {
+        let slots = [slot(true, Some(150)), slot(true, Some(200))];
+        assert_eq!(smallest_active(&slots), Some(0));
+        assert_eq!(verdict(&slots, 0, 100), Verdict::KillOwn);
+        let pool = started(100, 2);
+        assert_eq!(
+            pool.store(0, 101),
+            Decision::KillOwn,
+            "the neighbor has no read"
+        );
+    }
+
+    /// MU-46 rule 4: a kill for its own memory is a real end: it counts and frees the slot.
+    #[test]
+    fn mu_46_a_command_over_the_budget_by_itself_is_a_kill_for_good() {
+        let pool = started(100, 2);
+        assert_eq!(pool.store(0, 101), Decision::KillOwn);
+        assert_eq!(pool.counts(), (1, 1));
+        assert_eq!(
+            pool.store(1, 100),
+            Decision::Keep,
+            "slot 0 holds nothing now"
+        );
+    }
+
+    /// MU-46 rule 4: one lock covers store and decide, so two commands never both give way.
+    #[test]
+    fn mu_46_two_commands_never_both_give_way_on_one_snapshot() {
+        for _ in 0..200 {
+            let pool = started(100, 2);
+            let gate = std::sync::Barrier::new(2);
+            let ways = std::thread::scope(|scope| {
+                let run = |slot| {
+                    let (pool, gate) = (&pool, &gate);
+                    scope.spawn(move || {
+                        gate.wait();
+                        usize::from(pool.store(slot, 60) != Decision::Keep)
+                    })
+                };
+                let (first, second) = (run(0), run(1));
+                first.join().unwrap() + second.join().unwrap()
+            });
+            assert!(ways <= 1, "both commands gave way");
+        }
+    }
+
+    /// Runs `wait_after(seen)` in a thread and returns the channel that says when it returned.
+    fn wait_in_thread(
+        pool: &std::sync::Arc<MemoryPool>,
+        seen: u64,
+    ) -> std::sync::mpsc::Receiver<()> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let pool = std::sync::Arc::clone(pool);
+        std::thread::spawn(move || {
+            pool.wait_after(seen);
+            let _ = sender.send(());
+        });
+        receiver
+    }
+
+    const SOON: std::time::Duration = std::time::Duration::from_millis(150);
+    const LATE: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// MU-46 rule 11: a command that gave way waits until another command ends.
+    #[test]
+    fn mu_46_a_command_that_gave_way_waits_until_another_command_ends() {
+        let pool = std::sync::Arc::new(started(100, 2));
+        assert_eq!(pool.store(0, 60), Decision::Keep);
+        assert_eq!(pool.store(1, 60), Decision::GiveWay { seen: 0 });
+        let waiting = wait_in_thread(&pool, 0);
+        assert!(waiting.recv_timeout(SOON).is_err(), "slot 0 still runs");
+        pool.end(0);
+        assert!(waiting.recv_timeout(LATE).is_ok(), "an end wakes the wait");
+    }
+
+    /// MU-46 rule 11: an end that happened before the wait started is seen.
+    #[test]
+    fn mu_46_the_wait_sees_an_end_that_came_first() {
+        let pool = std::sync::Arc::new(started(100, 2));
+        pool.end(0);
+        assert!(wait_in_thread(&pool, 0).recv_timeout(LATE).is_ok());
+    }
+
+    /// MU-46 rule 11: a kill for good wakes a waiting command.
+    #[test]
+    fn mu_46_a_kill_for_good_wakes_a_waiting_command() {
+        let pool = std::sync::Arc::new(MemoryPool::new(100, 3, quiet));
+        pool.start(0);
+        pool.start(1);
+        let waiting = wait_in_thread(&pool, 0);
+        assert!(waiting.recv_timeout(SOON).is_err());
+        assert_eq!(pool.store(0, 101), Decision::KillOwn);
+        assert!(waiting.recv_timeout(LATE).is_ok());
+    }
+
+    /// MU-46 rule 11: the wait ends when no other command is active.
+    #[test]
+    fn mu_46_the_wait_ends_when_no_other_command_is_active() {
+        let idle = std::sync::Arc::new(MemoryPool::new(100, 2, quiet));
+        assert!(wait_in_thread(&idle, 0).recv_timeout(LATE).is_ok());
+    }
+
+    fn cannot_run_budget(cap_mib: u64, budget_mib: u64) -> MemoryBudget {
+        MemoryBudget::fixed(cap_mib * MIB, budget_mib * MIB)
+    }
+
+    /// MU-46 rule 5: a budget under the cap tells the user to raise the flag.
+    #[test]
+    fn mu_46_baseline_memory_message_says_to_raise_the_flag_below_the_cap() {
+        assert_eq!(
+            cannot_run_budget(100, 40).baseline_message(),
+            "Mutator cannot run: the baseline tests need more than the memory budget of 40 MiB. Fix the tests, or raise --max-memory-mb (the cap is 100 MiB)."
+        );
+    }
+
+    /// MU-46 rule 5: a budget at the cap has nothing to raise.
+    #[test]
+    fn mu_46_baseline_memory_message_says_to_fix_the_tests_at_the_cap() {
+        assert_eq!(
+            cannot_run_budget(100, 100).baseline_message(),
+            "Mutator cannot run: the baseline tests need more than the memory cap of 100 MiB. Fix the tests."
+        );
+    }
+
+    /// MU-46 rule 13: a budget under the cap tells the user to raise the flag.
+    #[test]
+    fn mu_46_coverage_memory_message_says_to_raise_the_flag_below_the_cap() {
+        assert_eq!(
+            cannot_run_budget(100, 40).coverage_message(),
+            "Mutator cannot run: the coverage command needs more than the memory budget of 40 MiB. Fix the command, or raise --max-memory-mb (the cap is 100 MiB)."
+        );
+    }
+
+    /// MU-46 rule 13: a budget at the cap has nothing to raise.
+    #[test]
+    fn mu_46_coverage_memory_message_says_to_fix_the_command_at_the_cap() {
+        assert_eq!(
+            cannot_run_budget(100, 100).coverage_message(),
+            "Mutator cannot run: the coverage command needs more than the memory cap of 100 MiB. Fix the command."
+        );
+        assert_eq!(limit_reason(32 * MIB), "memory limit of 32 MiB");
+        assert_eq!(limit_reason(32 * MIB + 5), "memory limit of 32 MiB");
     }
 
     /// MU-25: a group of two processes counts both, and a pid that is not a group counts nothing.

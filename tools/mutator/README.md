@@ -99,11 +99,11 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
 6. `python-clause-coverage-line` (MU-24, upstream issue 9). A Python site in an `elif` condition,
    an `except` clause, or a `case` guard takes the first line of that clause. A site on a line
    that no test runs is an uncovered site.
-7. `max-memory-limit` (MU-25). The port kills a mutant test run whose process group uses more than
-   the limit, and counts the mutant as killed. The flag `--max-memory-mb N` sets the limit in MiB.
-   The limit of one run is the memory budget divided by the workers. The budget is 50 percent of
-   the host memory by default, and 0 gives the default budget (MU-46). The original has no limit
-   and rejects the flag.
+7. `max-memory-limit` (MU-25). The port kills a mutant test run whose process group goes over the
+   memory budget, and counts the mutant as survived (MU-46). The flag `--max-memory-mb N` sets the
+   budget in MiB. The budget is for all running test commands together. It is 50 percent of the
+   host memory by default, and 0 gives the default budget (MU-46). The original has no limit and
+   rejects the flag.
 8. `rust-test-code-by-attribute` (MU-26). The port leaves out a Rust function in a `#[cfg(test)]`
    module, and a function with `#[test]` or `#[cfg(test)]`. The original leaves out only the
    functions of a `mod` named `tests`.
@@ -245,9 +245,15 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
 24. `memory-cap` (MU-46). The memory of the mutant runs and the worker baselines of one run is
     capped together. The cap is 80 percent of the host memory, and the default budget is 50
     percent. `--max-memory-mb N` sets the budget, and 0 gives the default. A value above the cap
-    gives the cap, and the port prints one line on stderr when that happens. Each worker gets the
-    budget divided by the number of workers as the limit of one run. The default of `--max-workers`
-    is 3. The port exits 1 when it cannot read the host memory. The original has no memory limit.
+    gives the cap, and the port prints one line on stderr when that happens. The commands share the
+    budget. The port reads the memory of each command every 50 milliseconds or later. When the sum
+    is over the budget, the port kills the smallest command and runs it again after another command
+    ends. A command whose own memory is over the budget is killed for good. A mutant then counts as
+    survived, and a baseline fails with exit 2 and a message that says to fix the tests or to raise
+    `--max-memory-mb`. The baseline in the project root and the explicit coverage command have the
+    budget as their limit. A coverage command over the budget fails the run with exit 4 and a
+    message. The default of `--max-workers` is 3. The port exits 1 when it cannot read the host
+    memory. The original has no memory limit.
 
 ## C# coverage
 

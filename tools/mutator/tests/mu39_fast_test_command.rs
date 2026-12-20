@@ -346,10 +346,10 @@ fn mu_39_ac_38_a_timeout_of_the_fast_command_is_a_kill_after_the_second_run() {
     assert_eq!(count(&log, "fast"), 2, "the timed-out run ran once more");
 }
 
-/// MU-39 rule 3, MU-25, AC-38: a memory kill of the fast command counts as killed, and it runs
-/// only once.
+/// MU-39 rule 3, MU-46 rule 12, AC-38: a memory kill of the fast command counts as survived, the
+/// run exits 3, the full command does not run for the mutant, and the fast command runs once.
 #[test]
-fn mu_39_ac_38_a_memory_kill_of_the_fast_command_is_a_kill() {
+fn mu_39_ac_38_a_memory_kill_of_the_fast_command_is_a_survivor() {
     let dir = project();
     write(dir.path(), "src/m.py", M_PY);
     let scratch = tempfile::tempdir().unwrap();
@@ -360,6 +360,7 @@ fn mu_39_ac_38_a_memory_kill_of_the_fast_command_is_a_kill() {
         "if grep -q 'a <= b' src/m.py; then echo fast >> '{}'; {grow}; fi; exit 0",
         log.display()
     );
+    let full = format!("echo full >> '{}'; exit 0", log.display());
     let out = run(
         dir.path(),
         &[
@@ -370,24 +371,29 @@ fn mu_39_ac_38_a_memory_kill_of_the_fast_command_is_a_kill() {
             "--max-memory-mb",
             "64",
             "--test-command",
-            "exit 0",
+            &full,
             "--fast-test-command",
             &fast,
         ],
     );
     assert_eq!(
-        out.code, 0,
+        out.code, 3,
         "stdout: {}\nstderr: {}",
         out.stdout, out.stderr
     );
     assert!(
         out.stdout
             .lines()
-            .any(|line| line == "KILLED    src/m.py:2 < -> <="),
+            .any(|line| line == "SURVIVED  src/m.py:2 < -> <="),
         "stdout:\n{}",
         out.stdout
     );
     assert_eq!(count(&log, "fast"), 1);
+    assert_eq!(
+        count(&log, "full"),
+        1,
+        "only the baseline ran the full command"
+    );
 }
 
 /// MU-39 rule 2, AC-38: the mutant timeout comes from the full baseline only. A 2 s full baseline
