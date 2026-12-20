@@ -9,6 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,15 @@ const UNKNOWN_EXIT_CODE: i32 = 1;
 const KILLED_CODE: i32 = 128 + libc::SIGKILL;
 /// A run is measured for memory every 50 milliseconds or later (MU-46 rule 4).
 const MEMORY_POLL: Duration = Duration::from_millis(50);
+
+/// The number of process groups that the signal handler can list (MU-46 rule 7).
+const GROUP_SLOTS: usize = 1024;
+/// The signals that kill the running groups before they end the port (MU-46 rule 7).
+const KILL_SIGNALS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP];
+
+/// The process group ids of the running commands, 0 for a free slot. The handler of a signal
+/// reads it, so it holds atomics and nothing that takes a lock.
+static GROUPS: [AtomicI32; GROUP_SLOTS] = [const { AtomicI32::new(0) }; GROUP_SLOTS];
 
 /// A test command: a shell string the user typed, or an argument vector run without a shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,11 +162,24 @@ struct Finish {
     timed_out: bool,
     memory_killed: bool,
     gave_way: Option<u64>,
+    /// The run killed its group: a timeout, a memory kill, or a wait error.
+    killed: bool,
     signal: Option<i32>,
     start_error: Option<String>,
 }
 
 fn execute(
+    command: &Command,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    share: MemoryShare<'_>,
+) -> (Finish, String) {
+    execute_in(&GROUPS, command, cwd, timeout, share)
+}
+
+/// Runs `command` and lists its process group in `slots` while it runs (MU-46 rule 7).
+fn execute_in(
+    slots: &[AtomicI32],
     command: &Command,
     cwd: &Path,
     timeout: Option<Duration>,
@@ -174,11 +197,90 @@ fn execute(
             return (failed, text);
         }
     };
+    let mut slot = i32::try_from(child.id())
+        .ok()
+        .and_then(|pgid| take_slot(slots, pgid));
     let drain = thread::spawn(move || read_all(reader));
     share.start();
     let finish = finish(&mut child, timeout, share);
     release(&finish, share);
-    (finish, drain.join().unwrap_or_default())
+    // A process outside the group can hold the pipe, so a killed run clears its slot first.
+    if finish.killed {
+        clear_slot(slots, slot.take());
+    }
+    let output = drain.join().unwrap_or_default();
+    clear_slot(slots, slot.take());
+    (finish, output)
+}
+
+/// Lists `pgid` in the first free slot. A full slice skips the entry.
+fn take_slot(slots: &[AtomicI32], pgid: i32) -> Option<usize> {
+    slots.iter().position(|slot| {
+        slot.compare_exchange(0, pgid, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    })
+}
+
+fn clear_slot(slots: &[AtomicI32], index: Option<usize>) {
+    if let Some(index) = index {
+        slots[index].store(0, Ordering::SeqCst);
+    }
+}
+
+/// Kills each listed process group with `SIGKILL`. It takes no lock and does not allocate,
+/// so the handler of a signal can call it.
+fn kill_groups(slots: &[AtomicI32]) {
+    // SAFETY: `kill` is async-signal-safe, and `-pgid` names a group of a command.
+    kill_groups_with(slots, |pgid| unsafe {
+        libc::kill(-pgid, libc::SIGKILL);
+    });
+}
+
+/// Calls `kill` with each positive group id in `slots`. A free slot holds 0, and a group id of
+/// 0 or below would name the caller's group or every process.
+fn kill_groups_with(slots: &[AtomicI32], mut kill: impl FnMut(i32)) {
+    for slot in slots {
+        let pgid = slot.load(Ordering::SeqCst);
+        if pgid > 0 {
+            kill(pgid);
+        }
+    }
+}
+
+/// Kills the running groups, then ends the port by the same signal. `SA_RESETHAND` put the
+/// default action back, so `raise` ends the whole process when the handler returns.
+extern "C" fn on_signal(signal: libc::c_int) {
+    kill_groups(&GROUPS);
+    // SAFETY: `raise` is async-signal-safe.
+    unsafe { libc::raise(signal) };
+}
+
+/// Whether the port takes a signal, from its current disposition. A signal that is ignored
+/// stays ignored, for example `SIGHUP` under `nohup`.
+fn should_install(disposition: libc::sighandler_t) -> bool {
+    disposition != libc::SIG_IGN
+}
+
+/// Installs the handler for `SIGINT`, `SIGQUIT`, `SIGTERM` and `SIGHUP` unless the port ignores
+/// the signal (MU-46 rule 7). It runs once from `main`.
+pub fn install_signal_handlers() {
+    for signal in KILL_SIGNALS {
+        // SAFETY: `sigaction` gets zeroed structs that it fills or reads, and a handler that
+        // only calls async-signal-safe functions.
+        unsafe {
+            let mut current: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(signal, std::ptr::null(), &mut current) != 0
+                || !should_install(current.sa_sigaction)
+            {
+                continue;
+            }
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            action.sa_flags = libc::SA_RESETHAND;
+            libc::sigemptyset(&mut action.sa_mask);
+            libc::sigaction(signal, &action, std::ptr::null_mut());
+        }
+    }
 }
 
 fn spawn(command: &Command, cwd: &Path) -> io::Result<(Child, PipeReader)> {
@@ -247,7 +349,7 @@ fn finish(child: &mut Child, timeout: Option<Duration>, share: MemoryShare<'_>) 
         };
     }
     kill_group_and_reap(child);
-    match outcome {
+    let ended = match outcome {
         Ok(Wait::TimedOut) => Finish {
             code: TIMED_OUT_CODE,
             timed_out: true,
@@ -263,6 +365,10 @@ fn finish(child: &mut Child, timeout: Option<Duration>, share: MemoryShare<'_>) 
             code: UNKNOWN_EXIT_CODE,
             ..Finish::default()
         },
+    };
+    Finish {
+        killed: true,
+        ..ended
     }
 }
 
@@ -1066,6 +1172,207 @@ mod tests {
         assert!(result.memory_killed);
         assert_eq!(result.gave_way, Some(0));
         assert_eq!(pool.counts(), (0, 1), "a give way is not an end");
+    }
+
+    /// A `sleep 30` in its own process group. Drop kills and reaps it.
+    struct Sleeper(Child);
+
+    impl Sleeper {
+        fn start() -> Self {
+            let child = process::Command::new("sleep")
+                .arg("30")
+                .process_group(0)
+                .spawn()
+                .expect("spawn sleep");
+            Self(child)
+        }
+
+        fn pgid(&self) -> i32 {
+            i32::try_from(self.0.id()).expect("pid fits")
+        }
+
+        fn alive(&mut self) -> bool {
+            self.0.try_wait().expect("try_wait").is_none()
+        }
+
+        fn wait_signal(&mut self) -> Option<i32> {
+            self.0.wait().expect("wait").signal()
+        }
+    }
+
+    impl Drop for Sleeper {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn slots<const N: usize>() -> [AtomicI32; N] {
+        std::array::from_fn(|_| AtomicI32::new(0))
+    }
+
+    // MU-46 rule 7: the loop kills every listed group.
+    #[test]
+    fn mu_46_kill_groups_kills_every_listed_group() {
+        let mut first = Sleeper::start();
+        let mut second = Sleeper::start();
+        let list = slots::<3>();
+        list[0].store(first.pgid(), Ordering::SeqCst);
+        list[2].store(second.pgid(), Ordering::SeqCst);
+        kill_groups(&list);
+        assert_eq!(first.wait_signal(), Some(libc::SIGKILL));
+        assert_eq!(second.wait_signal(), Some(libc::SIGKILL));
+    }
+
+    // MU-46 rule 7: an empty slot kills nothing, and a group that is not listed lives on.
+    #[test]
+    fn mu_46_kill_groups_skips_empty_slots() {
+        let mut listed = Sleeper::start();
+        let mut unlisted = Sleeper::start();
+        let list = slots::<3>();
+        list[1].store(listed.pgid(), Ordering::SeqCst);
+        kill_groups(&list);
+        assert_eq!(listed.wait_signal(), Some(libc::SIGKILL));
+        assert!(unlisted.alive());
+        kill_groups(&slots::<2>());
+        assert!(unlisted.alive());
+    }
+
+    // MU-46 rule 7: only a positive group id reaches the kill. 0, -1 and a negative id are
+    // skipped, 1 and a large id are passed on. The test records the calls and signals nothing.
+    #[test]
+    fn mu_46_kill_groups_passes_on_only_positive_group_ids() {
+        let list = [0, -1, 1, 2, i32::MAX, -7].map(AtomicI32::new);
+        let mut seen = Vec::new();
+        kill_groups_with(&list, |pgid| seen.push(pgid));
+        assert_eq!(seen, [1, 2, i32::MAX]);
+    }
+
+    // MU-46 rule 7: the kill reaches a member of the group that is not its leader.
+    #[test]
+    fn mu_46_kill_groups_reaches_a_member_that_is_not_the_leader() {
+        use std::io::BufRead;
+        let mut leader = process::Command::new("sh")
+            .args(["-c", "sleep 30 & echo $!; wait"])
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .expect("spawn sh");
+        let mut line = String::new();
+        io::BufReader::new(leader.stdout.take().expect("stdout"))
+            .read_line(&mut line)
+            .expect("read pid");
+        let member: i32 = line.trim().parse().expect("member pid");
+        let list = slots::<1>();
+        list[0].store(i32::try_from(leader.id()).expect("pid"), Ordering::SeqCst);
+        kill_groups(&list);
+        let _ = leader.wait();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // SAFETY: signal 0 only checks that the process exists.
+        while unsafe { libc::kill(member, 0) } == 0 {
+            assert!(Instant::now() < deadline, "the member of the group lives");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    // MU-46 rule 7: a full slice skips the entry and holds no new value.
+    #[test]
+    fn mu_46_a_full_slice_skips_the_entry() {
+        let list = [AtomicI32::new(7), AtomicI32::new(8)];
+        assert_eq!(take_slot(&list, 9), None);
+        assert_eq!(list[0].load(Ordering::SeqCst), 7);
+        assert_eq!(list[1].load(Ordering::SeqCst), 8);
+    }
+
+    // MU-46 rule 7: a taken slot holds the group, the next entry takes the next slot, and a
+    // cleared slot is free again.
+    #[test]
+    fn mu_46_a_cleared_slot_is_free_again() {
+        let list = slots::<2>();
+        assert_eq!(take_slot(&list, 11), Some(0));
+        assert_eq!(list[0].load(Ordering::SeqCst), 11);
+        assert_eq!(take_slot(&list, 12), Some(1));
+        clear_slot(&list, Some(0));
+        assert_eq!(list[0].load(Ordering::SeqCst), 0);
+        assert_eq!(list[1].load(Ordering::SeqCst), 12);
+        assert_eq!(take_slot(&list, 13), Some(0));
+        clear_slot(&list, None);
+        assert_eq!(list[0].load(Ordering::SeqCst), 13);
+    }
+
+    // MU-46 rule 7: a cleared slot holds exactly 0, a clear of another slot changes nothing, and
+    // the next entry takes the same index again.
+    #[test]
+    fn mu_46_a_cleared_slot_holds_zero() {
+        let list = [AtomicI32::new(5), AtomicI32::new(6)];
+        clear_slot(&list, Some(1));
+        assert_eq!(list[0].load(Ordering::SeqCst), 5);
+        assert_eq!(list[1].load(Ordering::SeqCst), 0);
+        assert_eq!(take_slot(&list, 9), Some(1));
+        assert_eq!(list[1].load(Ordering::SeqCst), 9);
+    }
+
+    // MU-46 rule 7: the port keeps a signal that it ignores, and takes any other.
+    #[test]
+    fn mu_46_the_handler_is_not_installed_for_an_ignored_signal() {
+        assert!(!should_install(libc::SIG_IGN));
+        assert!(should_install(libc::SIG_DFL));
+        assert!(should_install(
+            on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t
+        ));
+    }
+
+    // MU-46 rule 7: a run lists its group while it runs, and clears the entry when it ends.
+    #[test]
+    fn mu_46_a_finished_run_clears_its_slot() {
+        let dir = tempdir().expect("tempdir");
+        let pool = MemoryPool::new(u64::MAX, 1, memory::group_resident_bytes);
+        let list = slots::<2>();
+        let (finish, _) = thread::scope(|scope| {
+            let run = scope
+                .spawn(|| execute_in(&list, &shell("sleep 1"), dir.path(), None, pool.share(0)));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while list[0].load(Ordering::SeqCst) == 0 {
+                assert!(Instant::now() < deadline, "the slot was never taken");
+                thread::sleep(Duration::from_millis(5));
+            }
+            run.join().expect("run")
+        });
+        assert_eq!(finish.code, 0);
+        assert_eq!(list[0].load(Ordering::SeqCst), 0);
+    }
+
+    // MU-46 rule 7: a killed run clears its slot before the wait for the output pipe, which a
+    // process outside the group can hold open.
+    #[test]
+    fn mu_46_a_killed_run_clears_its_slot_before_the_output_pipe_closes() {
+        let dir = tempdir().expect("tempdir");
+        let pool = MemoryPool::new(u64::MAX, 1, memory::group_resident_bytes);
+        let list = slots::<2>();
+        let holder = "perl -e 'use POSIX; POSIX::setsid(); exec \"sleep\", \"3\"' & sleep 30";
+        thread::scope(|scope| {
+            let run = scope.spawn(|| {
+                execute_in(
+                    &list,
+                    &shell(holder),
+                    dir.path(),
+                    Some(Duration::from_millis(300)),
+                    pool.share(0),
+                )
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while list[0].load(Ordering::SeqCst) == 0 {
+                assert!(Instant::now() < deadline, "the slot was never taken");
+                thread::sleep(Duration::from_millis(5));
+            }
+            while list[0].load(Ordering::SeqCst) != 0 {
+                assert!(Instant::now() < deadline, "the slot was never cleared");
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!run.is_finished(), "the pipe holder is still alive");
+            let (finish, _) = run.join().expect("run");
+            assert!(finish.timed_out);
+        });
     }
 
     // MU-14: display renders shell text as typed and quotes each argument part.

@@ -168,3 +168,175 @@ fn mu_46_two_workers_give_the_same_verdicts_as_one_worker() {
     assert_eq!(one_dirs.len(), 1, "{one_dirs:?}");
     assert_eq!(two_dirs.len(), 2, "{two_dirs:?}");
 }
+
+/// The binary, started with the four signals reset (or `SIGHUP` ignored), and the processes of
+/// its test command. Drop kills all of them, so a failed test leaves no process.
+struct Port {
+    child: std::process::Child,
+    group: Option<i32>,
+    sleeper: Option<i32>,
+}
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        // SAFETY: plain `kill` calls on ids that this test started.
+        unsafe {
+            libc::kill(self.child.id() as i32, libc::SIGKILL);
+            if let Some(group) = self.group {
+                libc::kill(-group, libc::SIGKILL);
+            }
+            if let Some(sleeper) = self.sleeper {
+                libc::kill(sleeper, libc::SIGKILL);
+            }
+        }
+        let _ = self.child.wait();
+    }
+}
+
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(start.elapsed() < DEADLINE, "timed out: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn gone(id: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process or group exists.
+    let result = unsafe { libc::kill(id, 0) };
+    result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+fn start_port(dir: &std::path::Path, marker: &std::path::Path, ignore_hup: bool) -> Port {
+    use std::os::unix::process::CommandExt;
+    let command = format!("sleep 30 & echo \"$$ $!\" > '{}'; wait", marker.display());
+    let mut process = std::process::Command::new(common::bin());
+    process
+        .args([
+            "--no-coverage",
+            "--max-workers",
+            "1",
+            "--test-command",
+            &command,
+        ])
+        .current_dir(dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // SAFETY: the closure only calls `signal`, which is async-signal-safe.
+    unsafe {
+        process.pre_exec(move || {
+            for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
+                libc::signal(signal, libc::SIG_DFL);
+            }
+            if ignore_hup {
+                libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            }
+            Ok(())
+        });
+    }
+    Port {
+        child: process.spawn().expect("spawn mutator"),
+        group: None,
+        sleeper: None,
+    }
+}
+
+/// Waits for the marker file, checks the process group of the shell, and records the ids.
+fn wait_for_the_test_command(port: &mut Port, marker: &std::path::Path) {
+    let mut ids = None;
+    wait_until("the test command wrote its ids", || {
+        let text = std::fs::read_to_string(marker).unwrap_or_default();
+        let parsed: Vec<i32> = text
+            .split_whitespace()
+            .filter_map(|w| w.parse().ok())
+            .collect();
+        ids = (parsed.len() == 2).then(|| (parsed[0], parsed[1]));
+        ids.is_some()
+    });
+    let (shell, sleeper) = ids.expect("ids");
+    port.group = Some(shell);
+    port.sleeper = Some(sleeper);
+    // SAFETY: `getpgid` only reads the group of a live process.
+    let (shell_group, port_group) =
+        unsafe { (libc::getpgid(shell), libc::getpgid(port.child.id() as i32)) };
+    assert_eq!(shell_group, shell, "the shell leads its own group");
+    assert_ne!(port_group, shell, "the port is not in that group");
+}
+
+fn wait_for_exit(port: &mut Port) -> std::process::ExitStatus {
+    let mut status = None;
+    wait_until("the port ended", || {
+        status = port.child.try_wait().expect("try_wait");
+        status.is_some()
+    });
+    status.expect("status")
+}
+
+fn signal_kills_the_groups(signal: i32) {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = project();
+    write(dir.path(), "src/m.py", M_PY);
+    git_commit_all(dir.path());
+    let scratch = tempfile::tempdir().expect("scratch");
+    let marker = scratch.path().join("ids");
+    let mut port = start_port(dir.path(), &marker, false);
+    wait_for_the_test_command(&mut port, &marker);
+    // SAFETY: the port is a child of this test.
+    unsafe { libc::kill(port.child.id() as i32, signal) };
+    assert_eq!(wait_for_exit(&mut port).signal(), Some(signal));
+    let (group, sleeper) = (port.group.expect("group"), port.sleeper.expect("sleeper"));
+    wait_until("the sleep ended", || gone(sleeper));
+    wait_until("the group ended", || gone(-group));
+}
+
+// AC-44 case 8 (MU-46 rule 7): a signal to the port kills the running test group and ends the
+// port by that signal.
+#[test]
+fn mu_46_sigterm_kills_the_test_groups() {
+    signal_kills_the_groups(libc::SIGTERM);
+}
+
+#[test]
+fn mu_46_sigint_kills_the_test_groups() {
+    signal_kills_the_groups(libc::SIGINT);
+}
+
+#[test]
+fn mu_46_sigquit_kills_the_test_groups() {
+    signal_kills_the_groups(libc::SIGQUIT);
+}
+
+#[test]
+fn mu_46_sighup_kills_the_test_groups() {
+    signal_kills_the_groups(libc::SIGHUP);
+}
+
+// AC-44 case 8 (MU-46 rule 7): a `SIGHUP` that the port ignores stays ignored, and a `SIGTERM`
+// still ends the port and the group.
+#[test]
+fn mu_46_ignored_sighup_stays_ignored() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = project();
+    write(dir.path(), "src/m.py", M_PY);
+    git_commit_all(dir.path());
+    let scratch = tempfile::tempdir().expect("scratch");
+    let marker = scratch.path().join("ids");
+    let mut port = start_port(dir.path(), &marker, true);
+    wait_for_the_test_command(&mut port, &marker);
+    let (group, sleeper) = (port.group.expect("group"), port.sleeper.expect("sleeper"));
+    // SAFETY: the port is a child of this test.
+    unsafe { libc::kill(port.child.id() as i32, libc::SIGHUP) };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        port.child.try_wait().expect("try_wait").is_none(),
+        "the port lives"
+    );
+    assert!(!gone(sleeper), "the test group lives");
+    // SAFETY: as above.
+    unsafe { libc::kill(port.child.id() as i32, libc::SIGTERM) };
+    assert_eq!(wait_for_exit(&mut port).signal(), Some(libc::SIGTERM));
+    wait_until("the sleep ended", || gone(sleeper));
+    wait_until("the group ended", || gone(-group));
+}

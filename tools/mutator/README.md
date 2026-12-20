@@ -252,7 +252,9 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
     survived, and a baseline fails with exit 2 and a message that says to fix the tests or to raise
     `--max-memory-mb`. The baseline in the project root and the explicit coverage command have the
     budget as their limit. A coverage command over the budget fails the run with exit 4 and a
-    message. The default of `--max-workers` is 3. The port exits 1 when it cannot read the host
+    message. A `SIGINT`, `SIGQUIT`, `SIGTERM` or `SIGHUP` to the port kills every running test
+    group with `SIGKILL`, and the port ends by that signal. A signal that the port ignores stays
+    ignored. The default of `--max-workers` is 3. The port exits 1 when it cannot read the host
     memory. The original has no memory limit.
 
 ## C# coverage
