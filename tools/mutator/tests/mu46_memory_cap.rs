@@ -210,17 +210,24 @@ fn gone(id: i32) -> bool {
 }
 
 fn start_port(dir: &std::path::Path, marker: &std::path::Path, ignore_hup: bool) -> Port {
-    use std::os::unix::process::CommandExt;
     let command = format!("sleep 30 & echo \"$$ $!\" > '{}'; wait", marker.display());
+    let args = ["--no-coverage", "--max-workers", "1", "--test-command"];
+    start_port_with(
+        dir,
+        args.iter().copied().chain([command.as_str()]),
+        ignore_hup,
+    )
+}
+
+fn start_port_with<'a>(
+    dir: &std::path::Path,
+    args: impl IntoIterator<Item = &'a str>,
+    ignore_hup: bool,
+) -> Port {
+    use std::os::unix::process::CommandExt;
     let mut process = std::process::Command::new(common::bin());
     process
-        .args([
-            "--no-coverage",
-            "--max-workers",
-            "1",
-            "--test-command",
-            &command,
-        ])
+        .args(args)
         .current_dir(dir)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -335,6 +342,31 @@ fn mu_46_ignored_sighup_stays_ignored() {
     );
     assert!(!gone(sleeper), "the test group lives");
     // SAFETY: as above.
+    unsafe { libc::kill(port.child.id() as i32, libc::SIGTERM) };
+    assert_eq!(wait_for_exit(&mut port).signal(), Some(libc::SIGTERM));
+    wait_until("the sleep ended", || gone(sleeper));
+    wait_until("the group ended", || gone(-group));
+}
+
+// AC-44 case 12 (MU-46 rule 8): a `SIGTERM` to the port also kills the group of a running
+// `--coverage-only` command, which runs in its own session.
+#[test]
+fn mu_46_sigterm_kills_the_group_of_a_coverage_command() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = project();
+    write(dir.path(), "src/m.py", M_PY);
+    git_commit_all(dir.path());
+    let scratch = tempfile::tempdir().expect("scratch");
+    let marker = scratch.path().join("ids");
+    let command = format!("sleep 30 & echo \"$$ $!\" > '{}'; wait", marker.display());
+    let mut port = start_port_with(
+        dir.path(),
+        ["--coverage-only", "--coverage-command", command.as_str()],
+        false,
+    );
+    wait_for_the_test_command(&mut port, &marker);
+    let (group, sleeper) = (port.group.expect("group"), port.sleeper.expect("sleeper"));
+    // SAFETY: the port is a child of this test.
     unsafe { libc::kill(port.child.id() as i32, libc::SIGTERM) };
     assert_eq!(wait_for_exit(&mut port).signal(), Some(libc::SIGTERM));
     wait_until("the sleep ended", || gone(sleeper));

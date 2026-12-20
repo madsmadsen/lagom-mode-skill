@@ -123,6 +123,29 @@ pub fn host_memory_bytes() -> std::io::Result<u64> {
         .ok_or_else(|| std::io::Error::other("host memory overflows"))
 }
 
+/// The memory limit of a command that runs alone: the budget and the reader of the memory
+/// (MU-46 rules 6, 8 and 13).
+#[derive(Clone, Copy, Debug)]
+pub struct MemoryLimit {
+    pub budget: MemoryBudget,
+    pub read: MemoryReader,
+}
+
+impl MemoryLimit {
+    /// The budget with the real reader of the memory.
+    pub fn system(budget: MemoryBudget) -> Self {
+        Self {
+            budget,
+            read: group_resident_bytes,
+        }
+    }
+
+    /// A pool of one slot with the budget as its limit, for a command that runs alone.
+    pub fn pool(&self) -> MemoryPool {
+        MemoryPool::new(self.budget.budget, 1, self.read)
+    }
+}
+
 /// Reads the memory of a process group in bytes.
 pub type MemoryReader = fn(i32) -> std::io::Result<u64>;
 

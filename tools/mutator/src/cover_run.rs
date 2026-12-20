@@ -4,8 +4,9 @@
 
 use crate::discover::{SKIP_DIRS, is_test_file, language_of};
 use crate::fs_util::resolve;
+use crate::memory::MemoryLimit;
 use crate::model::Language;
-use crate::runner::{Command, nearest, nearest_marker};
+use crate::runner::{Command, SessionRun, nearest, nearest_marker, run_session};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -14,9 +15,8 @@ use std::fmt::Write;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command as Process, ExitStatus};
+use std::process::Command as Process;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAVEN: &[&str] = &[
@@ -136,17 +136,29 @@ fn run(command: Command) -> Step {
     }
 }
 
-/// Runs the coverage tools for the languages in `files`.
-pub fn run_coverage(root: &Path, files: &[PathBuf]) -> i32 {
+/// Why the coverage run stops at once. A command that fails for another reason only warns
+/// (MU-16), but a command that goes over the memory budget fails the run (MU-46 rule 8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoverageStop {
+    OverMemory,
+}
+
+/// Runs the coverage tools for the languages in `files`. Each command has the budget as its
+/// limit (MU-46 rule 8), and the first command over it ends the run.
+pub fn run_coverage(
+    root: &Path,
+    files: &[PathBuf],
+    limit: MemoryLimit,
+) -> Result<(), CoverageStop> {
     let root = resolve(root);
     let languages: BTreeSet<Language> = files.iter().filter_map(|file| language_of(file)).collect();
     for language in COVER_ORDER
         .into_iter()
         .filter(|language| languages.contains(language))
     {
-        cover_language(language, &root, files);
+        cover_language(language, &root, files, limit)?;
     }
-    0
+    Ok(())
 }
 
 /// Finds an executable named `name` on the PATH, as `shutil.which` does.
@@ -211,21 +223,23 @@ fn process_for(command: &Command) -> Process {
     }
 }
 
-fn exit_code(status: ExitStatus) -> i32 {
-    status
-        .code()
-        .or_else(|| status.signal().map(|signal| -signal))
-        .expect("a unix exit status has a code or a signal")
+/// The exit code that `run_shell` reports: the code, or the negative signal that ended the run.
+fn session_code(run: SessionRun) -> i32 {
+    run.signal.map_or(run.code, |signal| -signal)
 }
 
-/// Echoes `+ (cwd) command` to stderr, runs it with inherited stdio, returns its status.
-fn run_shell(command: &Command, cwd: &Path) -> i32 {
+/// Echoes `+ (cwd) command` to stderr, runs it with inherited output in its own session with no
+/// standard input and the budget as its limit (MU-46 rule 8), returns its status. A run that the
+/// memory limit killed is an error.
+fn run_shell(command: &Command, cwd: &Path, limit: MemoryLimit) -> Result<i32, CoverageStop> {
     warn(&format!("+ ({}) {}", cwd.display(), show(command)));
-    match process_for(command).current_dir(cwd).status() {
-        Ok(status) => exit_code(status),
+    let pool = limit.pool();
+    match run_session(process_for(command).current_dir(cwd), pool.share(0)) {
+        Ok(run) if run.memory_killed => Err(CoverageStop::OverMemory),
+        Ok(run) => Ok(session_code(run)),
         Err(error) => {
             warn(&format!("Coverage command failed to start: {error}"));
-            127
+            Ok(127)
         }
     }
 }
@@ -299,13 +313,20 @@ fn scored_exit(language: &str, module: &Path) -> Failure {
 }
 
 /// Runs each module's plan from inside that module; with no modules, prints `none` instead.
-fn cover_modules(root: &Path, modules: Vec<PathBuf>, none: &str, plan: fn(&Path) -> Vec<Step>) {
+fn cover_modules(
+    root: &Path,
+    modules: Vec<PathBuf>,
+    none: &str,
+    plan: fn(&Path) -> Vec<Step>,
+    limit: MemoryLimit,
+) -> Result<(), CoverageStop> {
     if modules.is_empty() {
-        execute(&[Step::Notice(none.to_owned())], root);
+        execute(&[Step::Notice(none.to_owned())], root, limit)?;
     }
     for module in &modules {
-        execute(&plan(module), module);
+        execute(&plan(module), module, limit)?;
     }
+    Ok(())
 }
 
 /// One language whose modules are the directories that hold a `marker` file.
@@ -331,9 +352,14 @@ const GO: Marked = Marked {
 };
 
 /// Covers the modules that contain `files` with the language's extension and marker file.
-fn cover_marked(root: &Path, files: &[PathBuf], marked: &Marked) {
+fn cover_marked(
+    root: &Path,
+    files: &[PathBuf],
+    marked: &Marked,
+    limit: MemoryLimit,
+) -> Result<(), CoverageStop> {
     let modules = modules_with(files, marked.extension, marked.marker, root);
-    cover_modules(root, modules, marked.none, marked.plan);
+    cover_modules(root, modules, marked.none, marked.plan, limit)
 }
 
 /// `target/coverage/<language>/lcov.info`, or a slug of the module path below the root.
@@ -367,14 +393,19 @@ fn modules_with(files: &[PathBuf], extension: &str, marker: &str, root: &Path) -
     modules.into_iter().collect()
 }
 
-fn cover_language(language: Language, root: &Path, files: &[PathBuf]) {
+fn cover_language(
+    language: Language,
+    root: &Path,
+    files: &[PathBuf],
+    limit: MemoryLimit,
+) -> Result<(), CoverageStop> {
     match language {
-        Language::Clojure => cover_clojure(root),
-        Language::Java | Language::Go => cover_marked(root, files, marked_for(language)),
-        Language::TypeScript => cover_typescript(root, files),
-        Language::Python => cover_python(root, files),
-        Language::Rust => cover_rust(root, files),
-        Language::CSharp => cover_csharp(root, files),
+        Language::Clojure => cover_clojure(root, limit),
+        Language::Java | Language::Go => cover_marked(root, files, marked_for(language), limit),
+        Language::TypeScript => cover_typescript(root, files, limit),
+        Language::Python => cover_python(root, files, limit),
+        Language::Rust => cover_rust(root, files, limit),
+        Language::CSharp => cover_csharp(root, files, limit),
     }
 }
 
@@ -458,8 +489,8 @@ fn clojure_plan(root: &Path) -> Vec<Step> {
     ]
 }
 
-fn cover_clojure(root: &Path) {
-    execute(&clojure_plan(root), root);
+fn cover_clojure(root: &Path, limit: MemoryLimit) -> Result<(), CoverageStop> {
+    execute(&clojure_plan(root), root, limit).map(drop)
 }
 
 // Java
@@ -728,21 +759,31 @@ fn typescript_plan(
     steps
 }
 
-fn cover_typescript_package(root: &Path, files: &[PathBuf], package: &Path) {
+fn cover_typescript_package(
+    root: &Path,
+    files: &[PathBuf],
+    package: &Path,
+    limit: MemoryLimit,
+) -> Result<(), CoverageStop> {
     let report = coverage_report(root, package, Language::TypeScript);
     let command = typescript_command(package, files, report_dir(&report));
-    execute(&typescript_plan(package, &report, command), package);
+    execute(&typescript_plan(package, &report, command), package, limit).map(drop)
 }
 
-fn cover_typescript(root: &Path, files: &[PathBuf]) {
+fn cover_typescript(
+    root: &Path,
+    files: &[PathBuf],
+    limit: MemoryLimit,
+) -> Result<(), CoverageStop> {
     let packages = typescript_packages(root, files);
     if packages.is_empty() {
         warn("No package.json; skipping TypeScript coverage.");
-        return;
+        return Ok(());
     }
     for package in packages {
-        cover_typescript_package(root, files, &package);
+        cover_typescript_package(root, files, &package, limit)?;
     }
+    Ok(())
 }
 
 // Python
@@ -953,25 +994,33 @@ fn python_record_plan(package: &Path, code: i32, data_exists: bool, lcov: Comman
     ]
 }
 
-fn cover_python_package(root: &Path, files: &[PathBuf], package: &Path) {
+fn cover_python_package(
+    root: &Path,
+    files: &[PathBuf],
+    package: &Path,
+    limit: MemoryLimit,
+) -> Result<(), CoverageStop> {
     let report = coverage_report(root, package, Language::Python);
     let py = python_executable(package);
     let data = report_dir(&report).join(".coverage");
     let source = python_sources(package, files);
     let (_, lcov) = python_coverage_commands(&py, PythonKind::Unittest, &data, &report, &source);
     let plan = python_run_plan(&py, package, uses_pytest(package), &data, &report, &source);
-    if let Some(code) = execute(&plan, package) {
+    if let Some(code) = execute(&plan, package, limit)? {
         execute(
             &python_record_plan(package, code, data.exists(), Command::Argv(lcov)),
             package,
-        );
+            limit,
+        )?;
     }
+    Ok(())
 }
 
-fn cover_python(root: &Path, files: &[PathBuf]) {
+fn cover_python(root: &Path, files: &[PathBuf], limit: MemoryLimit) -> Result<(), CoverageStop> {
     for package in python_roots(root, files) {
-        cover_python_package(root, files, &package);
+        cover_python_package(root, files, &package, limit)?;
     }
+    Ok(())
 }
 
 // Rust
@@ -1034,60 +1083,88 @@ fn rust_install_plan(has_rustup: bool) -> Vec<Step> {
 }
 
 /// Interprets a plan in order. Returns the last Run's status, or None when a Require stopped it.
-fn execute(steps: &[Step], cwd: &Path) -> Option<i32> {
+/// A command over the memory budget is an error and stops the plan.
+fn execute(steps: &[Step], cwd: &Path, limit: MemoryLimit) -> Result<Option<i32>, CoverageStop> {
     let mut last = 0;
-    run_steps(steps, cwd, &mut last).then_some(last)
+    Ok(run_steps(steps, cwd, &mut last, limit)?.then_some(last))
 }
 
-fn run_steps(steps: &[Step], cwd: &Path, last: &mut i32) -> bool {
-    steps.iter().all(|step| run_step(step, cwd, last))
+fn run_steps(
+    steps: &[Step],
+    cwd: &Path,
+    last: &mut i32,
+    limit: MemoryLimit,
+) -> Result<bool, CoverageStop> {
+    for step in steps {
+        if !run_step(step, cwd, last, limit)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Runs one step; false stops the plan.
-fn run_step(step: &Step, cwd: &Path, last: &mut i32) -> bool {
+fn run_step(
+    step: &Step,
+    cwd: &Path,
+    last: &mut i32,
+    limit: MemoryLimit,
+) -> Result<bool, CoverageStop> {
     match step {
         Step::Notice(text) => {
             warn(text);
-            true
         }
         Step::Run { command, failure } => {
-            *last = run_reported(command, cwd, failure.as_ref());
-            true
+            *last = run_reported(command, cwd, failure.as_ref(), limit)?;
         }
-        Step::Disk(disk) => {
-            run_disk(disk);
-            true
-        }
-        Step::Require { check, message } => require(check, message, cwd, *last),
+        Step::Disk(disk) => run_disk(disk),
+        Step::Require { check, message } => return require(check, message, cwd, *last, limit),
         Step::Branch {
             check,
             then,
             otherwise,
-        } => {
-            let branch = if holds(check, cwd, *last) {
-                then
-            } else {
-                otherwise
-            };
-            run_steps(branch, cwd, last)
-        }
+        } => return run_branch(check, then, otherwise, cwd, last, limit),
     }
+    Ok(true)
 }
 
-fn require(check: &Check, message: &str, cwd: &Path, last: i32) -> bool {
-    if holds(check, cwd, last) {
-        return true;
+/// Runs the then-steps when the check holds, the otherwise-steps when not.
+fn run_branch(
+    check: &Check,
+    then: &[Step],
+    otherwise: &[Step],
+    cwd: &Path,
+    last: &mut i32,
+    limit: MemoryLimit,
+) -> Result<bool, CoverageStop> {
+    let branch = if holds(check, cwd, *last, limit)? {
+        then
+    } else {
+        otherwise
+    };
+    run_steps(branch, cwd, last, limit)
+}
+
+fn require(
+    check: &Check,
+    message: &str,
+    cwd: &Path,
+    last: i32,
+    limit: MemoryLimit,
+) -> Result<bool, CoverageStop> {
+    if holds(check, cwd, last, limit)? {
+        return Ok(true);
     }
     warn(message);
-    false
+    Ok(false)
 }
 
-fn holds(check: &Check, cwd: &Path, last: i32) -> bool {
-    match check {
-        Check::Command(command) => run_shell(command, cwd) == 0,
+fn holds(check: &Check, cwd: &Path, last: i32, limit: MemoryLimit) -> Result<bool, CoverageStop> {
+    Ok(match check {
+        Check::Command(command) => run_shell(command, cwd, limit)? == 0,
         Check::Installed(dir) => last == 0 && dir.is_dir(),
         Check::LastRunOk => last == 0,
-    }
+    })
 }
 
 /// The warning for a planned command that exits nonzero; none on success or without failure text.
@@ -1098,12 +1175,17 @@ fn failure_text(failure: Option<&Failure>, code: i32) -> Option<String> {
 }
 
 /// Runs a planned command, printing its failure text when it exits nonzero.
-fn run_reported(command: &Command, cwd: &Path, failure: Option<&Failure>) -> i32 {
-    let code = run_shell(command, cwd);
+fn run_reported(
+    command: &Command,
+    cwd: &Path,
+    failure: Option<&Failure>,
+    limit: MemoryLimit,
+) -> Result<i32, CoverageStop> {
+    let code = run_shell(command, cwd, limit)?;
     if let Some(text) = failure_text(failure, code) {
         warn(&text);
     }
-    code
+    Ok(code)
 }
 
 fn run_disk(disk: &Disk) {
@@ -1122,21 +1204,23 @@ fn llvm_cov_after_install(install: Option<i32>, found: bool) -> Option<RustTool>
     (install == Some(0) && found).then_some(RustTool::LlvmCov)
 }
 
-fn install_llvm_cov() -> Option<RustTool> {
+fn install_llvm_cov(limit: MemoryLimit) -> Result<Option<RustTool>, CoverageStop> {
     let plan = rust_install_plan(which("rustup").is_some());
     let cwd = env::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    if let Some(tool) =
-        llvm_cov_after_install(execute(&plan, &cwd), which("cargo-llvm-cov").is_some())
-    {
-        return Some(tool);
+    let installed = execute(&plan, &cwd, limit)?;
+    if let Some(tool) = llvm_cov_after_install(installed, which("cargo-llvm-cov").is_some()) {
+        return Ok(Some(tool));
     }
     warn("Rust coverage will score 0%.");
-    None
+    Ok(None)
 }
 
-fn rust_kind() -> Option<RustTool> {
+fn rust_kind(limit: MemoryLimit) -> Result<Option<RustTool>, CoverageStop> {
     let path_var = env::var_os("PATH").unwrap_or_default();
-    installed_rust_tool(&path_var).or_else(install_llvm_cov)
+    match installed_rust_tool(&path_var) {
+        Some(tool) => Ok(Some(tool)),
+        None => install_llvm_cov(limit),
+    }
 }
 
 fn rust_module_plan(root: &Path, module: &Path, tool: RustTool) -> Vec<Step> {
@@ -1150,22 +1234,28 @@ fn rust_module_plan(root: &Path, module: &Path, tool: RustTool) -> Vec<Step> {
     ]
 }
 
-fn cover_rust_module(root: &Path, module: &Path, tool: RustTool) {
-    execute(&rust_module_plan(root, module, tool), module);
+fn cover_rust_module(
+    root: &Path,
+    module: &Path,
+    tool: RustTool,
+    limit: MemoryLimit,
+) -> Result<(), CoverageStop> {
+    execute(&rust_module_plan(root, module, tool), module, limit).map(drop)
 }
 
-fn cover_rust(root: &Path, files: &[PathBuf]) {
+fn cover_rust(root: &Path, files: &[PathBuf], limit: MemoryLimit) -> Result<(), CoverageStop> {
     let modules = rust_modules(root, files);
     if modules.is_empty() {
         warn("No Cargo.toml; skipping Rust coverage.");
-        return;
+        return Ok(());
     }
-    let Some(tool) = rust_kind() else {
-        return;
+    let Some(tool) = rust_kind(limit)? else {
+        return Ok(());
     };
     for module in modules {
-        cover_rust_module(root, &module, tool);
+        cover_rust_module(root, &module, tool, limit)?;
     }
+    Ok(())
 }
 
 // C#
@@ -1185,27 +1275,37 @@ const ABOVE_MIRROR: &str = "above";
 /// report of each test project into one `lcov.info` (MU-45). A test project without the
 /// collector gets it for one short window: the files are copied to a snapshot, restored from
 /// a drop guard, and recovered by the next run after a kill (MU-45).
-fn cover_csharp(root: &Path, files: &[PathBuf]) {
-    cover_csharp_with(root, files, &mut run_shell, &mut warn, &mut live_process);
+fn cover_csharp(root: &Path, files: &[PathBuf], limit: MemoryLimit) -> Result<(), CoverageStop> {
+    cover_csharp_with(
+        root,
+        files,
+        &mut |command, dir| run_shell(command, dir, limit),
+        &mut warn,
+        &mut live_process,
+    )
 }
+
+/// What a C# command runner gives: the exit code, or the stop of a memory kill.
+type Exec<'a> = dyn FnMut(&Command, &Path) -> Result<i32, CoverageStop> + 'a;
 
 fn cover_csharp_with(
     root: &Path,
     files: &[PathBuf],
-    exec: &mut dyn FnMut(&Command, &Path) -> i32,
+    exec: &mut Exec<'_>,
     notify: &mut dyn FnMut(&str),
     check: &mut dyn FnMut(i32) -> bool,
-) {
+) -> Result<(), CoverageStop> {
     let root = resolve(root);
     clean_csharp_reports(&root);
     let units = solution_units(&root, files);
     if units.is_empty() {
         notify("No .sln or .slnx; skipping C# coverage.");
-        return;
+        return Ok(());
     }
     for unit in &units {
-        cover_unit_with(&root, unit, exec, notify, check);
+        cover_unit_with(&root, unit, exec, notify, check)?;
     }
+    Ok(())
 }
 
 /// Recover the snapshot folder of a killed mutator run at the start of every run (MU-45).
@@ -1269,13 +1369,13 @@ fn is_solution(path: &Path) -> bool {
 fn cover_unit_with(
     root: &Path,
     unit: &Path,
-    exec: &mut dyn FnMut(&Command, &Path) -> i32,
+    exec: &mut Exec<'_>,
     notify: &mut dyn FnMut(&str),
     check: &mut dyn FnMut(i32) -> bool,
-) {
+) -> Result<(), CoverageStop> {
     let report = coverage_report(root, unit, Language::CSharp);
     let Some(report_dir) = report.parent().map(Path::to_path_buf) else {
-        return;
+        return Ok(());
     };
     let solutions = solutions_in(unit);
     let [solution] = solutions.as_slice() else {
@@ -1283,14 +1383,14 @@ fn cover_unit_with(
             "More than one .sln or .slnx in {}. Skipping C# coverage there.",
             unit.display()
         ));
-        return;
+        return Ok(());
     };
     if let Err(error) = fs::create_dir_all(&report_dir) {
         notify(&format!(
             "Could not prepare {}: {error}",
             report_dir.display()
         ));
-        return;
+        return Ok(());
     }
     run_unit(
         UnitRun {
@@ -1303,7 +1403,7 @@ fn cover_unit_with(
         exec,
         notify,
         check,
-    );
+    )
 }
 
 /// One solution of one unit, with the report paths of the run.
@@ -1318,14 +1418,15 @@ struct UnitRun<'a> {
 /// Install the collector when the unit needs it, run `dotnet test`, and merge the reports.
 fn run_unit(
     run: UnitRun<'_>,
-    exec: &mut dyn FnMut(&Command, &Path) -> i32,
+    exec: &mut Exec<'_>,
     notify: &mut dyn FnMut(&str),
     check: &mut dyn FnMut(i32) -> bool,
-) {
+) -> Result<(), CoverageStop> {
     let raw = run.report_dir.join("raw");
-    let installed = match install_collector(run.root, run.unit, run.solution, exec, notify, check) {
+    let installed = match install_collector(run.root, run.unit, run.solution, exec, notify, check)?
+    {
         Install::None => false,
-        Install::Skipped => return,
+        Install::Skipped => return Ok(()),
         Install::Ready(mut guard) => {
             guard.restore();
             true
@@ -1334,7 +1435,7 @@ fn run_unit(
     let code = exec(
         &dotnet_test_command(run.solution, &raw, installed),
         run.unit,
-    );
+    )?;
     if let Some(message) = failure_text(Some(&scored_exit("C#", run.unit)), code) {
         notify(&message);
     }
@@ -1348,6 +1449,7 @@ fn run_unit(
         write_merged(&reports, run.report);
     }
     clean_dir(&raw);
+    Ok(())
 }
 
 fn dotnet_test_command(solution: &Path, raw: &Path, no_restore: bool) -> Command {
@@ -1519,61 +1621,101 @@ fn install_collector(
     root: &Path,
     unit: &Path,
     solution: &Path,
-    exec: &mut dyn FnMut(&Command, &Path) -> i32,
+    exec: &mut Exec<'_>,
     notify: &mut dyn FnMut(&str),
     check: &mut dyn FnMut(i32) -> bool,
-) -> Install {
+) -> Result<Install, CoverageStop> {
     let projects = projects_without_collector(root, unit);
     if projects.is_empty() {
-        return Install::None;
+        return Ok(Install::None);
     }
-    if let Some((project, path)) = linked_change(root, &projects) {
-        notify(&install_warning(
-            &project,
-            &format!("{} is a symbolic link", path.display()),
-        ));
-        return Install::Skipped;
-    }
-    if !claim_install(root, unit, notify, check) {
-        return Install::Skipped;
-    }
-    let files = match snapshot_files(root, &projects) {
-        Ok(files) => files,
-        // A file that exists but cannot be read is not absent: the guard would delete it.
-        Err((path, error)) => {
-            notify(&snapshot_read_warning(&path, &error));
-            delete_snapshot(root);
-            return Install::Skipped;
-        }
+    let Some(files) = snapshot_for_install(root, unit, &projects, notify, check) else {
+        return Ok(Install::Skipped);
     };
     let mut guard = Guard {
         root: root.to_path_buf(),
         files: Some(files),
     };
     write_before(&guard);
-    for project in &projects {
+    if !add_collectors(&mut guard, &projects, unit, exec, notify)?
+        || !restore_packages(&mut guard, solution, unit, exec, notify)?
+    {
+        return Ok(Install::Skipped);
+    }
+    Ok(Install::Ready(guard))
+}
+
+/// Checks that the install may go on, claims the snapshot folder, and snapshots the project
+/// files. None means that the unit is skipped with a warning.
+fn snapshot_for_install(
+    root: &Path,
+    unit: &Path,
+    projects: &[PathBuf],
+    notify: &mut dyn FnMut(&str),
+    check: &mut dyn FnMut(i32) -> bool,
+) -> Option<Vec<SnapshotFile>> {
+    if let Some((project, path)) = linked_change(root, projects) {
+        notify(&install_warning(
+            &project,
+            &format!("{} is a symbolic link", path.display()),
+        ));
+        return None;
+    }
+    if !claim_install(root, unit, notify, check) {
+        return None;
+    }
+    match snapshot_files(root, projects) {
+        Ok(files) => Some(files),
+        // A file that exists but cannot be read is not absent: the guard would delete it.
+        Err((path, error)) => {
+            notify(&snapshot_read_warning(&path, &error));
+            delete_snapshot(root);
+            None
+        }
+    }
+}
+
+/// Adds the collector to each project. False after a failed add, with the files put back.
+fn add_collectors(
+    guard: &mut Guard,
+    projects: &[PathBuf],
+    unit: &Path,
+    exec: &mut Exec<'_>,
+    notify: &mut dyn FnMut(&str),
+) -> Result<bool, CoverageStop> {
+    for project in projects {
         notify(&install_notice(project));
-        let code = exec(&add_command(project), unit);
+        let code = exec(&add_command(project), unit)?;
         if code != 0 {
-            write_after(&guard);
+            write_after(guard);
             notify(&install_warning(
                 project,
                 &format!("dotnet add package exit {code}"),
             ));
             guard.restore();
-            return Install::Skipped;
+            return Ok(false);
         }
     }
-    write_after(&guard);
-    let code = exec(&restore_command(solution), unit);
+    write_after(guard);
+    Ok(true)
+}
+
+/// Restores the packages of the solution. False after a failed restore, with the files put back.
+fn restore_packages(
+    guard: &mut Guard,
+    solution: &Path,
+    unit: &Path,
+    exec: &mut Exec<'_>,
+    notify: &mut dyn FnMut(&str),
+) -> Result<bool, CoverageStop> {
+    let code = exec(&restore_command(solution), unit)?;
     if code != 0 {
         guard.restore();
         if let Some(message) = failure_text(Some(&scored_exit("C#", unit)), code) {
             notify(&message);
         }
-        return Install::Skipped;
     }
-    Install::Ready(guard)
+    Ok(code == 0)
 }
 
 /// Claims the own snapshot folder and then checks the crapper folder. `false` means that the
@@ -2377,8 +2519,14 @@ fn attempt(what: &str, result: io::Result<()>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::MemoryBudget;
     use crate::model::LineSet;
     use tempfile::tempdir;
+
+    /// A limit that no test command reaches: the budget is the whole address space.
+    fn roomy() -> MemoryLimit {
+        MemoryLimit::system(MemoryBudget::fixed(u64::MAX, u64::MAX))
+    }
 
     fn write(root: &Path, relative: &str, text: &str) -> PathBuf {
         let path = root.join(relative);
@@ -2773,11 +2921,20 @@ mod tests {
         // argument vector never runs a second command.
         let tmp = tempdir().expect("tempdir");
         let root = tmp.path();
-        assert_eq!(run_shell(&Command::Shell("exit 3".to_owned()), root), 3);
-        assert_eq!(run_shell(&argv(&["mu-no-such-program-xyz"]), root), 127);
+        assert_eq!(
+            run_shell(&Command::Shell("exit 3".to_owned()), root, roomy()),
+            Ok(3)
+        );
+        assert_eq!(
+            run_shell(&argv(&["mu-no-such-program-xyz"]), root, roomy()),
+            Ok(127)
+        );
         let marker = root.join("pwned");
         let marker_arg = format!("a;touch {}", marker.display());
-        assert_eq!(run_shell(&argv(&["true", marker_arg.as_str()]), root), 0);
+        assert_eq!(
+            run_shell(&argv(&["true", marker_arg.as_str()]), root, roomy()),
+            Ok(0)
+        );
         assert!(!marker.exists());
     }
 
@@ -3040,7 +3197,7 @@ mod tests {
             run(Command::Shell("exit 3".to_owned())),
             run(Command::Shell("exit 5".to_owned())),
         ];
-        assert_eq!(execute(&steps, Path::new(".")), Some(5));
+        assert_eq!(execute(&steps, Path::new("."), roomy()), Ok(Some(5)));
     }
 
     // MU-10: a failed Require stops the plan and execute returns None.
@@ -3053,7 +3210,7 @@ mod tests {
             },
             Step::Notice("never printed".to_owned()),
         ];
-        assert_eq!(execute(&steps, Path::new(".")), None);
+        assert_eq!(execute(&steps, Path::new("."), roomy()), Ok(None));
     }
 
     // MU-10: a Branch runs the then-steps when its check holds and the otherwise-steps when not.
@@ -3066,8 +3223,14 @@ mod tests {
                 otherwise: vec![run(Command::Shell("exit 6".to_owned()))],
             }]
         };
-        assert_eq!(execute(&branch("exit 0"), Path::new(".")), Some(5));
-        assert_eq!(execute(&branch("exit 1"), Path::new(".")), Some(6));
+        assert_eq!(
+            execute(&branch("exit 0"), Path::new("."), roomy()),
+            Ok(Some(5))
+        );
+        assert_eq!(
+            execute(&branch("exit 1"), Path::new("."), roomy()),
+            Ok(Some(6))
+        );
     }
 
     // MU-10: Installed holds only when the last run succeeded and the directory exists.
@@ -3076,9 +3239,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let present = Check::Installed(dir.path().to_path_buf());
         let absent = Check::Installed(dir.path().join("missing"));
-        assert!(holds(&present, dir.path(), 0));
-        assert!(!holds(&present, dir.path(), 2));
-        assert!(!holds(&absent, dir.path(), 0));
+        assert!(holds(&present, dir.path(), 0, roomy()).unwrap());
+        assert!(!holds(&present, dir.path(), 2, roomy()).unwrap());
+        assert!(!holds(&absent, dir.path(), 0, roomy()).unwrap());
     }
 
     // MU-10: a Require over Installed aborts when the last run failed, even with the directory present.
@@ -3092,7 +3255,7 @@ mod tests {
                 message: "missing".to_owned(),
             },
         ];
-        assert_eq!(execute(&steps, dir.path()), None);
+        assert_eq!(execute(&steps, dir.path(), roomy()), Ok(None));
     }
 
     // MU-10: Disk::Remove deletes the file; Disk::Reset keeps the directory but drops the report.
@@ -3107,7 +3270,7 @@ mod tests {
             Step::Disk(Disk::Remove(data.clone())),
             Step::Disk(Disk::Reset(report.clone())),
         ];
-        assert_eq!(execute(&steps, dir.path()), Some(0));
+        assert_eq!(execute(&steps, dir.path(), roomy()), Ok(Some(0)));
         assert!(!data.exists());
         assert!(!report.exists());
         assert!(dir.path().is_dir());
@@ -3118,7 +3281,7 @@ mod tests {
     fn mu_10_disk_prepare_creates_report_directory() {
         let dir = tempdir().unwrap();
         let report = dir.path().join("target/lcov.info");
-        execute(&[Step::Disk(Disk::Prepare(report))], dir.path());
+        execute(&[Step::Disk(Disk::Prepare(report))], dir.path(), roomy()).unwrap();
         assert!(dir.path().join("target").is_dir());
     }
 
@@ -3134,7 +3297,7 @@ mod tests {
             (kept.clone(), Some(b"original".to_vec())),
             (added.clone(), None),
         ];
-        execute(&[Step::Disk(Disk::Restore(snapshot))], dir.path());
+        execute(&[Step::Disk(Disk::Restore(snapshot))], dir.path(), roomy()).unwrap();
         assert_eq!(fs::read(&kept).unwrap(), b"original");
         assert!(!added.exists());
     }
@@ -3256,7 +3419,14 @@ mod tests {
         }
         let dir = tempdir().unwrap();
         let (a, b) = (dir.path().join("a"), dir.path().join("b"));
-        cover_modules(dir.path(), vec![a.clone(), b.clone()], "none", prepare_out);
+        cover_modules(
+            dir.path(),
+            vec![a.clone(), b.clone()],
+            "none",
+            prepare_out,
+            roomy(),
+        )
+        .unwrap();
         assert!(a.join("out").is_dir());
         assert!(b.join("out").is_dir());
     }
@@ -3268,17 +3438,17 @@ mod tests {
             panic!("no module should be planned")
         }
         let dir = tempdir().unwrap();
-        cover_modules(dir.path(), Vec::new(), "none", never);
+        cover_modules(dir.path(), Vec::new(), "none", never, roomy()).unwrap();
     }
 
     // MU-10: the Clojure, Java, Go, and Rust entry points skip when their markers are absent.
     #[test]
     fn mu_10_entry_points_skip_without_markers() {
         let dir = tempdir().unwrap();
-        cover_clojure(dir.path());
-        cover_language(Language::Java, dir.path(), &[]);
-        cover_language(Language::Go, dir.path(), &[]);
-        cover_rust(dir.path(), &[]);
+        cover_clojure(dir.path(), roomy()).unwrap();
+        cover_language(Language::Java, dir.path(), &[], roomy()).unwrap();
+        cover_language(Language::Go, dir.path(), &[], roomy()).unwrap();
+        cover_rust(dir.path(), &[], roomy()).unwrap();
         assert!(!dir.path().join("target").exists());
     }
 
@@ -3296,7 +3466,7 @@ mod tests {
             Step::Disk(Disk::Clean(cleaned.clone())),
             Step::Disk(Disk::Clojure(dir.path().to_path_buf())),
         ];
-        execute(&steps, dir.path());
+        execute(&steps, dir.path(), roomy()).unwrap();
         assert!(!cleaned.join("index.html").exists());
         assert!(!lcov.exists());
     }
@@ -3313,7 +3483,7 @@ mod tests {
             Language::Python,
             Language::Rust,
         ] {
-            cover_language(language, dir.path(), &[]);
+            cover_language(language, dir.path(), &[], roomy()).unwrap();
         }
         assert!(!dir.path().join("target").exists());
     }
@@ -3337,9 +3507,15 @@ mod tests {
             Language::Rust,
             Language::CSharp,
         ] {
-            cover_language(language, dir.path(), &[]);
+            cover_language(language, dir.path(), &[], roomy()).unwrap();
         }
-        cover_language(Language::CSharp, dir.path(), std::slice::from_ref(&file));
+        cover_language(
+            Language::CSharp,
+            dir.path(),
+            std::slice::from_ref(&file),
+            roomy(),
+        )
+        .unwrap();
         assert_eq!(fs::read(&file).unwrap(), before, "a tool changed the file");
         assert!(!dir.path().join("target").exists(), "a tool made a target");
     }
@@ -3356,7 +3532,7 @@ mod tests {
         fs::create_dir_all(dir.path().join("src")).unwrap();
         let file = dir.path().join("src/index.ts");
         fs::write(&file, b"export {};").unwrap();
-        cover_typescript(dir.path(), &[file]);
+        cover_typescript(dir.path(), &[file], roomy()).unwrap();
         assert!(!dir.path().join("target").exists());
     }
 
@@ -3365,7 +3541,7 @@ mod tests {
     fn mu_11_cover_typescript_package_reports_bad_package_json() {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("package.json"), b"[1]").unwrap();
-        cover_typescript_package(dir.path(), &[], dir.path());
+        cover_typescript_package(dir.path(), &[], dir.path(), roomy()).unwrap();
         assert!(!dir.path().join("target").exists());
     }
 
@@ -3373,7 +3549,7 @@ mod tests {
     #[test]
     fn mu_11_cover_typescript_without_files_warns_and_returns() {
         let dir = tempdir().unwrap();
-        cover_typescript(dir.path(), &[]);
+        cover_typescript(dir.path(), &[], roomy()).unwrap();
         assert!(!dir.path().join("target").exists());
     }
 
@@ -3382,8 +3558,12 @@ mod tests {
     fn mu_12_signal_exit_is_negative_signal_number() {
         let tmp = tempdir().expect("tempdir");
         assert_eq!(
-            run_shell(&Command::Shell("kill -9 $$".to_owned()), tmp.path()),
-            -9
+            run_shell(
+                &Command::Shell("kill -9 $$".to_owned()),
+                tmp.path(),
+                roomy()
+            ),
+            Ok(-9)
         );
     }
 
@@ -3448,16 +3628,16 @@ mod tests {
     #[test]
     fn mu_12_require_passes_only_when_check_holds() {
         let dir = tempdir().expect("tempdir");
-        assert!(require(&Check::LastRunOk, "unused", dir.path(), 0));
-        assert!(!require(&Check::LastRunOk, "unused", dir.path(), 1));
+        assert!(require(&Check::LastRunOk, "unused", dir.path(), 0, roomy()).unwrap());
+        assert!(!require(&Check::LastRunOk, "unused", dir.path(), 1, roomy()).unwrap());
     }
 
     // MU-12: LastRunOk holds only for a zero exit status.
     #[test]
     fn mu_12_last_run_ok_holds_only_for_zero() {
         let dir = tempdir().expect("tempdir");
-        assert!(holds(&Check::LastRunOk, dir.path(), 0));
-        assert!(!holds(&Check::LastRunOk, dir.path(), 1));
+        assert!(holds(&Check::LastRunOk, dir.path(), 0, roomy()).unwrap());
+        assert!(!holds(&Check::LastRunOk, dir.path(), 1, roomy()).unwrap());
     }
 
     // C# coverage (MU-45)
@@ -3503,10 +3683,11 @@ mod tests {
         cover_csharp_with(
             root,
             files,
-            exec,
+            &mut |command, dir| Ok(exec(command, dir)),
             &mut |message| warnings.push(message.to_string()),
             check,
-        );
+        )
+        .unwrap();
         warnings
     }
 
@@ -5948,5 +6129,107 @@ mod tests {
         assert_eq!(fs::read_to_string(&below).unwrap(), "original");
         assert_eq!(fs::read_to_string(&above).unwrap(), "original");
         assert!(!own_restore(&root).exists());
+    }
+
+    /// A command that holds `megabytes` of touched memory for a while.
+    fn holding(megabytes: u64) -> Command {
+        Command::Shell(format!(
+            "python3 -c \"import time; b = bytearray({megabytes} * 1024 * 1024); b[::4096] = b'x' * len(b[::4096]); time.sleep(30)\""
+        ))
+    }
+
+    fn small() -> MemoryLimit {
+        MemoryLimit::system(MemoryBudget::fixed(u64::MAX, 32 * 1024 * 1024))
+    }
+
+    // AC-44 case 10 (MU-46 rule 8): a command, a probe and an install that go over the budget stop
+    // the plan with the memory error, and no later step runs.
+    #[test]
+    fn mu_46_a_probe_and_an_install_over_the_budget_stop_the_plan() {
+        let dir = tempdir().unwrap();
+        let marker = dir.path().join("later");
+        let later = Step::Run {
+            command: Command::Shell(format!("touch '{}'", marker.display())),
+            failure: None,
+        };
+        let probe = Step::Branch {
+            check: Check::Command(holding(200)),
+            then: Vec::new(),
+            otherwise: Vec::new(),
+        };
+        let command = run(holding(200));
+        for step in [probe, command] {
+            let steps = vec![step, later.clone()];
+            assert_eq!(
+                execute(&steps, dir.path(), small()),
+                Err(CoverageStop::OverMemory)
+            );
+            assert!(!marker.exists(), "a step ran after the memory kill");
+        }
+        let required = [Step::Require {
+            check: Check::Command(holding(200)),
+            message: "never".to_owned(),
+        }];
+        assert_eq!(
+            execute(&required, dir.path(), small()),
+            Err(CoverageStop::OverMemory)
+        );
+        assert_eq!(
+            run_reported(&holding(200), dir.path(), None, small()),
+            Err(CoverageStop::OverMemory)
+        );
+    }
+
+    // AC-44 case 10 (MU-46 rule 8): a memory kill in one module ends the run, so the next module
+    // does not run, and a command that fails for another reason does not end it (MU-16).
+    #[test]
+    fn mu_46_a_memory_kill_ends_the_coverage_of_every_module() {
+        fn hold(_: &Path) -> Vec<Step> {
+            vec![
+                run(holding(200)),
+                run(Command::Shell("touch ran".to_owned())),
+            ]
+        }
+        let dir = tempdir().unwrap();
+        let modules = vec![dir.path().join("a"), dir.path().join("b")];
+        for module in &modules {
+            fs::create_dir(module).unwrap();
+        }
+        let result = cover_modules(dir.path(), modules.clone(), "none", hold, small());
+        assert_eq!(result, Err(CoverageStop::OverMemory));
+        assert!(modules.iter().all(|module| !module.join("ran").exists()));
+        fn fail(module: &Path) -> Vec<Step> {
+            vec![
+                run(Command::Shell("exit 3".to_owned())),
+                Step::Disk(Disk::Prepare(module.join("out/lcov.info"))),
+            ]
+        }
+        assert_eq!(
+            cover_modules(dir.path(), modules.clone(), "none", fail, small()),
+            Ok(())
+        );
+        assert!(modules.iter().all(|module| module.join("out").is_dir()));
+    }
+
+    // AC-44 case 10 (MU-46 rule 8): the C# chain passes a memory kill of any of its commands on,
+    // and the guard puts the project files back.
+    #[test]
+    fn mu_46_a_csharp_command_over_the_budget_stops_the_run() {
+        let dir = tempdir().unwrap();
+        write(dir.path(), "App.sln", "");
+        let file = write(dir.path(), "src/Board.cs", "class Board { }\n");
+        let mut calls = 0;
+        let result = cover_csharp_with(
+            dir.path(),
+            &[file],
+            &mut |_, _| {
+                calls += 1;
+                Err(CoverageStop::OverMemory)
+            },
+            &mut |_| {},
+            &mut |_| false,
+        );
+        assert_eq!(result, Err(CoverageStop::OverMemory));
+        assert_eq!(calls, 1, "the run stopped at the first command");
     }
 }

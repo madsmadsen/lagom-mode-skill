@@ -213,6 +213,62 @@ fn execute_in(
     (finish, output)
 }
 
+/// How a command of `run_session` ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionRun {
+    /// The exit code, 128 plus the signal for a run that a signal ended.
+    pub code: i32,
+    /// The signal that ended the run, when the tool did not send it itself.
+    pub signal: Option<i32>,
+    /// The pool killed the run because its own memory went over the budget (MU-46 rule 8).
+    pub memory_killed: bool,
+}
+
+/// Runs `process` with its stdout and stderr as the caller set them, no standard input, and no
+/// controlling terminal, because it starts in its own session (MU-46 rule 8). The session leader
+/// has the process group id of its pid, so the memory read, the kill and the list of rule 7 work
+/// as for `run_limited`. A memory kill is the result, because the command runs alone.
+pub fn run_session(
+    process: &mut process::Command,
+    share: MemoryShare<'_>,
+) -> io::Result<SessionRun> {
+    run_session_in(&GROUPS, process, share)
+}
+
+/// The result of `setsid` from its return value: the pid of the new session, or -1 with the OS
+/// error. It calls only async-signal-safe functions, so `pre_exec` can use it.
+fn setsid_result(rc: libc::pid_t) -> io::Result<()> {
+    if rc == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn run_session_in(
+    slots: &[AtomicI32],
+    process: &mut process::Command,
+    share: MemoryShare<'_>,
+) -> io::Result<SessionRun> {
+    process.stdin(Stdio::null());
+    // SAFETY: `setsid` is async-signal-safe and the closure touches nothing else.
+    unsafe {
+        process.pre_exec(|| setsid_result(libc::setsid()));
+    }
+    let mut child = process.spawn()?;
+    let slot = i32::try_from(child.id())
+        .ok()
+        .and_then(|pgid| take_slot(slots, pgid));
+    share.start();
+    let finish = finish(&mut child, None, share);
+    release(&finish, share);
+    clear_slot(slots, slot);
+    Ok(SessionRun {
+        code: finish.code,
+        signal: finish.signal,
+        memory_killed: finish.memory_killed,
+    })
+}
+
 /// Lists `pgid` in the first free slot. A full slice skips the entry.
 fn take_slot(slots: &[AtomicI32], pgid: i32) -> Option<usize> {
     slots.iter().position(|slot| {
@@ -1749,5 +1805,129 @@ mod tests {
         let worker = run.join("worker-0");
         fs::create_dir(&worker).expect("Python worker dir");
         assert_eq!(worker_home(&worker), Some(worker.clone()));
+    }
+
+    /// Runs `process` with its stdout in a file and a pool that no run reaches, in a session.
+    fn session_output(process: &mut process::Command, dir: &Path) -> (SessionRun, String) {
+        let file = dir.join("out");
+        process.stdout(fs::File::create(&file).expect("create the output file"));
+        let pool = MemoryPool::new(u64::MAX, 1, memory::group_resident_bytes);
+        let run = run_session(process, pool.share(0)).expect("the command starts");
+        (
+            run,
+            fs::read_to_string(&file).expect("read the output file"),
+        )
+    }
+
+    // AC-44 case 11 (MU-46 rule 8): a command under the limit keeps its exit code and its output.
+    #[test]
+    fn mu_46_coverage_command_under_the_budget_keeps_its_status() {
+        let tmp = tempdir().expect("tempdir");
+        let mut ok = process::Command::new("sh");
+        ok.args(["-c", "echo out; exit 0"]);
+        let (run, text) = session_output(&mut ok, tmp.path());
+        assert_eq!((run.code, run.signal, run.memory_killed), (0, None, false));
+        assert_eq!(text, "out\n");
+        let mut failing = process::Command::new("sh");
+        failing.args(["-c", "echo out; exit 3"]);
+        let (run, text) = session_output(&mut failing, tmp.path());
+        assert_eq!((run.code, run.signal, run.memory_killed), (3, None, false));
+        assert_eq!(text, "out\n");
+        let mut killed = process::Command::new("sh");
+        killed.args(["-c", "kill -9 $$"]);
+        let (run, _) = session_output(&mut killed, tmp.path());
+        assert_eq!(run.signal, Some(libc::SIGKILL));
+        assert_eq!(run.code, KILLED_CODE);
+        assert!(!run.memory_killed);
+    }
+
+    // AC-44 case 9 and 10 (MU-46 rule 8): a command whose memory is over the budget is killed, and
+    // the kill is the result. The reader says that the group holds 100 bytes of a budget of 1.
+    #[test]
+    fn mu_46_a_session_command_over_the_budget_is_killed_for_good() {
+        let pool = MemoryPool::new(1, 1, |_| Ok(100));
+        let mut process = process::Command::new("sleep");
+        process.arg("30").stdout(process::Stdio::null());
+        let started = Instant::now();
+        let run = run_session(&mut process, pool.share(0)).expect("the command starts");
+        assert!(run.memory_killed);
+        assert_eq!(run.code, KILLED_CODE);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    // AC-44 case 11 (MU-46 rule 8): the command reads end of file from standard input, also when
+    // the caller offered input.
+    #[test]
+    fn mu_46_coverage_command_reads_end_of_file() {
+        use std::io::Write;
+        let tmp = tempdir().expect("tempdir");
+        let (reader, mut writer) = io::pipe().expect("pipe");
+        writer.write_all(b"data\n").expect("write input");
+        drop(writer);
+        let mut process = process::Command::new("sh");
+        process
+            .args([
+                "-c",
+                "if read line; then echo \"data $line\"; else echo eof; fi",
+            ])
+            .stdin(Stdio::from(reader));
+        let (run, text) = session_output(&mut process, tmp.path());
+        assert_eq!(run.code, 0);
+        assert_eq!(text, "eof\n");
+    }
+
+    // AC-44 case 11 (MU-46 rule 8): the session id and the process group id of the command equal
+    // its pid, so it has no controlling terminal and `kill(-pid)` reaches it.
+    #[test]
+    fn mu_46_coverage_command_runs_in_its_own_session() {
+        let tmp = tempdir().expect("tempdir");
+        let mut process = process::Command::new("python3");
+        process.args([
+            "-c",
+            "import os; print(os.getpid(), os.getsid(0), os.getpgrp())",
+        ]);
+        let (run, text) = session_output(&mut process, tmp.path());
+        assert_eq!(run.code, 0);
+        let ids: Vec<i32> = text
+            .split_whitespace()
+            .map(|word| word.parse().expect("an id"))
+            .collect();
+        assert_eq!(ids.len(), 3, "{text}");
+        assert_eq!(ids[0], ids[1], "the session id is the pid");
+        assert_eq!(ids[0], ids[2], "the process group id is the pid");
+        assert_ne!(ids[0], process::id() as i32);
+    }
+
+    // AC-44 case 12 (MU-46 rule 8): the group of a running command is listed for the signal
+    // handler, and the entry is free again when the command ends.
+    #[test]
+    fn mu_46_a_session_command_is_listed_while_it_runs_and_cleared_after() {
+        let slots = [const { AtomicI32::new(0) }; 4];
+        let pool = MemoryPool::new(u64::MAX, 1, memory::group_resident_bytes);
+        let run = thread::scope(|scope| {
+            let runner = scope.spawn(|| {
+                let mut process = process::Command::new("sleep");
+                process.arg("30").stdout(process::Stdio::null());
+                run_session_in(&slots, &mut process, pool.share(0)).expect("the command starts")
+            });
+            let start = Instant::now();
+            while slots[0].load(Ordering::SeqCst) == 0 {
+                assert!(start.elapsed() < Duration::from_secs(10), "never listed");
+                thread::sleep(Duration::from_millis(5));
+            }
+            kill_groups(&slots);
+            runner.join().expect("the runner ends")
+        });
+        assert_eq!(run.signal, Some(libc::SIGKILL));
+        assert!(slots.iter().all(|slot| slot.load(Ordering::SeqCst) == 0));
+    }
+
+    // MU-46 rule 8: a failed `setsid` is an error, and a pid of any size is a started session.
+    #[test]
+    fn mu_46_setsid_result_is_an_error_only_for_minus_one() {
+        assert!(setsid_result(-1).is_err());
+        assert!(setsid_result(0).is_ok());
+        assert!(setsid_result(1).is_ok());
+        assert!(setsid_result(12345).is_ok());
     }
 }

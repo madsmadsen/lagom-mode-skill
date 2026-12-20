@@ -19,7 +19,7 @@ use crate::fs_util::resolve;
 use crate::memory::{self, MemoryBudget, MemoryPool, MemoryReader};
 use crate::model::{FormResult, Language, LineSet, RunResult};
 use crate::report::{format_results, format_site_log};
-use crate::runner::{Command as RunCommand, CommandResult, CommandRunner};
+use crate::runner::{Command as RunCommand, CommandResult, CommandRunner, SessionRun, run_session};
 
 const COVERAGE_COMMAND_FAILED_CODE: i32 = 4;
 
@@ -736,11 +736,12 @@ fn coverage_only(options: &Options, root: &Path, files: &[PathBuf], read_host: H
         eprintln!("No source files. The coverage command did not run.");
         return 0;
     }
-    if let Err(code) = read_budget(options, read_host) {
-        return code;
-    }
+    let budget = match read_budget(options, read_host) {
+        Ok(budget) => budget,
+        Err(code) => return code,
+    };
     let command = options.coverage_command.as_deref().unwrap_or_default();
-    if run_coverage_only_command(root, command) != 0 {
+    if run_coverage_only_command(root, command, memory::MemoryLimit::system(budget)) != 0 {
         return COVERAGE_COMMAND_FAILED_CODE;
     }
     let languages: BTreeSet<Language> = files.iter().filter_map(|path| language_of(path)).collect();
@@ -750,43 +751,55 @@ fn coverage_only(options: &Options, root: &Path, files: &[PathBuf], read_host: H
     0
 }
 
-/// Why the coverage command failed, or None when it exited 0.
-fn status_failure_reason(status: &std::io::Result<std::process::ExitStatus>) -> Option<String> {
-    use std::os::unix::process::ExitStatusExt;
-    match status {
-        Ok(status) if status.success() => None,
-        Ok(status) => Some(coverage_failure_reason(
-            status.code().unwrap_or_default(),
-            status.signal(),
-            None,
-        )),
-        Err(error) => Some(coverage_failure_reason(
-            i32::default(),
-            None,
-            Some(&error.to_string()),
-        )),
-    }
+/// What a failed `--coverage-only` command prints (MU-36 rule 3, MU-46 rule 8): the reason and no
+/// tail of output, and for a memory kill the message of rule 13. None when the command exited 0.
+fn coverage_only_report(
+    outcome: &std::io::Result<SessionRun>,
+    memory: MemoryBudget,
+) -> Option<String> {
+    let reason = match outcome {
+        // The exit code is unused when a start error is given.
+        Err(error) => coverage_failure_reason(i32::default(), None, Some(&error.to_string())),
+        Ok(run) if run.memory_killed => return Some(memory_stop_report(memory)),
+        Ok(run) if run.code != 0 => coverage_failure_reason(run.code, run.signal, None),
+        Ok(_) => return None,
+    };
+    Some(format!("Coverage command failed: {reason}\n"))
 }
 
-/// Runs the coverage command with inherited stderr and stdout sent to the tool's stderr.
-fn run_coverage_only_command(root: &Path, command: &str) -> i32 {
+/// The text of a coverage command that the memory limit killed and that prints no tail: the
+/// reason of MU-35 and the message of MU-46 rule 13.
+fn memory_stop_report(memory: MemoryBudget) -> String {
+    format!(
+        "Coverage command failed: {}\n{}\n",
+        memory::limit_reason(memory.budget),
+        memory.coverage_message()
+    )
+}
+
+/// Runs the coverage command in its own session with no standard input, the budget as its limit,
+/// inherited stderr and stdout sent to the tool's stderr (MU-46 rule 8).
+fn run_coverage_only_command(root: &Path, command: &str, limit: memory::MemoryLimit) -> i32 {
     use std::os::fd::AsFd;
-    let status = std::io::stderr()
+    let pool = limit.pool();
+    let outcome = std::io::stderr()
         .as_fd()
         .try_clone_to_owned()
         .map(std::fs::File::from)
         .and_then(|stderr| {
-            Command::new("sh")
-                .arg("-c")
-                .arg(command)
-                .current_dir(root)
-                .stdout(std::process::Stdio::from(stderr))
-                .stderr(std::process::Stdio::inherit())
-                .status()
+            run_session(
+                Command::new("sh")
+                    .arg("-c")
+                    .arg(command)
+                    .current_dir(root)
+                    .stdout(std::process::Stdio::from(stderr))
+                    .stderr(std::process::Stdio::inherit()),
+                pool.share(0),
+            )
         });
-    match status_failure_reason(&status) {
-        Some(reason) => {
-            eprintln!("Coverage command failed: {reason}");
+    match coverage_only_report(&outcome, limit.budget) {
+        Some(report) => {
+            eprint!("{report}");
             COVERAGE_COMMAND_FAILED_CODE
         }
         None => 0,
@@ -845,7 +858,13 @@ fn prepare_coverage(
         Some(command) => {
             run_coverage_command(options, root, command, memory, memory::group_resident_bytes)
         }
-        None => cover_run::run_coverage(root, files),
+        None => match cover_run::run_coverage(root, files, memory::MemoryLimit::system(memory)) {
+            Ok(()) => 0,
+            Err(cover_run::CoverageStop::OverMemory) => {
+                eprint!("{}", memory_stop_report(memory));
+                COVERAGE_COMMAND_FAILED_CODE
+            }
+        },
     }
 }
 
@@ -1997,6 +2016,143 @@ mod tests {
         assert_eq!(
             report,
             "Coverage command failed: exited with code 3\nnoise\n"
+        );
+    }
+
+    /// A fake `python` in `root/.venv/bin` that runs `body`, so the Python coverage plan runs it
+    /// for each of its commands. A file `m.py` makes Python a language of the run.
+    fn fake_python(root: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = root.join(".venv/bin");
+        std::fs::create_dir_all(&bin).expect("create bin");
+        let python = bin.join("python");
+        std::fs::write(&python, format!("#!/bin/sh\n{body}\n")).expect("write python");
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
+            .expect("make python executable");
+        let source = root.join("m.py");
+        std::fs::write(&source, "def f(a, b):\n    return a < b\n").expect("write m.py");
+        source
+    }
+
+    /// AC-44 case 9 (MU-46 rule 8): the line of a `--coverage-only` command over the budget has the
+    /// reason of MU-35, no tail, and then the message of rule 13. The exit code is 4.
+    #[test]
+    fn mu_46_coverage_only_over_the_budget_reports_the_line_without_a_tail() {
+        let budget = MemoryBudget::fixed(u64::MAX, 32 * MIB);
+        let killed = Ok(SessionRun {
+            code: 137,
+            signal: None,
+            memory_killed: true,
+        });
+        assert_eq!(
+            coverage_only_report(&killed, budget),
+            Some(format!(
+                "Coverage command failed: memory limit of 32 MiB\n{}\n",
+                budget.coverage_message()
+            ))
+        );
+        let at_cap = MemoryBudget::fixed(32 * MIB, 32 * MIB);
+        assert_eq!(
+            coverage_only_report(&killed, at_cap),
+            Some(format!(
+                "Coverage command failed: memory limit of 32 MiB\n{}\n",
+                at_cap.coverage_message()
+            ))
+        );
+        let dir = tempfile::tempdir().expect("temp dir");
+        let limit = memory::MemoryLimit::system(budget);
+        assert_eq!(
+            run_coverage_only_command(dir.path(), &holding_command(200), limit),
+            COVERAGE_COMMAND_FAILED_CODE
+        );
+    }
+
+    /// MU-36 rule 3 and MU-46 rule 8: a `--coverage-only` command that stays under the limit, or
+    /// that fails for another reason, keeps its reason and exit code and gets no memory text.
+    #[test]
+    fn mu_46_coverage_only_report_keeps_the_other_reasons() {
+        let budget = MemoryBudget::fixed(u64::MAX, 32 * MIB);
+        let run = |code, signal| {
+            Ok(SessionRun {
+                code,
+                signal,
+                memory_killed: false,
+            })
+        };
+        assert_eq!(coverage_only_report(&run(0, None), budget), None);
+        assert_eq!(
+            coverage_only_report(&run(3, None), budget).as_deref(),
+            Some("Coverage command failed: exited with code 3\n")
+        );
+        assert_eq!(
+            coverage_only_report(&run(137, Some(9)), budget).as_deref(),
+            Some("Coverage command failed: killed by signal 9\n")
+        );
+        let refused = Err(std::io::Error::other("no such shell"));
+        assert_eq!(
+            coverage_only_report(&refused, budget).as_deref(),
+            Some("Coverage command failed: could not start: no such shell\n")
+        );
+        assert_eq!(
+            coverage_only_report(&run(1, None), budget).as_deref(),
+            Some("Coverage command failed: exited with code 1\n")
+        );
+        let dir = tempfile::tempdir().expect("temp dir");
+        let limit = memory::MemoryLimit::system(MemoryBudget::fixed(u64::MAX, 4096 * MIB));
+        assert_eq!(run_coverage_only_command(dir.path(), "exit 0", limit), 0);
+        assert_eq!(
+            run_coverage_only_command(dir.path(), "exit 3", limit),
+            COVERAGE_COMMAND_FAILED_CODE
+        );
+    }
+
+    /// AC-44 case 10 (MU-46 rule 8): a language coverage command that goes over the budget fails
+    /// the run with the text of rule 13 and the exit code 4, and no mutant runs.
+    #[test]
+    fn mu_46_language_coverage_command_over_the_budget_fails_the_run_with_exit_4() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().canonicalize().expect("canonical root");
+        let source = fake_python(&root, &holding_command(200));
+        let budget = MemoryBudget::fixed(u64::MAX, 32 * MIB);
+        assert_eq!(
+            memory_stop_report(budget),
+            format!(
+                "Coverage command failed: memory limit of 32 MiB\n{}\n",
+                budget.coverage_message()
+            )
+        );
+        assert_eq!(
+            prepare_coverage(
+                &Options::default(),
+                &root,
+                std::slice::from_ref(&source),
+                Some(budget)
+            ),
+            COVERAGE_COMMAND_FAILED_CODE
+        );
+        let options = Options {
+            max_memory_mb: 32,
+            ..Options::default()
+        };
+        let host = || Ok(4096 * MIB);
+        assert_eq!(
+            execute_with(&options, &root, &[source], host),
+            COVERAGE_COMMAND_FAILED_CODE
+        );
+        assert!(!root.join("target").exists(), "no mutant ran");
+    }
+
+    /// MU-16 and MU-46 rule 8: a language coverage command that fails for another reason only
+    /// warns, and the run goes on.
+    #[test]
+    fn mu_46_another_failed_coverage_command_keeps_the_behavior_of_mu_16() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path().canonicalize().expect("canonical root");
+        let source = fake_python(&root, "exit 3");
+        let budget = MemoryBudget::fixed(u64::MAX, 4096 * MIB);
+        assert_eq!(
+            prepare_coverage(&Options::default(), &root, &[source], Some(budget)),
+            0
         );
     }
 }
