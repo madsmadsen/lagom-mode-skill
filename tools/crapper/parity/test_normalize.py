@@ -11,6 +11,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -106,6 +107,30 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         recorded = (RUN_PATH.with_name("recorded") / "help-long" / "stdout.txt").read_bytes()
         self.assertEqual(run.normalize(done.stdout, MISSING), recorded)
+
+
+class RecordRunWritesStderr(unittest.TestCase):
+    # CR-46: a recorded run keeps the stderr of the original next to its stdout.
+    def test_stderr_is_written_next_to_stdout_and_exit(self):
+        outcome = run.Outcome(6, b"out\n", b"CRAP threshold cannot be checked\n", None, None)
+        with tempfile.TemporaryDirectory() as tmp:
+            run.record_run("fix-x", outcome, Path(tmp))
+            target = Path(tmp) / "recorded" / "fix-x"
+            self.assertEqual((target / "exit.txt").read_text(encoding="utf-8"), "6\n")
+            self.assertEqual((target / "stdout.txt").read_bytes(), b"out\n")
+            self.assertEqual((target / "stderr.txt").read_bytes(), b"CRAP threshold cannot be checked\n")
+            self.assertFalse((target / "crap.edn").exists())
+
+    def test_a_new_recording_replaces_the_old_folder(self):
+        # CR-46: a second recording of the same run leaves no file of the first one.
+        first = run.Outcome(0, b"a\n", b"", b"edn\n", None)
+        second = run.Outcome(1, b"b\n", b"err\n", None, None)
+        with tempfile.TemporaryDirectory() as tmp:
+            run.record_run("fix-x", first, Path(tmp))
+            run.record_run("fix-x", second, Path(tmp))
+            target = Path(tmp) / "recorded" / "fix-x"
+            self.assertEqual((target / "stderr.txt").read_bytes(), b"err\n")
+            self.assertFalse((target / "crap.edn").exists())
 
 
 if __name__ == "__main__":
