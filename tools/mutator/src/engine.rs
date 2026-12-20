@@ -15,7 +15,7 @@ use crate::metrics;
 use crate::model::{FormResult, History, Language, LineSet, RunResult, Site, Status};
 use crate::report;
 use crate::runner::{self, Command, CommandRunner};
-use crate::workers::{self, WorkerFailure};
+use crate::workers::{self, Halt, WorkerFailure};
 
 /// What the baseline in the project root measured (MU-14).
 pub struct Measured {
@@ -324,16 +324,20 @@ fn tail_of(output: &str) -> String {
 }
 
 /// Runs the baseline in the project root with the whole budget of the pool as its limit (MU-46
-/// rule 5). A run that the memory killed fails, whatever its exit code says.
+/// rule 5). A run that the memory killed fails, whatever its exit code says. The error text when
+/// the memory of the group could not be read (MU-46 rule 15).
 pub fn measure_baseline(
     runner: &CommandRunner,
     command: &Command,
     cwd: &Path,
     pool: &MemoryPool,
-) -> Measured {
+) -> Result<Measured, String> {
     let result = runner.run_limited(command, cwd, None, pool.share(0));
+    if let Some(error) = result.unreadable {
+        return Err(error);
+    }
     let passed = result.code == 0 && !result.memory_killed;
-    Measured {
+    Ok(Measured {
         passed,
         seconds: result.seconds,
         tail: if passed {
@@ -342,6 +346,27 @@ pub fn measure_baseline(
             tail_of(&result.output)
         },
         memory_killed: result.memory_killed,
+    })
+}
+
+/// The cached baseline for `key`, measured on a miss. An error is returned and never cached.
+fn cached_baseline(
+    cache: &mut BaselineCache,
+    key: (String, String),
+    measure: impl FnOnce() -> Result<Measured, String>,
+) -> Result<&Measured, String> {
+    Ok(match cache.entry(key) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => entry.insert(measure()?),
+    })
+}
+
+/// The result of a run that the memory read ended (MU-46 rule 15). It has no snapshot.
+fn unreadable_run(file_key: &str, error: String) -> RunResult {
+    RunResult {
+        path: file_key.to_owned(),
+        unreadable: Some(error),
+        ..RunResult::default()
     }
 }
 
@@ -444,10 +469,13 @@ fn apply_selected(
             runner::command_key(&command),
             cwd.to_string_lossy().into_owned(),
         );
-        let measured = baselines.cache.entry(key).or_insert_with(|| {
+        let measured = match cached_baseline(&mut baselines.cache, key, || {
             let pool = MemoryPool::new(opts.memory.budget, 1, opts.read_memory);
             measure_baseline(runner, &command, &cwd, &pool)
-        });
+        }) {
+            Ok(measured) => measured,
+            Err(error) => return Some(unreadable_run(target.file_key, error)),
+        };
         if !measured.passed {
             return Some(baseline_failure(
                 target.file_key,
@@ -477,7 +505,10 @@ fn apply_selected(
         target.file_key,
         outcomes,
     )
-    .map(|failure| worker_baseline_failure(target.file_key, &failure, opts.memory))
+    .map(|halt| match halt {
+        Halt::Failure(failure) => worker_baseline_failure(target.file_key, &failure, opts.memory),
+        Halt::Unreadable(error) => unreadable_run(target.file_key, error),
+    })
 }
 
 fn group_by_form(sites: &[Site]) -> HashMap<FormKey, Vec<&Site>> {
@@ -640,8 +671,75 @@ mod tests {
             mutation_warning: 50,
             max_workers: Some(1),
             memory: MemoryBudget::fixed(u64::MAX, 4 << 30),
-            read_memory: memory::group_resident_bytes,
+            read_memory: memory::group_memory_bytes,
         }
+    }
+
+    fn refusing(_pgid: i32) -> io::Result<u64> {
+        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+
+    // MU-46 rule 15: a group that cannot be read ends the run in a mutant run. The file gets no
+    // snapshot, the source stays, and the result is the error.
+    #[test]
+    fn mu_46_an_unreadable_group_stops_the_run_and_writes_no_snapshot() {
+        let (root, path) = project(SOURCE);
+        let command = format!("{CHECK} || sleep 30");
+        let opts = MutateOptions {
+            read_memory: refusing,
+            ..options(&command, true)
+        };
+        let result = run(&path, root.path(), &opts);
+        assert_eq!(result.unreadable.as_deref(), Some("permission denied"));
+        assert!(!result.baseline_failed && result.forms.is_empty());
+        let snapshot = metrics::snapshot_path(root.path(), "demo").expect("snapshot path");
+        assert!(!snapshot.exists());
+        assert_eq!(fs::read_to_string(&path).expect("read"), SOURCE);
+    }
+
+    // MU-46 rule 15: a baseline that cannot be read is no `Baseline failed` result. The sole
+    // worker baseline and the root baseline both return the error, and an error is never cached.
+    #[test]
+    fn mu_46_a_baseline_that_cannot_be_read_returns_the_error() {
+        let (root, path) = project(SOURCE);
+        let opts = MutateOptions {
+            read_memory: refusing,
+            ..options("sleep 30", true)
+        };
+        let result = run(&path, root.path(), &opts);
+        assert_eq!(result.unreadable.as_deref(), Some("permission denied"));
+        assert!(!result.baseline_failed && result.baseline_message.is_empty());
+        let dir = tempdir().expect("tempdir");
+        let pool = MemoryPool::new(u64::MAX, 1, refusing);
+        let error = measure_baseline(
+            &CommandRunner::default(),
+            &Command::Shell("sleep 30".to_owned()),
+            dir.path(),
+            &pool,
+        );
+        assert_eq!(error.err().as_deref(), Some("permission denied"));
+        let mut cache = BaselineCache::new();
+        let key = || ("k".to_owned(), "c".to_owned());
+        assert!(cached_baseline(&mut cache, key(), || Err("denied".to_owned())).is_err());
+        assert!(cache.is_empty(), "an error is not cached");
+        let measured = || {
+            Ok(Measured {
+                passed: true,
+                seconds: 1.5,
+                tail: String::new(),
+                memory_killed: false,
+            })
+        };
+        assert!(
+            (cached_baseline(&mut cache, key(), measured)
+                .unwrap()
+                .seconds
+                - 1.5)
+                .abs()
+                < 1e-9
+        );
+        let hit = cached_baseline(&mut cache, key(), || Err("never called".to_owned()));
+        assert!(hit.is_ok(), "a hit measures nothing");
     }
 
     // MU-46: the notice prints once per run, not once per file.
@@ -667,8 +765,9 @@ mod tests {
 
     fn measure(command: &Command, budget: u64) -> Measured {
         let dir = tempdir().expect("tempdir");
-        let pool = MemoryPool::new(budget, 1, memory::group_resident_bytes);
+        let pool = MemoryPool::new(budget, 1, memory::group_memory_bytes);
         measure_baseline(&CommandRunner::default(), command, dir.path(), &pool)
+            .expect("the memory is readable")
     }
 
     // MU-46 rule 5: a root baseline that allocates more than the budget fails with a memory kill,

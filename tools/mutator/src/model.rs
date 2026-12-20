@@ -182,6 +182,9 @@ pub struct RunResult {
     pub baseline_failed: bool,
     pub baseline_message: String,
     pub skipped: String,
+    /// The error text when the memory of a test group could not be read, which ends the run
+    /// (MU-46 rule 15).
+    pub unreadable: Option<String>,
 }
 
 #[cfg(test)]

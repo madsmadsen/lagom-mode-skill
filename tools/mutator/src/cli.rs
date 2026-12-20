@@ -22,6 +22,8 @@ use crate::report::{format_results, format_site_log};
 use crate::runner::{Command as RunCommand, CommandResult, CommandRunner, SessionRun, run_session};
 
 const COVERAGE_COMMAND_FAILED_CODE: i32 = 4;
+/// The exit code when the memory of a test group cannot be read (MU-46 rule 15).
+const UNREADABLE_CODE: i32 = 2;
 
 const HELP_TEMPLATE: &str = r#"Usage: mutator [options] [path-or-filter ...]
 
@@ -711,6 +713,9 @@ fn run_coverage_command(
         None,
         pool.share(0),
     );
+    if let Some(error) = &result.unreadable {
+        return unreadable_exit(error);
+    }
     match coverage_failure_report(&result, memory) {
         Some(report) => {
             eprint!("{report}");
@@ -741,8 +746,9 @@ fn coverage_only(options: &Options, root: &Path, files: &[PathBuf], read_host: H
         Err(code) => return code,
     };
     let command = options.coverage_command.as_deref().unwrap_or_default();
-    if run_coverage_only_command(root, command, memory::MemoryLimit::system(budget)) != 0 {
-        return COVERAGE_COMMAND_FAILED_CODE;
+    let code = run_coverage_only_command(root, command, memory::MemoryLimit::system(budget));
+    if code != 0 {
+        return code;
     }
     let languages: BTreeSet<Language> = files.iter().filter_map(|path| language_of(path)).collect();
     for path in report_paths(root, &languages) {
@@ -797,6 +803,13 @@ fn run_coverage_only_command(root: &Path, command: &str, limit: memory::MemoryLi
                 pool.share(0),
             )
         });
+    if let Some(error) = outcome
+        .as_ref()
+        .ok()
+        .and_then(|run| run.unreadable.as_deref())
+    {
+        return unreadable_exit(error);
+    }
     match coverage_only_report(&outcome, limit.budget) {
         Some(report) => {
             eprint!("{report}");
@@ -804,6 +817,25 @@ fn run_coverage_only_command(root: &Path, command: &str, limit: memory::MemoryLi
         }
         None => 0,
     }
+}
+
+/// The exit code of a language coverage run that stopped, after its message: 4 for a command over
+/// the budget (MU-46 rule 8), and 2 for a group that cannot be read (MU-46 rule 15).
+fn coverage_stop_exit(stop: cover_run::CoverageStop, memory: MemoryBudget) -> i32 {
+    match stop {
+        cover_run::CoverageStop::OverMemory => {
+            eprint!("{}", memory_stop_report(memory));
+            COVERAGE_COMMAND_FAILED_CODE
+        }
+        cover_run::CoverageStop::Unreadable(error) => unreadable_exit(&error),
+    }
+}
+
+/// The exit code when the memory of a group cannot be read (MU-46 rule 15), after the message.
+/// It is 2, and not the 4 of a failed coverage command.
+fn unreadable_exit(error: &str) -> i32 {
+    eprintln!("{}", memory::unreadable_message(error));
+    UNREADABLE_CODE
 }
 
 /// Why a coverage command that the pool ran failed. The budget kill comes first (MU-46 rule 6).
@@ -856,14 +888,11 @@ fn prepare_coverage(
     }
     match &options.coverage_command {
         Some(command) => {
-            run_coverage_command(options, root, command, memory, memory::group_resident_bytes)
+            run_coverage_command(options, root, command, memory, memory::group_memory_bytes)
         }
         None => match cover_run::run_coverage(root, files, memory::MemoryLimit::system(memory)) {
             Ok(()) => 0,
-            Err(cover_run::CoverageStop::OverMemory) => {
-                eprint!("{}", memory_stop_report(memory));
-                COVERAGE_COMMAND_FAILED_CODE
-            }
+            Err(stop) => coverage_stop_exit(stop, memory),
         },
     }
 }
@@ -939,12 +968,19 @@ struct Tally {
     written: Vec<String>,
     baseline_failed: bool,
     survived: bool,
+    /// The memory of a group could not be read (MU-46 rule 15).
+    unreadable: bool,
 }
 
 impl Tally {
     fn record(&mut self, result: RunResult) {
         if !result.skipped.is_empty() {
             eprintln!("Skipping {}: {}", result.path, result.skipped);
+            return;
+        }
+        if let Some(error) = &result.unreadable {
+            eprintln!("{}", memory::unreadable_message(error));
+            self.unreadable = true;
             return;
         }
         if result.baseline_failed {
@@ -968,8 +1004,8 @@ impl Tally {
     }
 }
 
-fn finish(baseline_failed: bool, survived: bool) -> i32 {
-    if baseline_failed {
+fn finish(baseline_failed: bool, survived: bool, unreadable: bool) -> i32 {
+    if unreadable || baseline_failed {
         2
     } else if survived {
         3
@@ -984,6 +1020,7 @@ fn mutate_files(
     reports: &[PathBuf],
     files: &[PathBuf],
     memory: MemoryBudget,
+    read_memory: MemoryReader,
 ) -> i32 {
     let runner = CommandRunner {
         verbose: options.verbose,
@@ -1003,7 +1040,7 @@ fn mutate_files(
             mutation_warning: options.mutation_warning,
             max_workers: options.max_workers,
             memory,
-            read_memory: memory::group_resident_bytes,
+            read_memory,
         };
         tally.record(mutate_file(
             path,
@@ -1012,9 +1049,12 @@ fn mutate_files(
             &mutate_options,
             &mut baselines,
         ));
+        if tally.unreadable {
+            break;
+        }
     }
     tally.report();
-    finish(tally.baseline_failed, tally.survived)
+    finish(tally.baseline_failed, tally.survived, tally.unreadable)
 }
 
 type HostReader = fn() -> std::io::Result<u64>;
@@ -1074,7 +1114,14 @@ fn execute_with(options: &Options, root: &Path, files: &[PathBuf], read_host: Ho
     }
     match budget {
         None => scan(options, root, &reports, files),
-        Some(budget) => mutate_files(options, root, &reports, files, budget),
+        Some(budget) => mutate_files(
+            options,
+            root,
+            &reports,
+            files,
+            budget,
+            memory::group_memory_bytes,
+        ),
     }
 }
 
@@ -1130,6 +1177,7 @@ mod tests {
             timed_out: false,
             memory_killed: false,
             gave_way: None,
+            unreadable: None,
             seconds: 0.0,
             output: output.to_string(),
             signal: None,
@@ -1522,10 +1570,17 @@ mod tests {
     /// MU-20: a failed baseline exits 2, a survivor exits 3, a clean run exits 0, and the baseline wins.
     #[test]
     fn mu_20_finish_maps_baseline_and_survivors_to_exit_codes() {
-        assert_eq!(finish(false, false), 0);
-        assert_eq!(finish(false, true), 3);
-        assert_eq!(finish(true, false), 2);
-        assert_eq!(finish(true, true), 2);
+        assert_eq!(finish(false, false, false), 0);
+        assert_eq!(finish(false, true, false), 3);
+        assert_eq!(finish(true, false, false), 2);
+        assert_eq!(finish(true, true, false), 2);
+        assert_eq!(finish(false, false, true), 2, "MU-46 rule 15");
+        assert_eq!(
+            finish(false, true, true),
+            2,
+            "an unreadable read wins over a survivor"
+        );
+        assert_eq!(finish(true, true, true), 2);
     }
 
     /// MU-7: `--changed` selects the modified, staged, and untracked source files in path order,
@@ -1758,7 +1813,7 @@ mod tests {
                 dir.path(),
                 "true",
                 roomy(),
-                memory::group_resident_bytes
+                memory::group_memory_bytes
             ),
             0
         );
@@ -1778,7 +1833,7 @@ mod tests {
                 dir.path(),
                 "exit 2",
                 roomy(),
-                memory::group_resident_bytes
+                memory::group_memory_bytes
             ),
             COVERAGE_COMMAND_FAILED_CODE
         );
@@ -1972,7 +2027,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let budget = MemoryBudget::fixed(u64::MAX, 32 * MIB);
         let command = RunCommand::Shell(holding_command(200));
-        let pool = MemoryPool::new(budget.budget, 1, memory::group_resident_bytes);
+        let pool = MemoryPool::new(budget.budget, 1, memory::group_memory_bytes);
         let result =
             CommandRunner::default().run_limited(&command, dir.path(), None, pool.share(0));
         let report = coverage_failure_report(&result, budget).expect("a failure");
@@ -1990,7 +2045,7 @@ mod tests {
             dir.path(),
             &holding_command(200),
             budget,
-            memory::group_resident_bytes,
+            memory::group_memory_bytes,
         );
         assert_eq!(code, COVERAGE_COMMAND_FAILED_CODE);
     }
@@ -2006,7 +2061,7 @@ mod tests {
                 dir.path(),
                 command,
                 budget,
-                memory::group_resident_bytes,
+                memory::group_memory_bytes,
             )
         };
         assert_eq!(run("exit 0"), 0);
@@ -2017,6 +2072,77 @@ mod tests {
             report,
             "Coverage command failed: exited with code 3\nnoise\n"
         );
+    }
+
+    fn refusing(_pgid: i32) -> std::io::Result<u64> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    /// MU-46 rule 15: a coverage command whose memory cannot be read ends the run with exit 2, and
+    /// not with the 4 of a failed coverage command. The explicit command, the `--coverage-only`
+    /// command and the stop of a language command all say so. A command over the budget keeps 4.
+    #[test]
+    fn mu_46_a_coverage_command_that_cannot_be_read_exits_2_not_4() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let budget = MemoryBudget::fixed(u64::MAX, 4096 * MIB);
+        let explicit = run_coverage_command(
+            &Options::default(),
+            dir.path(),
+            "sleep 30",
+            budget,
+            refusing,
+        );
+        assert_eq!(explicit, 2);
+        let limit = memory::MemoryLimit {
+            budget,
+            read: refusing,
+        };
+        assert_eq!(run_coverage_only_command(dir.path(), "sleep 30", limit), 2);
+        let unreadable = cover_run::CoverageStop::Unreadable("denied".to_owned());
+        assert_eq!(coverage_stop_exit(unreadable, budget), 2);
+        let over = cover_run::CoverageStop::OverMemory;
+        assert_eq!(
+            coverage_stop_exit(over, budget),
+            COVERAGE_COMMAND_FAILED_CODE
+        );
+    }
+
+    /// MU-46 rule 15: an unreadable result sets the flag, keeps the earlier results, and wins over
+    /// a survivor.
+    #[test]
+    fn mu_46_an_unreadable_result_ends_the_tally_with_exit_2() {
+        let mut tally = Tally::default();
+        tally.record(RunResult {
+            path: "a.py".to_owned(),
+            unreadable: Some("denied".to_owned()),
+            ..RunResult::default()
+        });
+        assert!(tally.unreadable && !tally.baseline_failed && !tally.survived);
+        assert_eq!(finish(false, true, tally.unreadable), 2);
+        assert!(!Tally::default().unreadable);
+    }
+
+    /// MU-46 rule 15: the run stops at the first file whose group cannot be read. The second file
+    /// runs no command, and the exit code is 2.
+    #[test]
+    fn mu_46_a_baseline_that_cannot_be_read_stops_the_run_with_exit_2() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = dir.path();
+        let (first, second) = (root.join("src/a.py"), root.join("src/b.py"));
+        write(&first, "def f(a):\n    return a > 1\n");
+        write(&second, "def g(a):\n    return a > 1\n");
+        let log = root.join("runs.log");
+        let options = Options {
+            test_command: Some(format!("echo run >> '{}'; sleep 30", log.display())),
+            max_workers: Some(1),
+            no_coverage: true,
+            ..Options::default()
+        };
+        let budget = MemoryBudget::fixed(u64::MAX, 4096 * MIB);
+        let files = [first, second];
+        let code = mutate_files(&options, root, &[], &files, budget, refusing);
+        assert_eq!(code, 2);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     }
 
     /// A fake `python` in `root/.venv/bin` that runs `body`, so the Python coverage plan runs it
@@ -2043,6 +2169,7 @@ mod tests {
             code: 137,
             signal: None,
             memory_killed: true,
+            unreadable: None,
         });
         assert_eq!(
             coverage_only_report(&killed, budget),
@@ -2077,6 +2204,7 @@ mod tests {
                 code,
                 signal,
                 memory_killed: false,
+                unreadable: None,
             })
         };
         assert_eq!(coverage_only_report(&run(0, None), budget), None);

@@ -895,7 +895,9 @@ fn report(file_key: &str, site: &Site) {
 }
 
 fn drain(directory: &Path, shared: &Shared<'_>, slot: usize) {
-    while let Some(site) = next_site(&shared.queue) {
+    while shared.plan.pool.stopped().is_none()
+        && let Some(site) = next_site(&shared.queue)
+    {
         if shared.plan.runner.verbose {
             report(shared.plan.file_key, site);
         }
@@ -944,6 +946,26 @@ pub struct RunSpec<'a> {
     pub memory: MemoryBudget,
     /// Reads the memory of a process group.
     pub read_memory: MemoryReader,
+}
+
+/// Why `run_mutants` and the baselines ran no mutant.
+#[derive(Debug)]
+pub enum Halt {
+    /// The unmutated command failed in a worker (MU-27).
+    Failure(WorkerFailure),
+    /// The memory of a group could not be read, which ends the run (MU-46 rule 15). The error text.
+    Unreadable(String),
+}
+
+impl Halt {
+    /// The failure of a worker, for tests. A halt for the memory read is not one.
+    #[cfg(test)]
+    fn failure(self) -> WorkerFailure {
+        match self {
+            Self::Failure(failure) => failure,
+            Self::Unreadable(error) => panic!("the memory read failed: {error}"),
+        }
+    }
 }
 
 /// The unmutated command failed in a worker (MU-27).
@@ -1032,7 +1054,7 @@ pub fn check_workers(
     runner: &CommandRunner,
     commands: &[&Command],
     limits: Limits,
-) -> Option<WorkerFailure> {
+) -> Option<Halt> {
     commands
         .iter()
         .find_map(|command| check_command(directories, root, cwd, runner, command, limits))
@@ -1046,13 +1068,17 @@ fn check_command(
     runner: &CommandRunner,
     command: &Command,
     limits: Limits,
-) -> Option<WorkerFailure> {
+) -> Option<Halt> {
     let runs = run_all(directories, root, cwd, runner, command, limits);
+    // The children of the other workers died by signal 9, so a stop wins over their results.
+    if let Some(error) = limits.pool.stopped() {
+        return Some(Halt::Unreadable(error));
+    }
     let (worker, (result, timeout)) = runs
         .iter()
         .enumerate()
         .find(|(_, (result, _))| failed(result))?;
-    Some(WorkerFailure {
+    Some(Halt::Failure(WorkerFailure {
         worker,
         reason: reason_of(result, *timeout, limits),
         output: result.output.clone(),
@@ -1060,7 +1086,7 @@ fn check_command(
         passes_alone: !result.memory_killed
             && passes_alone(directories, root, cwd, runner, command, limits),
         memory_killed: result.memory_killed,
-    })
+    }))
 }
 
 /// The baseline of a run with one worker (MU-38 rule 3). Each command runs once in the worker, in
@@ -1073,7 +1099,7 @@ fn sole_baseline(
     runner: &CommandRunner,
     commands: &[&Command],
     pool: &MemoryPool,
-) -> Result<f64, WorkerFailure> {
+) -> Result<f64, Halt> {
     let worker_cwd = mapped_cwd(directory, root, cwd);
     let limits = Limits {
         timeout: Duration::ZERO,
@@ -1082,15 +1108,18 @@ fn sole_baseline(
     let mut full_seconds = None;
     for command in commands {
         let result = runner.run_limited(command, &worker_cwd, None, pool.share(0));
+        if let Some(error) = result.unreadable {
+            return Err(Halt::Unreadable(error));
+        }
         if failed(&result) {
-            return Err(WorkerFailure {
+            return Err(Halt::Failure(WorkerFailure {
                 worker: 0,
                 reason: reason_of(&result, limits.timeout, limits),
                 output: result.output.clone(),
                 command: crate::runner::display_command(command),
                 passes_alone: false,
                 memory_killed: result.memory_killed,
-            });
+            }));
         }
         full_seconds.get_or_insert(result.seconds);
     }
@@ -1130,7 +1159,7 @@ pub fn run_mutants(
     spec: &RunSpec<'_>,
     file_key: &str,
     outcomes: &mut BTreeMap<String, Status>,
-) -> Option<WorkerFailure> {
+) -> Option<Halt> {
     if sites.is_empty() {
         return None;
     }
@@ -1153,28 +1182,9 @@ pub fn run_mutants(
         );
     }
     let pool = MemoryPool::new(spec.memory.budget, count, spec.read_memory);
-    let commands: Vec<&Command> = spec
-        .fast
-        .map_or_else(|| vec![spec.command], |fast| vec![spec.command, fast]);
-    let timeout = match spec.baseline {
-        Baseline::Root(timeout) => {
-            let limits = Limits {
-                timeout,
-                pool: &pool,
-            };
-            if let Some(failure) =
-                check_workers(&directories, root, spec.cwd, runner, &commands, limits)
-            {
-                return Some(failure);
-            }
-            timeout
-        }
-        Baseline::Worker(factor) => {
-            match sole_baseline(&directories[0], root, spec.cwd, runner, &commands, &pool) {
-                Ok(seconds) => timeout_for(seconds, factor),
-                Err(failure) => return Some(failure),
-            }
-        }
+    let timeout = match baseline_timeout(&directories, root, runner, spec, &pool) {
+        Ok(timeout) => timeout,
+        Err(halt) => return Some(halt),
     };
     let shared = Shared {
         plan: Plan {
@@ -1198,13 +1208,52 @@ pub fn run_mutants(
             scope.spawn(move || drain(directory, shared, slot));
         }
     });
-    outcomes.extend(
-        shared
-            .results
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner),
-    );
+    let results = shared
+        .results
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    collect_results(&pool, results, outcomes)
+}
+
+/// Adds the results of the workers to `outcomes`. A stop wins over them, because the children of
+/// the workers died by signal 9 (MU-46 rule 15).
+fn collect_results(
+    pool: &MemoryPool,
+    results: BTreeMap<String, Status>,
+    outcomes: &mut BTreeMap<String, Status>,
+) -> Option<Halt> {
+    if let Some(error) = pool.stopped() {
+        return Some(Halt::Unreadable(error));
+    }
+    outcomes.extend(results);
     None
+}
+
+/// The timeout of the mutant runs from the baseline: the root baseline in every worker (MU-27),
+/// or the baseline of the sole worker (MU-38). The failure or the stop is the error.
+fn baseline_timeout(
+    directories: &[PathBuf],
+    root: &Path,
+    runner: &CommandRunner,
+    spec: &RunSpec<'_>,
+    pool: &MemoryPool,
+) -> Result<Duration, Halt> {
+    let commands: Vec<&Command> = spec
+        .fast
+        .map_or_else(|| vec![spec.command], |fast| vec![spec.command, fast]);
+    match spec.baseline {
+        Baseline::Root(timeout) => {
+            let limits = Limits { timeout, pool };
+            match check_workers(directories, root, spec.cwd, runner, &commands, limits) {
+                Some(halt) => Err(halt),
+                None => Ok(timeout),
+            }
+        }
+        Baseline::Worker(factor) => {
+            sole_baseline(&directories[0], root, spec.cwd, runner, &commands, pool)
+                .map(|seconds| timeout_for(seconds, factor))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1253,7 +1302,7 @@ mod tests {
 
     /// A pool that no run reaches the budget of, with room for the workers of a test.
     fn roomy_pool() -> MemoryPool {
-        MemoryPool::new(u64::MAX, 8, memory::group_resident_bytes)
+        MemoryPool::new(u64::MAX, 8, memory::group_memory_bytes)
     }
 
     fn result(code: i32, timed_out: bool) -> CommandResult {
@@ -1262,6 +1311,7 @@ mod tests {
             timed_out,
             memory_killed: false,
             gave_way: None,
+            unreadable: None,
             seconds: 0.0,
             output: String::new(),
             signal: None,
@@ -1524,7 +1574,7 @@ mod tests {
                 cwd: root,
                 baseline: Baseline::Root(Duration::from_secs(20)),
                 memory: roomy(),
-                read_memory: memory::group_resident_bytes,
+                read_memory: memory::group_memory_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1566,7 +1616,7 @@ mod tests {
                 cwd: root,
                 baseline: Baseline::Worker(10.0),
                 memory: roomy(),
-                read_memory: memory::group_resident_bytes,
+                read_memory: memory::group_memory_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1621,6 +1671,176 @@ mod tests {
         assert_eq!(outcome_of(&killed), Status::Survived);
     }
 
+    fn refusing(_pgid: i32) -> io::Result<u64> {
+        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+
+    // MU-46 rule 15: when a group cannot be read, the stop wins over the results of the other
+    // workers, whose children died by signal 9 and would count as killed mutants.
+    #[test]
+    fn mu_46_the_stop_flag_wins_over_the_results_of_the_other_workers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("root");
+        put(&root, "src/x.txt", "a > b\nc > d\n");
+        let source = root.join("src/x.txt");
+        let original = fs::read(&source).unwrap();
+        let sites = [site(2, 3, ">", "<", "one"), site(8, 9, ">", "<", "two")];
+        let command = Command::Shell("grep -q 'a > b' src/x.txt || sleep 30".to_owned());
+        let mut outcomes = BTreeMap::new();
+        let halt = run_mutants(
+            &root,
+            &source,
+            &original,
+            &sites,
+            2,
+            &CommandRunner::default(),
+            &RunSpec {
+                command: &command,
+                fast: None,
+                cwd: &root,
+                baseline: Baseline::Root(Duration::from_secs(60)),
+                memory: MemoryBudget::fixed(u64::MAX, u64::MAX),
+                read_memory: refusing,
+            },
+            "src/x.txt",
+            &mut outcomes,
+        );
+        assert!(
+            matches!(&halt, Some(Halt::Unreadable(error)) if error == "permission denied"),
+            "{halt:?}"
+        );
+        assert!(outcomes.is_empty(), "no result of a killed worker counts");
+    }
+
+    // MU-46 rule 15: in the baseline of every worker the stop wins too, and it is no failure.
+    #[test]
+    fn mu_46_a_worker_baseline_that_cannot_be_read_stops_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
+        let original = fs::read(root.join("src/demo.py")).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let workers = create_workers(&base, root, "src/demo.py", &original, 2, root).unwrap();
+        let command = Command::Shell("sleep 30".to_owned());
+        let pool = MemoryPool::new(u64::MAX, 2, refusing);
+        let halt = check_workers(
+            &workers,
+            root,
+            root,
+            &CommandRunner::default(),
+            &[&command],
+            limits(20, &pool),
+        );
+        assert!(matches!(&halt, Some(Halt::Unreadable(_))), "{halt:?}");
+        delete_tree(&base).unwrap();
+    }
+
+    // MU-46 rule 15: the baseline of the sole worker returns the error and no failure.
+    #[test]
+    fn mu_46_the_sole_worker_baseline_that_cannot_be_read_returns_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let command = Command::Shell("sleep 30".to_owned());
+        let pool = MemoryPool::new(u64::MAX, 1, refusing);
+        let halt = sole_baseline(
+            root,
+            root,
+            root,
+            &CommandRunner::default(),
+            &[&command],
+            &pool,
+        );
+        assert!(
+            matches!(&halt, Err(Halt::Unreadable(error)) if error == "permission denied"),
+            "{halt:?}"
+        );
+    }
+
+    // MU-46 rule 15: a stop wins over the results of the workers, and no stop keeps them.
+    #[test]
+    fn mu_46_collect_results_lets_a_stop_win() {
+        let results = || BTreeMap::from([("a".to_owned(), Status::Killed)]);
+        let pool = MemoryPool::new(u64::MAX, 1, memory::group_memory_bytes);
+        let mut outcomes = BTreeMap::new();
+        assert!(collect_results(&pool, results(), &mut outcomes).is_none());
+        assert_eq!(outcomes, results());
+        let mut stopped = BTreeMap::new();
+        pool.share(0).stop("denied".to_owned());
+        let halt = collect_results(&pool, results(), &mut stopped);
+        assert!(matches!(&halt, Some(Halt::Unreadable(error)) if error == "denied"));
+        assert!(stopped.is_empty());
+    }
+
+    // MU-38, MU-27: the timeout comes from the root baseline as it is, or from the sole worker's
+    // seconds times the factor, and a failing baseline is the error.
+    #[test]
+    fn mu_46_baseline_timeout_follows_the_baseline_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "src/demo.py", "def f(a):\n    return a > 1\n");
+        let original = fs::read(root.join("src/demo.py")).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let workers = create_workers(&base, root, "src/demo.py", &original, 2, root).unwrap();
+        let pool = roomy_pool();
+        let run = |command: &Command, baseline| {
+            let spec = RunSpec {
+                command,
+                fast: None,
+                cwd: root,
+                baseline,
+                memory: MemoryBudget::fixed(u64::MAX, u64::MAX),
+                read_memory: memory::group_memory_bytes,
+            };
+            baseline_timeout(&workers, root, &CommandRunner::default(), &spec, &pool)
+        };
+        let pass = Command::Shell("exit 0".to_owned());
+        let fail = Command::Shell("exit 1".to_owned());
+        let fixed = Duration::from_secs(42);
+        assert_eq!(run(&pass, Baseline::Root(fixed)).unwrap(), fixed);
+        assert!(matches!(
+            run(&fail, Baseline::Root(fixed)),
+            Err(Halt::Failure(_))
+        ));
+        assert!(run(&pass, Baseline::Worker(10.0)).unwrap() >= Duration::from_secs(2));
+        assert!(matches!(
+            run(&fail, Baseline::Worker(10.0)),
+            Err(Halt::Failure(_))
+        ));
+        delete_tree(&base).unwrap();
+    }
+
+    // MU-46 rule 15: a worker does not start a mutant after the stop, and the mutant stays in
+    // the queue.
+    #[test]
+    fn mu_46_drain_starts_no_mutant_after_the_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "src/x.txt", "a > b\n");
+        let site = site(2, 3, ">", "<", "one");
+        let command = Command::Shell("exit 0".to_owned());
+        let pool = roomy_pool();
+        pool.share(0).stop("denied".to_owned());
+        let shared = Shared {
+            plan: Plan {
+                root,
+                relative: "src/x.txt",
+                text: "a > b\n",
+                runner: &CommandRunner::default(),
+                command: &command,
+                fast: None,
+                cwd: root,
+                timeout: Duration::from_secs(5),
+                pool: &pool,
+                file_key: "src/x.txt",
+            },
+            queue: Mutex::new(VecDeque::from([&site])),
+            results: Mutex::new(BTreeMap::new()),
+        };
+        drain(root, &shared, 0);
+        assert_eq!(lock(&shared.queue).len(), 1);
+        assert!(lock(&shared.results).is_empty());
+    }
+
     // MU-25, MU-46 rule 12: a mutant over the memory limit survives, and its test command runs
     // once. The name keeps "killed" because the approved entry `max-memory-limit` names it.
     #[test]
@@ -1651,7 +1871,7 @@ mod tests {
                 cwd: &root,
                 baseline: Baseline::Worker(10.0),
                 memory: MemoryBudget::fixed(u64::MAX, 1),
-                read_memory: memory::group_resident_bytes,
+                read_memory: memory::group_memory_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1706,7 +1926,7 @@ mod tests {
         dir: &Path,
     ) -> (CommandResult, bool) {
         let pool = MemoryPool::new(100, 2, reader);
-        pool.share(0).start();
+        pool.share(0).start(0);
         assert_eq!(pool.share(0).store(60), memory::Decision::Keep);
         let ended = std::sync::atomic::AtomicBool::new(false);
         thread::scope(|scope| {
@@ -1769,7 +1989,7 @@ mod tests {
                 cwd: &root,
                 baseline: Baseline::Worker(10.0),
                 memory: MemoryBudget::fixed(u64::MAX, 1),
-                read_memory: memory::group_resident_bytes,
+                read_memory: memory::group_memory_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -1807,7 +2027,7 @@ mod tests {
         let workers = create_workers(&base, root, "src/demo.py", &original, 2, root).unwrap();
         let log = root.join("runs.log");
         let command = Command::Shell(format!("echo run >> '{}'; sleep 30", log.display()));
-        let pool = MemoryPool::new(1, 2, memory::group_resident_bytes);
+        let pool = MemoryPool::new(1, 2, memory::group_memory_bytes);
 
         let failure = check_workers(
             &workers,
@@ -1817,7 +2037,8 @@ mod tests {
             &[&command],
             limits(20, &pool),
         )
-        .expect("both workers go over the budget");
+        .expect("both workers go over the budget")
+        .failure();
         assert!(failure.memory_killed);
         assert!(!failure.passes_alone);
         assert_eq!(failure.reason, "memory limit of 0 MiB");
@@ -1973,7 +2194,7 @@ mod tests {
                 cwd: &root,
                 baseline: Baseline::Root(Duration::from_secs(1)),
                 memory: roomy(),
-                read_memory: memory::group_resident_bytes,
+                read_memory: memory::group_memory_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -2012,7 +2233,7 @@ mod tests {
                 cwd: &root,
                 baseline: Baseline::Root(Duration::from_secs(20)),
                 memory: roomy(),
-                read_memory: memory::group_resident_bytes,
+                read_memory: memory::group_memory_bytes,
             },
             "src/x.txt",
             &mut outcomes,
@@ -2050,7 +2271,8 @@ mod tests {
             &[&command],
             limits(20, &roomy_pool()),
         )
-        .expect("worker 0 fails");
+        .expect("worker 0 fails")
+        .failure();
         assert_eq!(failure.worker, 0);
         assert_eq!(failure.reason, "exit code 1");
         assert!(!failure.passes_alone);
@@ -2083,7 +2305,8 @@ mod tests {
             &[&command],
             limits(20, &roomy_pool()),
         )
-        .expect("one worker loses the lock");
+        .expect("one worker loses the lock")
+        .failure();
         assert!(failure.worker < 2);
         assert!(failure.passes_alone);
         delete_tree(&base).unwrap();
@@ -2124,6 +2347,7 @@ mod tests {
             timed_out: false,
             memory_killed: true,
             gave_way: None,
+            unreadable: None,
             seconds: 0.0,
             output: String::new(),
             signal: None,
@@ -2139,13 +2363,14 @@ mod tests {
         let timeout = Duration::from_secs(7);
         let roomy = roomy_pool();
         let no_memory_cap = limits(7, &roomy);
-        let pool = MemoryPool::new(300 * 1024 * 1024, 1, memory::group_resident_bytes);
+        let pool = MemoryPool::new(300 * 1024 * 1024, 1, memory::group_memory_bytes);
         let capped = limits(7, &pool);
         let memory_killed = CommandResult {
             code: 0,
             timed_out: false,
             memory_killed: true,
             gave_way: None,
+            unreadable: None,
             seconds: 0.0,
             output: String::new(),
             signal: None,
@@ -2156,6 +2381,7 @@ mod tests {
             timed_out: true,
             memory_killed: true,
             gave_way: None,
+            unreadable: None,
             seconds: 0.0,
             output: String::new(),
             signal: None,
@@ -2199,7 +2425,8 @@ mod tests {
             &[&command],
             limits(20, &roomy_pool()),
         )
-        .expect("the only worker fails");
+        .expect("the only worker fails")
+        .failure();
         assert_eq!(failure.worker, 0);
         assert!(!failure.passes_alone);
         delete_tree(&base).unwrap();
@@ -2608,7 +2835,7 @@ mod tests {
                 cwd: &work,
                 baseline: Baseline::Worker(10.0),
                 memory: roomy(),
-                read_memory: memory::group_resident_bytes,
+                read_memory: memory::group_memory_bytes,
             };
             let failure = run_mutants(
                 &work,

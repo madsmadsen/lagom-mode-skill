@@ -138,9 +138,12 @@ fn run(command: Command) -> Step {
 
 /// Why the coverage run stops at once. A command that fails for another reason only warns
 /// (MU-16), but a command that goes over the memory budget fails the run (MU-46 rule 8).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CoverageStop {
     OverMemory,
+    /// The memory of the command's group could not be read (MU-46 rule 15). The error text. It
+    /// ends the run with exit 2.
+    Unreadable(String),
 }
 
 /// Runs the coverage tools for the languages in `files`. Each command has the budget as its
@@ -235,6 +238,10 @@ fn run_shell(command: &Command, cwd: &Path, limit: MemoryLimit) -> Result<i32, C
     warn(&format!("+ ({}) {}", cwd.display(), show(command)));
     let pool = limit.pool();
     match run_session(process_for(command).current_dir(cwd), pool.share(0)) {
+        Ok(SessionRun {
+            unreadable: Some(error),
+            ..
+        }) => Err(CoverageStop::Unreadable(error)),
         Ok(run) if run.memory_killed => Err(CoverageStop::OverMemory),
         Ok(run) => Ok(session_code(run)),
         Err(error) => {
@@ -6178,6 +6185,31 @@ mod tests {
             run_reported(&holding(200), dir.path(), None, small()),
             Err(CoverageStop::OverMemory)
         );
+    }
+
+    fn refusing(_pgid: i32) -> std::io::Result<u64> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    // MU-46 rule 15: a command whose group cannot be read stops the plan with the error, and no
+    // later step runs. The stop is not the memory kill of rule 8.
+    #[test]
+    fn mu_46_a_language_command_that_cannot_be_read_stops_the_plan() {
+        let dir = tempdir().unwrap();
+        let marker = dir.path().join("later");
+        let steps = vec![
+            run(Command::Shell("sleep 30".to_owned())),
+            run(Command::Shell(format!("touch '{}'", marker.display()))),
+        ];
+        let limit = MemoryLimit {
+            budget: MemoryBudget::fixed(u64::MAX, u64::MAX),
+            read: refusing,
+        };
+        assert_eq!(
+            execute(&steps, dir.path(), limit),
+            Err(CoverageStop::Unreadable("permission denied".to_owned()))
+        );
+        assert!(!marker.exists(), "a step ran after the stop");
     }
 
     // AC-44 case 10 (MU-46 rule 8): a memory kill in one module ends the run, so the next module

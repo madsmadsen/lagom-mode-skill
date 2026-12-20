@@ -256,7 +256,9 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
     and read end of file on standard input, so a tool that needs the terminal fails at once. A
     coverage command over the budget fails the run with exit 4 and a message, and no mutant runs. A `SIGINT`, `SIGQUIT`, `SIGTERM` or `SIGHUP` to the port kills every running test
     group with `SIGKILL`, and the port ends by that signal. A signal that the port ignores stays
-    ignored. The default of `--max-workers` is 3. The port exits 1 when it cannot read the host
+    ignored. The port reads the footprint on macOS and the resident plus swapped memory on Linux,
+    so compressed and swapped memory count. A group that it cannot read for three reads in a row
+    ends the run with exit 2 and a message. The default of `--max-workers` is 3. The port exits 1 when it cannot read the host
     memory. The original has no memory limit.
 
 ## C# coverage
