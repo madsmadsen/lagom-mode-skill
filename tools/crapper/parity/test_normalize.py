@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-RUN_PATH = Path(__file__).resolve().with_name("run.py")
+RUN_PATH = Path(__file__).with_name("run.py")
 
 
 def load_run():
