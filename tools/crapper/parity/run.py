@@ -270,6 +270,7 @@ def exemption(fixes: list[dict], fixture: str) -> tuple[bool, list[str]]:
 class Outcome:
     code: int
     stdout: bytes
+    stderr: bytes
     edn: bytes | None
     snapshot: object
 
@@ -316,7 +317,7 @@ def run_setup(commands: list[str], project: Path) -> None:
 GO_TEST_TIME = re.compile(rb"(\t)\d+\.\d+s(\t)")
 # Help blocks that only the port has. The comparison leaves them out: the original
 # has no --lines option (CR-26), no --coverage-only option (CR-37), no
-# --coverage-report option (CR-38), does not document its exit codes (CR-3, CR-13),
+# --coverage-report option (CR-38), does not document its exit codes (CR-3, CR-13, CR-46),
 # and reads no C# (CR-40, CR-42).
 PORT_ONLY_HELP = (
     b"  --lines <n,n,...>             Score only the functions that contain one of\n"
@@ -328,7 +329,8 @@ PORT_ONLY_HELP = (
     b"                                coverage. May be repeated. The file name sets\n"
     b"                                the type: lcov.info, coverage.out, jacoco.xml.\n",
     b"Exit codes:\n  0  success\n  1  usage error or another failure\n"
-    b"  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n\n",
+    b"  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n"
+    b"  6  no row to check against --threshold\n\n",
     b"C# (.cs) uses the TypeScript rules. It skips .cs files below a folder named\n"
     b"obj, and test files named *Tests.cs or *Test.cs or below a *.Tests or *.Test\n"
     b"folder.\n",
@@ -337,9 +339,14 @@ PORT_ONLY_HELP = (
 )
 
 
-def normalize(stdout: bytes, project: Path) -> bytes:
+def replace_root(data: bytes, project: Path) -> bytes:
     for variant in sorted({str(project), str(project.resolve())}, key=len, reverse=True):
-        stdout = stdout.replace(variant.encode(), b"<ROOT>")
+        data = data.replace(variant.encode(), b"<ROOT>")
+    return data
+
+
+def normalize(stdout: bytes, project: Path) -> bytes:
+    stdout = replace_root(stdout, project)
     for block in PORT_ONLY_HELP:
         stdout = stdout.replace(block, b"")
     return GO_TEST_TIME.sub(rb"\1<TIME>s\2", stdout)
@@ -384,7 +391,13 @@ def run_env(run: dict, project: Path) -> dict[str, str]:
 def execute(prefix: list[str], args: list[str], project: Path, env: dict[str, str]) -> Outcome:
     done = subprocess.run([*prefix, *args], cwd=project, capture_output=True, env=env)
     edn = read_edn_bytes(project, args)
-    return Outcome(done.returncode, normalize(done.stdout, project), edn, snapshot_of(edn))
+    return Outcome(
+        done.returncode,
+        normalize(done.stdout, project),
+        replace_root(done.stderr, project),
+        edn,
+        snapshot_of(edn),
+    )
 
 
 def run_pair(run: dict, ctx: Context) -> tuple[Outcome, Outcome]:
@@ -424,6 +437,7 @@ def record_run(run_id: str, outcome: Outcome, parity: Path) -> None:
     target.mkdir(parents=True)
     (target / "exit.txt").write_text(f"{outcome.code}\n", encoding="utf-8")
     (target / "stdout.txt").write_bytes(outcome.stdout)
+    (target / "stderr.txt").write_bytes(outcome.stderr)
     if outcome.edn is not None:
         (target / "crap.edn").write_bytes(outcome.edn)
 

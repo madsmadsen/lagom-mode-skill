@@ -1,0 +1,2 @@
++ (<ROOT>) echo '# changed' >> app.py && mkdir -p target/coverage/python && cp lcov.txt target/coverage/python/lcov.info
+Wrote <ROOT>/.metrics/crap.edn

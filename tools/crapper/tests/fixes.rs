@@ -126,7 +126,7 @@ fn recorded(fix: &str) -> Outcome {
     Outcome {
         code: code.trim().parse().expect("exit.txt holds a number"),
         stdout: fs::read_to_string(dir.join("stdout.txt")).expect("recorded stdout.txt"),
-        stderr: String::new(),
+        stderr: fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default(),
     }
 }
 
@@ -584,4 +584,34 @@ fn cr_43_csharp_collector_install() {
         has_coverage(out, "Add", "100.0%")
     });
     assert_csharp_install_keeps_the_project_files("csharp-collector-install");
+}
+
+// fix: threshold-no-row-exit-6 (CR-46, item 3). --threshold with a table that has no row exits 6 and names it on stderr.
+#[test]
+fn fix_threshold_no_row_exit_6_ends_the_run_with_exit_6() {
+    check("threshold-no-row-exit-6", |out| {
+        out.code == 6
+            && out
+                .stderr
+                .contains("CRAP threshold cannot be checked: the table has no row")
+    });
+}
+
+// fix: empty-table-notes (CR-46, items 1 and 2). An empty table names its reason, and a line past the end of the file is named.
+#[test]
+fn fix_empty_table_notes_names_the_reason_and_the_line() {
+    check("empty-table-notes", |out| {
+        out.stderr
+            .contains("No row: no function holds a line of --lines")
+            && out.stderr.contains("Line 50 is past the end of app.py")
+    });
+}
+
+// fix: source-changed-note (CR-46, item 4). A selected source file that changes while the coverage command runs is named on stderr.
+#[test]
+fn fix_source_changed_note_names_the_changed_file() {
+    check("source-changed-note", |out| {
+        out.stderr
+            .contains("Source file changed while coverage ran: app.py")
+    });
 }

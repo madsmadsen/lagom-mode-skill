@@ -193,3 +193,24 @@ description = "Difference from the original, not from an upstream issue (CR-43).
 behavior = "The port adds `coverlet.collector` to each test project of a C# unit that lacks it. A test project is a `*.csproj` that names `Microsoft.NET.Test.Sdk` or whose `<Project>` element has `Sdk=\"MSTest.Sdk`, with or without a version. The collector is present when the project file or a `Directory.Build.props` up to the project root names `coverlet.collector`. The port snapshots the project file, `packages.lock.json` beside it, and each `Directory.Packages.props` up to the project root, then runs `dotnet add <project> package coverlet.collector` with no version, `dotnet restore <solution>`, restores each file byte for byte from a drop guard, and runs `dotnet test <solution> --no-restore` with the collector arguments. A failed add warns and skips the unit. A failed restore warns, puts the files back, and skips the unit. The snapshot folder is `<root>/target/.crapper-csharp-restore/`, and the next crapper run restores a folder that a killed run left. The port reads only `pid.txt` of `<root>/target/.mutator-csharp-restore/` and backs off while that process is live."
 fixture = "csharp-collector-install"
 approved_by = "Mads Madsen"
+
+# CR-46: --threshold with a table that has no row exits 6. The original exits 0 and prints no reason.
+[[fix]]
+id = "threshold-no-row-exit-6"
+description = "A file with no function and --threshold: the table has no row, so the run exits 6 with the threshold line on stderr. The original exits 0."
+behavior = "CR-46 item 3: --threshold and an empty table end the run with exit 6 and print CRAP threshold cannot be checked: the table has no row."
+fixture = "threshold-no-row-exit-6"
+
+# CR-46: the reason line and the line notes for an empty table. The original rejects --lines with exit 1.
+[[fix]]
+id = "empty-table-notes"
+description = "A run with --no-coverage and --lines for a line past the end of the file: the table has no row. The original rejects --lines."
+behavior = "CR-46 items 1 and 2: the stderr names the reason No row: no function holds a line of --lines and the line past the end of the file."
+fixture = "empty-table-notes"
+
+# CR-46: a selected source file that changes while the coverage command runs is named on stderr.
+[[fix]]
+id = "source-changed-note"
+description = "A coverage command that changes a selected source file. The original prints no note about the change."
+behavior = "CR-46 item 4: stderr names the file with Source file changed while coverage ran: app.py."
+fixture = "source-changed-note"

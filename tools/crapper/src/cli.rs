@@ -11,8 +11,9 @@ use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
+use std::time::SystemTime;
 
-use crate::analyze::analyze_files;
+use crate::analyze::{analyze_files, Analysis, LineNote};
 use crate::coverage::{load_bundle, load_named_bundle, report_paths, CoverageBundle};
 use crate::discover::{
     is_test_file, iter_source_files, language_of, CLOJURE_TEST_SUFFIXES, GO_TEST_SUFFIX,
@@ -71,6 +72,7 @@ Exit codes:
   1  usage error or another failure
   2  the worst CRAP score is above --threshold
   4  coverage command failed
+  6  no row to check against --threshold
 
 Arguments:
   path              File or directory to analyze. Test paths are included when
@@ -514,12 +516,73 @@ fn threshold_status(threshold: Option<f64>, entries: &[Entry]) -> i32 {
         .filter_map(|entry| entry.crap)
         .reduce(f64::max);
     match (threshold, worst) {
+        (Some(_), _) if entries.is_empty() => {
+            eprintln!("CRAP threshold cannot be checked: the table has no row");
+            6
+        }
         (Some(limit), Some(worst)) if worst > limit => {
             eprintln!("CRAP threshold exceeded: {worst:.1} > {limit:.1}");
             2
         }
         _ => 0,
     }
+}
+
+const MAX_LINE_NOTES: usize = 20;
+
+/// The notes that name each line of `--lines` that no function holds, at most `MAX_LINE_NOTES`.
+fn line_note_lines(notes: &[LineNote]) -> Vec<String> {
+    let mut lines: Vec<String> = notes
+        .iter()
+        .take(MAX_LINE_NOTES)
+        .map(|note| {
+            if note.past_end {
+                format!("Line {} is past the end of {}", note.line, note.path)
+            } else {
+                format!(
+                    "Line {} is in no scored function of {}",
+                    note.line, note.path
+                )
+            }
+        })
+        .collect();
+    if notes.len() > MAX_LINE_NOTES {
+        lines.push(format!("and {} more", notes.len() - MAX_LINE_NOTES));
+    }
+    lines
+}
+
+/// The reason that an empty table has no row. Without a function in the files, the table
+/// is empty for that reason; otherwise `--lines` removed every function.
+fn no_row_reason(functions: usize) -> &'static str {
+    if functions == 0 {
+        "No row: no source file holds a function"
+    } else {
+        "No row: no function holds a line of --lines"
+    }
+}
+
+type Stamp = Option<(u64, SystemTime)>;
+
+fn stamp(file: &Path) -> Stamp {
+    fs::metadata(file)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok().map(|time| (metadata.len(), time)))
+}
+
+/// The paths of the files whose size or modification time differ from `before`.
+fn changed_sources(files: &[PathBuf], before: &[Stamp], root: &Path) -> Vec<String> {
+    files
+        .iter()
+        .zip(before)
+        .filter(|(file, before)| stamp(file) != **before)
+        .map(|(file, _)| {
+            file.strip_prefix(root)
+                .unwrap_or(file.as_path())
+                .display()
+                .to_string()
+        })
+        .collect()
 }
 
 fn show_help(message: &str, exit_code: i32) -> i32 {
@@ -537,7 +600,7 @@ fn fail(message: &str) -> i32 {
 }
 
 /// Selects the files, runs coverage, and scores them. `Ok(None)` means there was nothing to analyze.
-fn scored_entries(options: &Options, root: &Path) -> Result<Option<Vec<Entry>>, i32> {
+fn scored_entries(options: &Options, root: &Path) -> Result<Option<Analysis>, i32> {
     let files = match select_files(options) {
         Ok(files) => files,
         Err(error) => {
@@ -547,27 +610,39 @@ fn scored_entries(options: &Options, root: &Path) -> Result<Option<Vec<Entry>>, 
     };
     if files.is_empty() {
         println!("No source files to analyze.");
+        eprintln!("No row: no source file was selected");
         return Ok(None);
     }
+    let before: Vec<Stamp> = files.iter().map(|file| stamp(file)).collect();
     let mut bundle = match coverage_bundle(options, root, &files) {
         Ok(bundle) => bundle,
         Err(CoverageError::CommandFailed) => return Err(COMMAND_FAILED_CODE),
         Err(CoverageError::Other(message)) => return Err(fail(&message)),
     };
+    for changed in changed_sources(&files, &before, root) {
+        eprintln!("Source file changed while coverage ran: {changed}");
+    }
     match analyze_files(&files, root, bundle.as_mut(), options.lines.as_ref()) {
-        Ok(entries) => Ok(Some(entries)),
+        Ok(analysis) => Ok(Some(analysis)),
         Err(error) => Err(fail(&error)),
     }
 }
 
 /// Writes the metrics file, prints the report, and returns the threshold exit status.
-fn report(options: &Options, root: &Path, entries: &[Entry]) -> i32 {
+fn report(options: &Options, root: &Path, analysis: &Analysis) -> i32 {
+    let entries = &analysis.entries;
     let metrics = match write_metrics(entries, root) {
         Ok(path) => path,
         Err(error) => return fail(&error.to_string()),
     };
     print!("{}", format_report(entries));
+    for line in line_note_lines(&analysis.line_notes) {
+        eprintln!("{line}");
+    }
     eprintln!("Wrote {}", metrics.display());
+    if entries.is_empty() {
+        eprintln!("{}", no_row_reason(analysis.functions));
+    }
     threshold_status(options.threshold, entries)
 }
 
@@ -615,7 +690,7 @@ fn analyze(options: &Options) -> i32 {
         return coverage_only(options);
     }
     match scored_entries(options, &root) {
-        Ok(Some(entries)) => report(options, &root, &entries),
+        Ok(Some(analysis)) => report(options, &root, &analysis),
         Ok(None) => 0,
         Err(code) => code,
     }
@@ -937,7 +1012,7 @@ mod tests {
         };
         assert_eq!(threshold_status(Some(10.0), &[entry(10.0)]), 0);
         assert_eq!(threshold_status(Some(9.99), &[entry(10.0)]), 2);
-        assert_eq!(threshold_status(Some(1.0), &[]), 0);
+        assert_eq!(threshold_status(Some(1.0), &[]), 6);
         assert_eq!(threshold_status(None, &[entry(10.0)]), 0);
     }
 

@@ -754,3 +754,36 @@ setup = ["mv src/Demo/Board.cs.txt src/Demo/Board.cs"]
 requires = []
 covers = []
 fix = "csharp-collector-install"
+
+# CR-46: --threshold with a table that has no row ends with exit 6. The original exits 0.
+[[run]]
+id = "fix-threshold-no-row-exit-6"
+fixture = "threshold-no-row-exit-6"
+args = ["--no-coverage", "--threshold", "10"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py"]
+requires = []
+covers = []
+fix = "threshold-no-row-exit-6"
+
+# CR-46: the reason line and the line notes for a run whose table has no row. The original rejects --lines.
+[[run]]
+id = "fix-empty-table-notes"
+fixture = "empty-table-notes"
+args = ["--no-coverage", "--lines", "50"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py"]
+requires = []
+covers = []
+fix = "empty-table-notes"
+
+# CR-46: a selected source file that changes while the coverage command runs is named on stderr.
+[[run]]
+id = "fix-source-changed-note"
+fixture = "source-changed-note"
+args = ["--coverage-command", "echo '# changed' >> app.py && mkdir -p target/coverage/python && cp lcov.txt target/coverage/python/lcov.info"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py"]
+requires = []
+covers = []
+fix = "source-changed-note"

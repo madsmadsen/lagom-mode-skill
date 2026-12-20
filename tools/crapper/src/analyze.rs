@@ -68,12 +68,29 @@ fn holds_a_line(function: &Function, lines: Option<&BTreeSet<u32>>) -> bool {
     })
 }
 
+/// A line of `--lines` that the notes of CR-46 name.
+#[derive(Debug, PartialEq)]
+pub struct LineNote {
+    pub path: String,
+    pub line: u32,
+    pub past_end: bool,
+}
+
+/// What a run found: the entries, the functions of the selected files before `--lines`
+/// removes any, and the lines of `--lines` that name no function.
+#[derive(Debug)]
+pub struct Analysis {
+    pub entries: Vec<Entry>,
+    pub functions: usize,
+    pub line_notes: Vec<LineNote>,
+}
+
 pub fn analyze_files(
     files: &[PathBuf],
     project_root: &Path,
     bundle: Option<&mut CoverageBundle>,
     lines: Option<&BTreeSet<u32>>,
-) -> Result<Vec<Entry>, String> {
+) -> Result<Analysis, String> {
     let root = resolve(project_root);
     let resolved: Vec<PathBuf> = files.iter().map(|file| resolve(file)).collect();
     let mut bundle = bundle;
@@ -87,6 +104,8 @@ pub fn analyze_files(
     let coverage = bundle.as_deref();
     let root_text = root.to_string_lossy();
     let mut entries = Vec::new();
+    let mut function_count = 0;
+    let mut line_notes = Vec::new();
     for file in &resolved {
         let Some(language) = language_of(file) else {
             continue;
@@ -94,6 +113,10 @@ pub fn analyze_files(
         let source = read_source(file)?;
         let relative = source_path(file, &root);
         let functions = functions_in_file(language, &source, &relative, &root_text);
+        function_count += functions.len();
+        if let Some(lines) = lines {
+            line_notes.extend(notes_for_lines(lines, &functions, &source, &relative));
+        }
         for function in &functions {
             if !holds_a_line(function, lines) {
                 continue;
@@ -105,7 +128,40 @@ pub fn analyze_files(
             ));
         }
     }
-    Ok(sort_entries(entries))
+    Ok(Analysis {
+        entries: sort_entries(entries),
+        functions: function_count,
+        line_notes,
+    })
+}
+
+fn notes_for_lines(
+    lines: &BTreeSet<u32>,
+    functions: &[Function],
+    source: &str,
+    path: &str,
+) -> Vec<LineNote> {
+    let line_count = source.lines().count() as u32;
+    lines
+        .iter()
+        .filter_map(|&line| {
+            if line > line_count {
+                return Some(LineNote {
+                    path: path.to_string(),
+                    line,
+                    past_end: true,
+                });
+            }
+            let held = functions
+                .iter()
+                .any(|function| function.start_line <= line && line <= function.end_line);
+            (!held).then(|| LineNote {
+                path: path.to_string(),
+                line,
+                past_end: false,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -121,8 +177,9 @@ mod tests {
         let root = dir.path();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/app.py"), "def run():\n    return 1\n").unwrap();
-        let entries =
-            analyze_files(&[root.join("src/app.py")], root, None, None).expect("analysis succeeds");
+        let entries = analyze_files(&[root.join("src/app.py")], root, None, None)
+            .expect("analysis succeeds")
+            .entries;
         assert_eq!(
             entries,
             vec![Entry {
@@ -193,7 +250,8 @@ mod tests {
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("notes.md"), "# notes\n").unwrap();
         let entries = analyze_files(&[dir.path().join("notes.md")], dir.path(), None, None)
-            .expect("analysis succeeds");
+            .expect("analysis succeeds")
+            .entries;
         assert!(entries.is_empty());
     }
 
@@ -203,7 +261,8 @@ mod tests {
         let dir = tempdir().unwrap();
         let root = dir.path();
         std::os::unix::fs::symlink("/nonexistent/notes.md", root.join("notes.md")).unwrap();
-        let entries = analyze_files(&[root.join("notes.md")], root, None, None);
+        let entries = analyze_files(&[root.join("notes.md")], root, None, None)
+            .map(|analysis| analysis.entries);
         assert_eq!(entries, Ok(vec![]));
     }
 
@@ -270,7 +329,8 @@ mod tests {
         .unwrap();
         let mut bundle = crate::coverage::load_bundle(root).unwrap();
         let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
-            .expect("analysis succeeds");
+            .expect("analysis succeeds")
+            .entries;
         let coverage = |name: &str| {
             entries
                 .iter()
@@ -307,7 +367,8 @@ mod tests {
         .unwrap();
         let mut bundle = crate::coverage::load_bundle(root).unwrap();
         let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
-            .expect("analysis succeeds");
+            .expect("analysis succeeds")
+            .entries;
         let coverage = |name: &str| {
             entries
                 .iter()
@@ -353,7 +414,8 @@ mod tests {
         .unwrap();
         let mut bundle = crate::coverage::load_bundle(root).unwrap();
         let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
-            .expect("analysis succeeds");
+            .expect("analysis succeeds")
+            .entries;
         let coverage = |name: &str| {
             entries
                 .iter()
@@ -407,7 +469,8 @@ mod tests {
         .unwrap();
         let mut bundle = crate::coverage::load_bundle(root).unwrap();
         let entries = analyze_files(&[root.join("src/main.cs")], root, Some(&mut bundle), None)
-            .expect("analysis succeeds");
+            .expect("analysis succeeds")
+            .entries;
         let coverage = |name: &str| {
             entries
                 .iter()
