@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::coverage::CoverageBundle;
+use crate::coverage_report::CoverageBundle;
 use crate::crap::{make_entry, sort_entries};
 use crate::discover::{language_of, resolve};
 use crate::languages::functions_in_file;
@@ -327,7 +327,7 @@ mod tests {
             "TN:\nSF:src/main.ts\nDA:2,1\nDA:3,1\nDA:4,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nDA:10,0\nDA:12,1\nDA:14,1\nDA:15,1\nBRDA:9,1,0,0\nend_of_record\n",
         )
         .unwrap();
-        let mut bundle = crate::coverage::load_bundle(root).unwrap();
+        let mut bundle = crate::coverage_report::load_bundle(root).unwrap();
         let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
             .expect("analysis succeeds")
             .entries;
@@ -365,7 +365,7 @@ mod tests {
             "SF:src/main.ts\nDA:2,1\nDA:3,1\nDA:5,0\nBRDA:2,0,0,1\nBRDA:2,0,1,0\nend_of_record\n",
         )
         .unwrap();
-        let mut bundle = crate::coverage::load_bundle(root).unwrap();
+        let mut bundle = crate::coverage_report::load_bundle(root).unwrap();
         let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
             .expect("analysis succeeds")
             .entries;
@@ -412,7 +412,7 @@ mod tests {
             "TN:\nSF:src/main.ts\nDA:2,1\nDA:3,0\nDA:4,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nDA:10,0\nDA:12,1\nDA:14,1\nDA:15,1\nBRDA:9,1,0,0\nend_of_record\n",
         )
         .unwrap();
-        let mut bundle = crate::coverage::load_bundle(root).unwrap();
+        let mut bundle = crate::coverage_report::load_bundle(root).unwrap();
         let entries = analyze_files(&[root.join("src/main.ts")], root, Some(&mut bundle), None)
             .expect("analysis succeeds")
             .entries;
@@ -467,7 +467,7 @@ mod tests {
             "TN:\nSF:src/main.cs\nDA:5,1\nDA:6,1\nDA:7,1\nDA:8,1\nDA:9,1\nDA:10,1\nDA:11,1\nDA:12,0\nDA:13,0\nDA:14,0\nDA:15,0\nDA:16,0\nDA:17,0\nDA:18,0\nDA:19,0\nDA:20,1\nBRDA:14,0,0,0\nend_of_record\n",
         )
         .unwrap();
-        let mut bundle = crate::coverage::load_bundle(root).unwrap();
+        let mut bundle = crate::coverage_report::load_bundle(root).unwrap();
         let entries = analyze_files(&[root.join("src/main.cs")], root, Some(&mut bundle), None)
             .expect("analysis succeeds")
             .entries;

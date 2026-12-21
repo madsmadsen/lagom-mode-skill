@@ -6,7 +6,7 @@
 
 pub mod analyze;
 pub mod cli;
-pub mod coverage;
+pub mod coverage_report;
 pub mod crap;
 pub mod discover;
 pub mod languages;

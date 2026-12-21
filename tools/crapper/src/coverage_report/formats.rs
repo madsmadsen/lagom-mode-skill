@@ -325,7 +325,7 @@ fn method_percent(method: &JacocoMethod) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::coverage::paths::source_parts;
+    use crate::coverage_report::paths::source_parts;
 
     fn profile(text: &str) -> Keyed<Vec<GoSegment>> {
         parse_go_profile(text).expect("valid profile")

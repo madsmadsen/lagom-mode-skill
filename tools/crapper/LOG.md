@@ -830,3 +830,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Fix entries: `threshold-no-row-exit-6` (exit 6), `empty-table-notes` (the reason and the line notes), and `source-changed-note` (the changed source file). Each has a fixture, a run in `parity/coverage.toml`, a recording of the original with `stderr.txt`, and a `fix_*` test in `tests/fixes.rs`. The entries are unapproved, so `ac_24_fixes_entries_approved` still fails until Mads Madsen approves them.
 - Tests: `tests/cr46_notes.rs` (15 tests for the notes, exit 6, and the source-change note). The exit codes of an existing table with a row are unchanged.
 - Checks: `cargo test -- --skip ac_24_fixes_entries_approved` passed, `cargo clippy --all-targets` no issues, `cargo fmt --check` clean.
+
+## 2026-12-21: rename the coverage module to coverage_report (CR-46, issue 2)
+
+- Reason: The mutator worker overlay skips a directory named `coverage` (`SKIP_LINK` in `tools/mutator/src/workers.rs`), so the W2 mutation gate could not compile the crate. The user chose to rename the module before W2 merges instead of adding a scratch-copy workaround.
+- Change: `git mv tools/crapper/src/coverage tools/crapper/src/coverage_report`; `pub mod coverage_report` in `src/lib.rs`; updated `crate::coverage` paths in `src/analyze.rs`, `src/cli.rs`, and the unit tests of `src/coverage_report/formats.rs`. The public CLI behavior does not change.
+- Checks: `cargo test --manifest-path tools/crapper/Cargo.toml --lib --test cr46_notes --test cli --test fixes --test recorded` passed (624 tests in 5 suites).

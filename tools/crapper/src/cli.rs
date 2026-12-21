@@ -14,7 +14,7 @@ use std::process::{Command, ExitStatus, Output};
 use std::time::SystemTime;
 
 use crate::analyze::{analyze_files, Analysis, LineNote};
-use crate::coverage::{load_bundle, load_named_bundle, report_paths, CoverageBundle};
+use crate::coverage_report::{load_bundle, load_named_bundle, report_paths, CoverageBundle};
 use crate::discover::{
     is_test_file, iter_source_files, language_of, CLOJURE_TEST_SUFFIXES, GO_TEST_SUFFIX,
     JS_TEST_SUFFIXES, SKIP_DIRS, TEST_DIRS,
