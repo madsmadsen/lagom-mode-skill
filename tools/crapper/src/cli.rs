@@ -219,16 +219,24 @@ fn apply_option(options: &mut Options, args: &[String], index: usize) -> Result<
     Ok(1)
 }
 
-/// Stores the value of an option that takes one. `--threshold` is the default case.
+/// Stores the value of an option that takes one.
 fn apply_value(options: &mut Options, option: &str, value: String) -> Result<(), String> {
     match option {
         "-s" | "--source-root" => options.source_roots.push(value),
         "--root" => options.project_root = PathBuf::from(value),
         "--coverage-command" => options.coverage_command = Some(value),
         "--coverage-report" => options.coverage_reports.push(value),
-        "--coverage-basis" => options.coverage_basis = parse_coverage_basis(&value)?,
-        "--lines" => options.lines = Some(parse_lines(&value)?),
-        _ => options.threshold = Some(parse_threshold(&value)?),
+        _ => apply_parsed_value(options, option, &value)?,
+    }
+    Ok(())
+}
+
+/// Stores an option whose value needs parsing. `--threshold` is the default case.
+fn apply_parsed_value(options: &mut Options, option: &str, value: &str) -> Result<(), String> {
+    match option {
+        "--coverage-basis" => options.coverage_basis = parse_coverage_basis(value)?,
+        "--lines" => options.lines = Some(parse_lines(value)?),
+        _ => options.threshold = Some(parse_threshold(value)?),
     }
     Ok(())
 }
