@@ -15,8 +15,8 @@ use std::process::Output;
 use common::{
     assert_no_snapshot, assert_run_ok, complexity_two_source, coverage_cell, crapper_in, exit_code,
     lcov_record, lcov_with_branch_records, run_existing_basis, snapshot_text, stderr, stdout,
-    table_basis, table_crap, write_file, write_form_project, write_go_project, write_java_project,
-    write_python_project, CHOOSE_SOURCE,
+    table_basis, table_crap, write_file, write_project, write_python_project, CHOOSE_SOURCE,
+    FORM_PROJECT, GO_PROJECT, JAVA_PROJECT,
 };
 
 fn run_basis(root: &Path, rule: Option<&str>) -> Output {
@@ -130,7 +130,7 @@ fn cr_48_a_bad_value_exits_1() {
 fn cr_48_line_basis_has_no_effect_on_go_coverage() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
-    write_go_project(root);
+    write_project(root, GO_PROJECT);
 
     let baseline = run_basis(root, Some("line"));
     assert_run_ok(&baseline, root);
@@ -151,7 +151,7 @@ fn cr_48_line_basis_has_no_effect_on_go_coverage() {
 fn cr_48_line_basis_has_no_effect_on_jacoco_coverage() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
-    write_java_project(root);
+    write_project(root, JAVA_PROJECT);
 
     let baseline = run_basis(root, Some("line"));
     assert_run_ok(&baseline, root);
@@ -172,7 +172,7 @@ fn cr_48_line_basis_has_no_effect_on_jacoco_coverage() {
 fn cr_48_line_basis_has_no_effect_on_form_coverage() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
-    write_form_project(root);
+    write_project(root, FORM_PROJECT);
 
     let baseline = run_basis(root, Some("line"));
     assert_run_ok(&baseline, root);

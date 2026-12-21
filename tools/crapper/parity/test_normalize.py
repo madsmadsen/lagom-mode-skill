@@ -50,33 +50,39 @@ class NormalizeGoTestTime(unittest.TestCase):
 
 
 class NormalizePortOnlyHelp(unittest.TestCase):
-    def test_lines_help_block_is_left_out(self):
-        # CR-26: the port lists --lines in its help text. The original has no such option.
-        before = b"  --threshold <number>          Exit 2.\n"
-        after = b"\nArguments:\n"
-        block = run.PORT_ONLY_HELP[0]
-        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
-
-    def test_coverage_only_help_block_is_left_out(self):
-        # CR-37: the port lists --coverage-only in its help text. The original has no such option.
-        before = b"  --coverage-command <cmd>      Run this command.\n"
-        after = b"  --threshold <number>          Exit 2.\n"
-        block = run.PORT_ONLY_HELP[1]
-        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
-
-    def test_coverage_report_help_block_is_left_out(self):
-        # CR-38: the port lists --coverage-report in its help text. The original has no such option.
-        before = b"  --coverage-only               Run --coverage-command.\n"
-        after = b"  --threshold <number>          Exit 2.\n"
-        block = run.PORT_ONLY_HELP[2]
-        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
-
-    def test_exit_codes_block_is_left_out(self):
-        # CR-3, CR-13: the port documents its exit codes. The original has no such block.
-        before = b"  --threshold <number>          Exit 2.\n\n"
-        after = b"Arguments:\n"
-        block = run.PORT_ONLY_HELP[3]
-        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
+    def test_port_only_help_blocks_are_left_out(self):
+        # CR-26, CR-37, CR-38, CR-3, CR-13, CR-48: each port-only help block is removed.
+        cases = [
+            (
+                b"  --threshold <number>          Exit 2.\n",
+                b"\nArguments:\n",
+                0,
+            ),
+            (
+                b"  --coverage-command <cmd>      Run this command.\n",
+                b"  --threshold <number>          Exit 2.\n",
+                1,
+            ),
+            (
+                b"  --coverage-only               Run --coverage-command.\n",
+                b"  --threshold <number>          Exit 2.\n",
+                2,
+            ),
+            (
+                b"  --threshold <number>          Exit 2.\n\n",
+                b"Arguments:\n",
+                3,
+            ),
+            (
+                b"  --coverage-report <path>      Read this coverage report.\n",
+                b"  --threshold <number>          Exit 2.\n",
+                7,
+            ),
+        ]
+        for before, after, index in cases:
+            with self.subTest(index=index):
+                block = run.PORT_ONLY_HELP[index]
+                self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
 
     def test_csharp_languages_help_block_is_left_out(self):
         # CR-40: the port reads C#. The original reads no C#.
@@ -96,13 +102,6 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         table = b"  Python       coverage.py LCOV, via pytest or unittest, per project\n"
         normalized = run.normalize(table + run.PORT_ONLY_HELP[6], MISSING)
         self.assertEqual(normalized, table)
-
-    def test_coverage_basis_help_block_is_left_out(self):
-        # CR-48: the port lists --coverage-basis in its help text. The original has no such option.
-        before = b"  --coverage-report <path>      Read this coverage report.\n"
-        after = b"  --threshold <number>          Exit 2.\n"
-        block = run.PORT_ONLY_HELP[7]
-        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
 
     def test_port_help_without_port_only_blocks_is_the_recorded_help(self):
         # CR-40, CR-26, CR-37, CR-38, CR-3, CR-13: every port-only block is removed from the help
@@ -143,8 +142,7 @@ class NormalizeBasisColumn(unittest.TestCase):
 
     def test_five_spaces_after_basis_is_not_a_basis_header(self):
         # CR-50: only the header that ends with Basis and its 6 padding spaces starts the column.
-        text = b"note Basis     \n"
-        self.assertEqual(run.normalize(text, MISSING), text)
+        self.assertEqual(run.normalize(b"note Basis     \n", MISSING), b"note Basis     \n")
 
     def test_text_after_an_empty_line_is_not_trimmed(self):
         # CR-50: the table ends at the next empty line.

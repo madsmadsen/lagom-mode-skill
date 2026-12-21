@@ -117,18 +117,10 @@ pub fn table_crap(output: &Output, name: &str) -> String {
         .to_string()
 }
 
-pub fn table_header(output: &Output) -> String {
+pub fn table_line(output: &Output, prefix: &str) -> String {
     stdout(output)
         .lines()
-        .find(|line| line.starts_with("Function"))
-        .unwrap_or_default()
-        .to_string()
-}
-
-pub fn table_separator(output: &Output) -> String {
-    stdout(output)
-        .lines()
-        .find(|line| line.starts_with("---"))
+        .find(|line| line.starts_with(prefix))
         .unwrap_or_default()
         .to_string()
 }
@@ -137,87 +129,10 @@ pub fn snapshot_text(root: &Path) -> String {
     fs::read_to_string(snapshot_path(root)).expect("snapshot written")
 }
 
-pub fn write_go_project(root: &Path) {
-    write_file(root, "go.mod", "module example.com/gofixture\n\ngo 1.21\n");
-    write_file(
-        root,
-        "calc/calc.go",
-        r#"package calc
-
-func Grade(score int) string {
-	if score >= 90 {
-		return "A"
-	} else if score >= 80 {
-		return "B"
-	}
-	return "C"
-}
-
-func Sum(xs []int) int {
-	total := 0
-	for _, x := range xs {
-		total += x
-	}
-	return total
-}
-"#,
-    );
-    write_file(
-        root,
-        "target/coverage/go/coverage.out",
-        "mode: set\nexample.com/gofixture/calc/calc.go:3.25,4.19 1 1\nexample.com/gofixture/calc/calc.go:4.20,5.10 1 1\nexample.com/gofixture/calc/calc.go:6.23,7.10 1 0\nexample.com/gofixture/calc/calc.go:9.2,9.13 1 0\nexample.com/gofixture/calc/calc.go:12.25,13.13 1 1\nexample.com/gofixture/calc/calc.go:14.24,15.10 1 1\nexample.com/gofixture/calc/calc.go:17.2,17.15 1 1\n",
-    );
-}
-
-pub fn write_java_project(root: &Path) {
-    write_file(
-        root,
-        "src/demo/pkg/Board.java",
-        r#"package demo.pkg;
-
-public class Board {
-    public int place(int x, int y) {
-        if (x < 0 || y < 0) {
-            return -1;
-        }
-        for (int i = 0; i < x; i++) {
-            y += i;
-        }
-        return y > 10 ? y : 10;
+pub fn write_project(root: &Path, files: &[(&str, &str)]) {
+    for &(relative, content) in files {
+        write_file(root, relative, content);
     }
-
-    public String name(int k) {
-        switch (k) {
-            case 1:
-                return "one";
-            case 2:
-                return "two";
-            default:
-                return "many";
-        }
-    }
-}
-"#,
-    );
-    write_file(
-        root,
-        "target/site/jacoco/jacoco.xml",
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.0//EN" "report.dtd">
-<report name="board">
-  <package name="demo/pkg">
-    <class name="demo/pkg/Board" sourcefilename="Board.java">
-      <method name="place" desc="(II)I" line="4">
-        <counter type="INSTRUCTION" missed="6" covered="4"/>
-      </method>
-      <method name="name" desc="(I)Ljava/lang/String;" line="14">
-        <counter type="INSTRUCTION" missed="0" covered="7"/>
-      </method>
-    </class>
-  </package>
-</report>
-"#,
-    );
 }
 
 pub fn write_python_project(root: &Path, source: &str, lcov: &str) {
@@ -264,15 +179,92 @@ pub fn lcov_with_branch_records(path: &str, line_count: u32, records: &[(u32, u3
     out
 }
 
-pub fn write_form_project(root: &Path) {
-    write_file(
-        root,
+pub const GO_PROJECT: &[(&str, &str)] = &[
+    ("go.mod", "module example.com/gofixture\n\ngo 1.21\n"),
+    (
+        "calc/calc.go",
+        r#"package calc
+
+func Grade(score int) string {
+	if score >= 90 {
+		return "A"
+	} else if score >= 80 {
+		return "B"
+	}
+	return "C"
+}
+
+func Sum(xs []int) int {
+	total := 0
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}
+"#,
+    ),
+    (
+        "target/coverage/go/coverage.out",
+        "mode: set\nexample.com/gofixture/calc/calc.go:3.25,4.19 1 1\nexample.com/gofixture/calc/calc.go:4.20,5.10 1 1\nexample.com/gofixture/calc/calc.go:6.23,7.10 1 0\nexample.com/gofixture/calc/calc.go:9.2,9.13 1 0\nexample.com/gofixture/calc/calc.go:12.25,13.13 1 1\nexample.com/gofixture/calc/calc.go:14.24,15.10 1 1\nexample.com/gofixture/calc/calc.go:17.2,17.15 1 1\n",
+    ),
+];
+
+pub const JAVA_PROJECT: &[(&str, &str)] = &[
+    (
+        "src/demo/pkg/Board.java",
+        r#"package demo.pkg;
+
+public class Board {
+    public int place(int x, int y) {
+        if (x < 0 || y < 0) {
+            return -1;
+        }
+        for (int i = 0; i < x; i++) {
+            y += i;
+        }
+        return y > 10 ? y : 10;
+    }
+
+    public String name(int k) {
+        switch (k) {
+            case 1:
+                return "one";
+            case 2:
+                return "two";
+            default:
+                return "many";
+        }
+    }
+}
+"#,
+    ),
+    (
+        "target/site/jacoco/jacoco.xml",
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.0//EN" "report.dtd">
+<report name="board">
+  <package name="demo/pkg">
+    <class name="demo/pkg/Board" sourcefilename="Board.java">
+      <method name="place" desc="(II)I" line="4">
+        <counter type="INSTRUCTION" missed="6" covered="4"/>
+      </method>
+      <method name="name" desc="(I)Ljava/lang/String;" line="14">
+        <counter type="INSTRUCTION" missed="0" covered="7"/>
+      </method>
+    </class>
+  </package>
+</report>
+"#,
+    ),
+];
+
+pub const FORM_PROJECT: &[(&str, &str)] = &[
+    (
         "src/demo/core.clj",
         "(ns demo.core)\n\n(defn choose [x]\n  (if (pos? x) 1 0))\n",
-    );
-    write_file(
-        root,
+    ),
+    (
         "target/coverage/demo/core.clj.html",
         "<span class=\"pc\" title=\"1 out of 2 forms covered\">   4&nbsp;&nbsp;(if (pos? x) 1 0)</span>",
-    );
-}
+    ),
+];

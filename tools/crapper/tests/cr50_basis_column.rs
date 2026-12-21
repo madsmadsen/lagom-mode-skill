@@ -14,9 +14,9 @@ use std::path::Path;
 
 use common::{
     assert_run_ok, coverage_cell, crapper_in, exit_code, lcov_record, lcov_with_branch_records,
-    snapshot_path, snapshot_text, stderr, table_basis, table_crap, table_header, table_row,
-    table_separator, write_file, write_form_project, write_go_project, write_java_project,
-    write_python_project, CHOOSE_SOURCE,
+    snapshot_path, snapshot_text, stderr, table_basis, table_crap, table_line, table_row,
+    write_file, write_project, write_python_project, CHOOSE_SOURCE, FORM_PROJECT, GO_PROJECT,
+    JAVA_PROJECT,
 };
 
 fn run_existing(root: &Path) -> std::process::Output {
@@ -38,11 +38,11 @@ fn cr_50_the_table_has_a_basis_column_at_the_end() {
 
     let output = run_existing(root);
     assert_run_ok(&output, root);
-    let header = table_header(&output);
+    let header = table_line(&output, "Function");
     assert_eq!(header.chars().count(), 100, "header was: {header:?}");
     assert!(header.ends_with(" Basis      "), "header was: {header:?}");
     assert_eq!(header.split_whitespace().last(), Some("Basis"));
-    let separator = table_separator(&output);
+    let separator = table_line(&output, "---");
     assert_eq!(separator, "-".repeat(header.len()));
     let row = table_row(&output, "choose").expect("choose row");
     assert!(row.ends_with(" line       "), "row was: {row:?}");
@@ -59,8 +59,8 @@ fn cr_50_the_header_and_the_separator_include_the_column() {
     let output = crapper_in(root, &["--no-coverage"]);
     assert_run_ok(&output, root);
     let header = "Function                       Namespace                             CC    Cov%     CRAP Basis      ";
-    assert_eq!(table_header(&output), header);
-    assert_eq!(table_separator(&output), "-".repeat(header.len()));
+    assert_eq!(table_line(&output, "Function"), header);
+    assert_eq!(table_line(&output, "---"), "-".repeat(header.len()));
 }
 
 // CR-50: the columns before Basis keep their widths and places.
@@ -74,7 +74,7 @@ fn cr_50_the_other_columns_keep_their_places() {
     assert_run_ok(&output, root);
     let old_header =
         "Function                       Namespace                             CC    Cov%     CRAP";
-    let header = table_header(&output);
+    let header = table_line(&output, "Function");
     assert_eq!(&header[..old_header.len()], old_header);
     assert_eq!(&header[old_header.len()..], " Basis      ");
     let old_row = format!(
@@ -123,19 +123,19 @@ fn cr_50_a_branch_row_shows_branch() {
 fn cr_50_go_jacoco_and_form_rows_show_their_basis() {
     let temp = tempfile::tempdir().expect("tempdir");
     let go = temp.path().join("go");
-    write_go_project(&go);
+    write_project(&go, GO_PROJECT);
     let output = run_existing(&go);
     assert_run_ok(&output, &go);
     assert_basis_field(&output, "Grade", "statement");
 
     let java = temp.path().join("java");
-    write_java_project(&java);
+    write_project(&java, JAVA_PROJECT);
     let output = run_existing(&java);
     assert_run_ok(&output, &java);
     assert_basis_field(&output, "place", "instruction");
 
     let form = temp.path().join("form");
-    write_form_project(&form);
+    write_project(&form, FORM_PROJECT);
     let output = run_existing(&form);
     assert_run_ok(&output, &form);
     assert_basis_field(&output, "choose", "form");

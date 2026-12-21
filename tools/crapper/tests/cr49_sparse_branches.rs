@@ -15,8 +15,8 @@ use std::path::Path;
 use common::{
     assert_run_ok, complexity_four_source, coverage_cell, crapper_in, lcov_record,
     lcov_with_branch_records, nested_source, run_existing_basis, snapshot_text, stdout,
-    table_basis, table_crap, write_file, write_form_project, write_go_project, write_java_project,
-    write_python_project, CHOOSE_SOURCE,
+    table_basis, table_crap, write_file, write_project, write_python_project, CHOOSE_SOURCE,
+    FORM_PROJECT, GO_PROJECT, JAVA_PROJECT,
 };
 
 fn run_auto(root: &Path) -> std::process::Output {
@@ -161,15 +161,15 @@ fn cr_49_a_span_with_no_branch_record_keeps_line_coverage() {
 fn cr_49_the_rule_does_not_apply_to_go_jacoco_or_form_coverage() {
     let temp = tempfile::tempdir().expect("tempdir");
     let go = temp.path().join("go");
-    write_go_project(&go);
+    write_project(&go, GO_PROJECT);
     assert_no_basis_effect(&go, "Grade", "statement");
 
     let java = temp.path().join("java");
-    write_java_project(&java);
+    write_project(&java, JAVA_PROJECT);
     assert_no_basis_effect(&java, "place", "instruction");
 
     let form = temp.path().join("form");
-    write_form_project(&form);
+    write_project(&form, FORM_PROJECT);
     assert_no_basis_effect(&form, "choose", "form");
 }
 
