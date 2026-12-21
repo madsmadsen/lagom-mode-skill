@@ -313,6 +313,7 @@ fn cr_47_explain_names_the_matched_report_and_key() {
             "  branches: 0 records, 2 decision points",
         ],
     );
+    assert!(!err.contains("No function named"), "stderr was: {err}");
 }
 
 // CR-47: a branch row names the branch basis and its covered/total branches.
