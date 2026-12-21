@@ -205,17 +205,27 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-/// Applies the option at `index` and returns how many arguments it used.
-fn apply_option(options: &mut Options, args: &[String], index: usize) -> Result<usize, String> {
-    let arg = args[index].as_str();
+/// Sets a flag option. Returns whether `arg` is one.
+fn apply_flag(options: &mut Options, arg: &str) -> bool {
     match arg {
         "--no-coverage" => options.no_coverage = true,
         "--use-existing-coverage" => options.use_existing_coverage = true,
         "--coverage-only" => options.coverage_only = true,
         "--changed" => options.changed = true,
+        _ => return false,
+    }
+    true
+}
+
+/// Applies the option at `index` and returns how many arguments it used.
+fn apply_option(options: &mut Options, args: &[String], index: usize) -> Result<usize, String> {
+    let arg = args[index].as_str();
+    if apply_flag(options, arg) {
+        return Ok(1);
+    }
+    match arg {
         "--explain" => {
-            let value = take_any(args, index, arg)?;
-            options.explain.push(value);
+            options.explain.push(take_any(args, index, arg)?);
             return Ok(2);
         }
         "-s" | "--source-root" | "--root" | "--coverage-command" | "--coverage-report"
@@ -1603,6 +1613,48 @@ mod tests {
                     exit_code: 1,
                 },
                 "flags {flags:?}"
+            );
+        }
+    }
+
+    fn explain_row(language: &str, name: &str) -> RowFacts {
+        RowFacts {
+            function: crate::model::Function {
+                name: name.into(),
+                namespace: "demo".into(),
+                complexity: 2,
+                start_line: 1,
+                end_line: 4,
+                path: "src/demo/app".into(),
+                language: language.into(),
+                jacoco_class: None,
+            },
+            nested: Vec::new(),
+            detail: None,
+        }
+    }
+
+    // CR-47: without a bundle each format prints chosen: no match and a none basis with zero counts.
+    #[test]
+    fn cr_47_explain_blocks_without_a_bundle_name_no_match() {
+        for (language, name) in [
+            ("python", "choose"),
+            ("go", "Grade"),
+            ("java", "place"),
+            ("clojure", "choose"),
+        ] {
+            let row = explain_row(language, name);
+            let lines = explain_block(&row, None);
+            assert_eq!(lines[0], format!("Explain {name}"));
+            assert_eq!(lines[2], "  chosen: no match");
+            assert_eq!(lines[3], "  basis: none 0/0");
+            assert!(
+                !lines.iter().any(|line| line.starts_with("  reports: ")),
+                "{lines:?}"
+            );
+            assert!(
+                !lines.iter().any(|line| line.starts_with("  matched: ")),
+                "{lines:?}"
             );
         }
     }
