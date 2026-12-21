@@ -937,13 +937,15 @@ mod tests {
         assert_eq!(run_shell(&cmd, dir.path()), 3);
     }
 
-    // CR-45: a failed Python lcov step clears the flag although the test run succeeded.
+    // CR-45: every successful command keeps the flag true, and a failed lcov step clears it.
     #[test]
     fn cr_45_a_failed_coverage_lcov_step_gives_no_exit_5() {
         let dir = tempdir().unwrap();
         let root = resolved(dir.path());
         let source = touch(&root, "src/app.py", "def run():\n    return 1\n");
         let files = vec![source];
+        let mut good = |_: &Cmd, _: &Path| -> i32 { 0 };
+        assert_eq!(run_coverage_with(&root, &files, &mut good), Ok(true));
         let mut exec = |cmd: &Cmd, cwd: &Path| -> i32 {
             let text = show(cmd);
             if text.contains("coverage lcov") {
@@ -959,20 +961,9 @@ mod tests {
         assert_eq!(run_coverage_with(&root, &files, &mut exec), Ok(false));
     }
 
-    // CR-45: a run where every default command exits 0 keeps the flag true.
-    #[test]
-    fn cr_45_every_successful_command_returns_true() {
-        let dir = tempdir().unwrap();
-        let root = resolved(dir.path());
-        touch(&root, "deps.edn", "{}");
-        let files = vec![touch(&root, "src/demo/core.clj", "(ns demo.core)\n")];
-        let mut exec = |_: &Cmd, _: &Path| -> i32 { 0 };
-        assert_eq!(run_coverage_with(&root, &files, &mut exec), Ok(true));
-    }
-
     // CR-45: a failed Clojure --lcov run followed by a good plain run clears the flag.
     #[test]
-    fn cr_45_a_clojure_lcov_run_followed_by_a_good_run_gives_no_exit_5() {
+    fn cr_45_a_failed_clojure_lcov_run_followed_by_a_good_run_gives_no_exit_5() {
         let dir = tempdir().unwrap();
         let root = resolved(dir.path());
         touch(&root, "deps.edn", "{}");

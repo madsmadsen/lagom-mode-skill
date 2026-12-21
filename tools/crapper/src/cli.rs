@@ -642,6 +642,12 @@ fn changed_source_note(path: &str) -> String {
     format!("Source file changed while coverage ran: {path}")
 }
 
+fn note_changed(changed: &[String]) {
+    for path in changed {
+        eprintln!("{}", changed_source_note(path));
+    }
+}
+
 fn show_help(message: &str, exit_code: i32) -> i32 {
     if exit_code == 0 {
         print!("{message}");
@@ -707,8 +713,17 @@ fn scored_entries(options: &Options, root: &Path) -> Result<Option<Scored>, i32>
     let mut bundle = input.map(|input| input.bundle);
     let incomplete_fails = report_incomplete(bundle.as_ref(), every_command_succeeded);
     let changed = changed_sources(&files, &before, root);
-    let analysis = analyze_selected(&files, root, bundle.as_mut(), options.lines.as_ref())?;
+    let analysis = match analyze_selected(&files, root, bundle.as_mut(), options.lines.as_ref()) {
+        Ok(analysis) => analysis,
+        Err(code) => {
+            if code == REPORT_FAILED_CODE {
+                note_changed(&changed);
+            }
+            return Err(code);
+        }
+    };
     if incomplete_fails {
+        note_changed(&changed);
         return Err(REPORT_FAILED_CODE);
     }
     Ok(Some(Scored { analysis, changed }))
@@ -726,9 +741,7 @@ fn report(options: &Options, root: &Path, scored: &Scored) -> i32 {
     for line in line_note_lines(&analysis.line_notes) {
         eprintln!("{line}");
     }
-    for changed in &scored.changed {
-        eprintln!("{}", changed_source_note(changed));
-    }
+    note_changed(&scored.changed);
     eprintln!("Wrote {}", metrics.display());
     if entries.is_empty() {
         eprintln!("{}", no_row_reason(analysis.functions));
