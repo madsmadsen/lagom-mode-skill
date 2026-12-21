@@ -123,10 +123,15 @@ fn produced(fix: &str) -> Outcome {
 fn recorded(fix: &str) -> Outcome {
     let dir = parity_dir().join("recorded").join(format!("fix-{fix}"));
     let code = fs::read_to_string(dir.join("exit.txt")).expect("recorded exit.txt");
+    let stderr = match fs::read_to_string(dir.join("stderr.txt")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => panic!("recorded stderr.txt of fix-{fix}: {error}"),
+    };
     Outcome {
         code: code.trim().parse().expect("exit.txt holds a number"),
         stdout: fs::read_to_string(dir.join("stdout.txt")).expect("recorded stdout.txt"),
-        stderr: fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default(),
+        stderr,
     }
 }
 

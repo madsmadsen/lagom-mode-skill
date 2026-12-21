@@ -585,6 +585,11 @@ fn changed_sources(files: &[PathBuf], before: &[Stamp], root: &Path) -> Vec<Stri
         .collect()
 }
 
+/// The note that names a selected source file that changed while coverage ran.
+fn changed_source_note(path: &str) -> String {
+    format!("Source file changed while coverage ran: {path}")
+}
+
 fn show_help(message: &str, exit_code: i32) -> i32 {
     if exit_code == 0 {
         print!("{message}");
@@ -599,8 +604,14 @@ fn fail(message: &str) -> i32 {
     1
 }
 
+/// A scored run: the analysis and the source files that changed while coverage ran.
+struct Scored {
+    analysis: Analysis,
+    changed: Vec<String>,
+}
+
 /// Selects the files, runs coverage, and scores them. `Ok(None)` means there was nothing to analyze.
-fn scored_entries(options: &Options, root: &Path) -> Result<Option<Analysis>, i32> {
+fn scored_entries(options: &Options, root: &Path) -> Result<Option<Scored>, i32> {
     let files = match select_files(options) {
         Ok(files) => files,
         Err(error) => {
@@ -619,17 +630,16 @@ fn scored_entries(options: &Options, root: &Path) -> Result<Option<Analysis>, i3
         Err(CoverageError::CommandFailed) => return Err(COMMAND_FAILED_CODE),
         Err(CoverageError::Other(message)) => return Err(fail(&message)),
     };
-    for changed in changed_sources(&files, &before, root) {
-        eprintln!("Source file changed while coverage ran: {changed}");
-    }
+    let changed = changed_sources(&files, &before, root);
     match analyze_files(&files, root, bundle.as_mut(), options.lines.as_ref()) {
-        Ok(analysis) => Ok(Some(analysis)),
+        Ok(analysis) => Ok(Some(Scored { analysis, changed })),
         Err(error) => Err(fail(&error)),
     }
 }
 
 /// Writes the metrics file, prints the report, and returns the threshold exit status.
-fn report(options: &Options, root: &Path, analysis: &Analysis) -> i32 {
+fn report(options: &Options, root: &Path, scored: &Scored) -> i32 {
+    let analysis = &scored.analysis;
     let entries = &analysis.entries;
     let metrics = match write_metrics(entries, root) {
         Ok(path) => path,
@@ -638,6 +648,9 @@ fn report(options: &Options, root: &Path, analysis: &Analysis) -> i32 {
     print!("{}", format_report(entries));
     for line in line_note_lines(&analysis.line_notes) {
         eprintln!("{line}");
+    }
+    for changed in &scored.changed {
+        eprintln!("{}", changed_source_note(changed));
     }
     eprintln!("Wrote {}", metrics.display());
     if entries.is_empty() {
@@ -690,7 +703,7 @@ fn analyze(options: &Options) -> i32 {
         return coverage_only(options);
     }
     match scored_entries(options, &root) {
-        Ok(Some(analysis)) => report(options, &root, &analysis),
+        Ok(Some(scored)) => report(options, &root, &scored),
         Ok(None) => 0,
         Err(code) => code,
     }
@@ -1132,5 +1145,14 @@ mod tests {
         assert!(changed_sources(&[file.clone()], &before, root).is_empty());
         std::fs::write(&file, "x = 22\n").unwrap();
         assert_eq!(changed_sources(&[file], &before, root), vec!["app.py"]);
+    }
+
+    // CR-46
+    #[test]
+    fn cr_46_changed_source_note_names_the_path() {
+        assert_eq!(
+            changed_source_note("src/app.py"),
+            "Source file changed while coverage ran: src/app.py"
+        );
     }
 }
