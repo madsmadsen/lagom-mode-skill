@@ -326,6 +326,35 @@ fn attr_or_zero<'a, 'i>(node: roxmltree::Node<'a, 'i>, name: &'a str) -> &'a str
         .unwrap_or("0")
 }
 
+/// CR-47: the JaCoCo class and method that `jacoco_totals` selects.
+pub(super) fn jacoco_selected(
+    index: &Keyed<Vec<JacocoMethod>>,
+    class_names: &[&str],
+    method_name: &str,
+    line: u32,
+) -> Option<(String, JacocoMethod)> {
+    let pool: Vec<(String, JacocoMethod)> = class_names
+        .iter()
+        .filter_map(|class| {
+            index
+                .get(&format!("{class}#{method_name}"))
+                .map(|methods| (*class, methods))
+        })
+        .flat_map(|(class, methods)| {
+            methods
+                .iter()
+                .map(move |method| (class.to_string(), *method))
+        })
+        .collect();
+    let line = i64::from(line);
+    if let Some(selected) = pool.iter().find(|(_, method)| method.line == line) {
+        return Some(selected.clone());
+    }
+    pool.iter()
+        .min_by_key(|(_, method)| method.line.abs_diff(line))
+        .cloned()
+}
+
 /// JaCoCo instruction totals of the method at the function's line, else the nearest method by line.
 pub(super) fn jacoco_totals(
     index: &Keyed<Vec<JacocoMethod>>,
@@ -333,19 +362,7 @@ pub(super) fn jacoco_totals(
     method_name: &str,
     line: u32,
 ) -> Option<(i64, i64)> {
-    let pool: Vec<JacocoMethod> = class_names
-        .iter()
-        .filter_map(|class| index.get(&format!("{class}#{method_name}")))
-        .flatten()
-        .copied()
-        .collect();
-    let line = i64::from(line);
-    if let Some(exact) = pool.iter().find(|method| method.line == line) {
-        return Some(method_totals(exact));
-    }
-    pool.iter()
-        .min_by_key(|method| method.line.abs_diff(line))
-        .map(method_totals)
+    jacoco_selected(index, class_names, method_name, line).map(|(_, method)| method_totals(&method))
 }
 
 /// Python `_jacoco_percent`: the method at the function's line, else the nearest method by line.
@@ -560,6 +577,42 @@ mod tests {
     fn cr_12_jacoco_is_none_when_no_method_matches() {
         let index = parse_jacoco_index("<report/>").expect("valid jacoco");
         assert_eq!(jacoco_percent(&index, &["demo.Board"], "place", 4), None);
+    }
+
+    // CR-47: the selected JaCoCo method keeps its class, preferring an exact line, else the nearest line.
+    #[test]
+    fn cr_47_jacoco_selected_keeps_the_matched_class() {
+        let index = parse_jacoco_index(
+            r#"<report>
+              <class name="a/Board"><method name="place" line="20"><counter type="INSTRUCTION" missed="4" covered="0"/></method></class>
+              <class name="b/Board"><method name="place" line="4"><counter type="INSTRUCTION" missed="1" covered="3"/></method></class>
+            </report>"#,
+        )
+        .expect("valid jacoco");
+        let classes = ["a.Board", "b.Board"];
+        assert_eq!(
+            jacoco_selected(&index, &classes, "place", 4),
+            Some((
+                "b.Board".to_string(),
+                JacocoMethod {
+                    missed: 1,
+                    covered: 3,
+                    line: 4
+                }
+            ))
+        );
+        assert_eq!(
+            jacoco_selected(&index, &["a.Board"], "place", 18),
+            Some((
+                "a.Board".to_string(),
+                JacocoMethod {
+                    missed: 4,
+                    covered: 0,
+                    line: 20
+                }
+            ))
+        );
+        assert_eq!(jacoco_selected(&index, &classes, "other", 4), None);
     }
 
     // CR-12: a span with one form (1 out of 1) is kept, so its line is recorded.

@@ -6,8 +6,6 @@
 
 //! Helpers shared by the CR-44 and CR-45 integration tests.
 
-#![allow(dead_code)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::coverage_report::CoverageBundle;
-use crate::crap::{make_entry, sort_entries};
+use crate::coverage_report::{CoverageBundle, CoverageDetail};
+use crate::crap::{make_entry, sort_entries_with};
 use crate::discover::{language_of, resolve};
 use crate::languages::functions_in_file;
 use crate::model::{Basis, Entry, Function};
@@ -22,12 +22,12 @@ fn coverage_of(
     bundle: Option<&CoverageBundle>,
     function: &Function,
     nested: &[(u32, u32)],
-) -> (Option<f64>, Basis) {
+) -> (Option<f64>, Basis, Option<CoverageDetail>) {
     match bundle {
-        None => (None, Basis::None),
+        None => (None, Basis::None, None),
         Some(bundle) => match bundle.coverage_detail_excluding(function, nested) {
-            Some(detail) => (Some(detail.percent), detail.basis),
-            None => (Some(0.0), Basis::None),
+            Some(detail) => (Some(detail.percent), detail.basis, Some(detail)),
+            None => (Some(0.0), Basis::None, None),
         },
     }
 }
@@ -78,13 +78,33 @@ pub struct LineNote {
     pub past_end: bool,
 }
 
+/// CR-47: one function that the parser found in a selected file, before `--lines` removes any.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoundFunction {
+    pub path: String,
+    pub name: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub file_lines: usize,
+}
+
+/// CR-47: the function and coverage detail behind one row of the table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowFacts {
+    pub function: Function,
+    pub nested: Vec<(u32, u32)>,
+    pub detail: Option<CoverageDetail>,
+}
+
 /// What a run found: the entries, the functions of the selected files before `--lines`
 /// removes any, and the lines of `--lines` that name no function.
 #[derive(Debug)]
 pub struct Analysis {
     pub entries: Vec<Entry>,
+    pub rows: Vec<RowFacts>,
     pub functions: usize,
     pub line_notes: Vec<LineNote>,
+    pub found: Vec<FoundFunction>,
 }
 
 /// Binds the selected sources to the bundle and stops on the first conflicting record.
@@ -135,17 +155,26 @@ pub fn analyze_files(
     }
     let coverage = bundle.as_deref();
     let root_text = root.to_string_lossy();
-    let mut entries = Vec::new();
+    let mut rows = Vec::new();
     let mut function_count = 0;
     let mut line_notes = Vec::new();
+    let mut found = Vec::new();
     for file in &resolved {
         let Some(language) = language_of(file) else {
             continue;
         };
         let source = read_source(file)?;
         let relative = source_path(file, &root);
+        let file_lines = source.lines().count();
         let functions = functions_in_file(language, &source, &relative, &root_text);
         function_count += functions.len();
+        found.extend(functions.iter().map(|function| FoundFunction {
+            path: relative.clone(),
+            name: function.name.clone(),
+            start_line: function.start_line,
+            end_line: function.end_line,
+            file_lines,
+        }));
         if let Some(lines) = lines {
             line_notes.extend(notes_for_lines(lines, &functions, &source, &relative));
         }
@@ -154,14 +183,24 @@ pub fn analyze_files(
                 continue;
             }
             let nested = nested_spans(function, &functions);
-            let (percent, basis) = coverage_of(coverage, function, &nested);
-            entries.push(make_entry(function, percent, basis));
+            let (percent, basis, detail) = coverage_of(coverage, function, &nested);
+            let entry = make_entry(function, percent, basis);
+            let facts = RowFacts {
+                function: function.clone(),
+                nested,
+                detail,
+            };
+            rows.push((entry, facts));
         }
     }
+    let rows = sort_entries_with(rows);
+    let (entries, rows): (Vec<Entry>, Vec<RowFacts>) = rows.into_iter().unzip();
     Ok(Analysis {
-        entries: sort_entries(entries),
+        entries,
+        rows,
         functions: function_count,
         line_notes,
+        found,
     })
 }
 

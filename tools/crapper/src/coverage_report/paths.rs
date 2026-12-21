@@ -186,6 +186,30 @@ fn lexically_normal(path: &Path) -> PathBuf {
     out
 }
 
+/// CR-47: every report key that matched a candidate spelling of `source_path`, in index order.
+pub fn matched_keys<V>(index: &Keyed<V>, source_path: &str) -> Vec<String> {
+    let candidate_list = candidates(source_path);
+    let candidate_parts: Vec<Vec<String>> = candidate_list
+        .iter()
+        .map(|candidate| segments(candidate))
+        .filter(|parts| !parts.is_empty())
+        .collect();
+    let mut found = Vec::new();
+    for (key, _) in &index.entries {
+        let normalized = normalize_path(key);
+        let key_parts = segments(&normalized);
+        let exact = candidate_list.contains(&normalized);
+        let suffix = !key_parts.is_empty()
+            && candidate_parts
+                .iter()
+                .any(|parts| key_parts.ends_with(parts) || parts.ends_with(&key_parts));
+        if exact || suffix {
+            found.push(key.clone());
+        }
+    }
+    found
+}
+
 /// Python `_lookup` with `_select_key`: find the single report key that matches a source path.
 pub fn lookup<'a, V>(
     index: &'a Keyed<V>,
@@ -412,5 +436,27 @@ mod tests {
         let same_key_source = vec![vec!["main.go".to_string()]];
         assert_eq!(lookup(&index, "a/b/main.go", &[]), Some(&7));
         assert_eq!(lookup(&index, "a/b/main.go", &same_key_source), None);
+    }
+
+    // CR-47: matched_keys lists exact, longer-suffix, and shorter-suffix keys, and skips others.
+    #[test]
+    fn cr_47_matched_keys_lists_every_matching_spelling() {
+        let index = Keyed {
+            entries: vec![
+                ("./src/app.py".to_string(), 1),
+                ("x/src/app.py".to_string(), 2),
+                ("proj/src/app.py".to_string(), 3),
+                ("other.py".to_string(), 4),
+            ],
+        };
+        assert_eq!(
+            matched_keys(&index, "src/app.py"),
+            [
+                "./src/app.py".to_string(),
+                "x/src/app.py".to_string(),
+                "proj/src/app.py".to_string()
+            ]
+        );
+        assert!(matched_keys(&index, "z/main.py").is_empty());
     }
 }

@@ -256,3 +256,10 @@ id = "basis-column"
 description = "The port adds a last Basis column to the table header, separator, and rows. The original table has no Basis column."
 behavior = "CR-50: the table has a last 11-character column Basis with the value line, branch, statement, instruction, form, or none."
 fixture = "basis-column"
+
+# CR-47: --explain prints how a function's coverage was found. The original rejects the unknown option.
+[[fix]]
+id = "explain-option"
+description = "The port accepts --explain <function> and prints a block for each matching row on stderr after the table. The original rejects the unknown option and exits with 1."
+behavior = "CR-47: --explain names a function by its table name, may repeat, takes any non-empty value including one that starts with -, and prints the reports, matched keys, chosen key or class, basis, counts, branch records, decision points, and left-out nested lines on stderr without changing stdout, the snapshot, or the exit code."
+fixture = "explain-option"

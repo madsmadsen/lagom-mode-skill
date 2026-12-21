@@ -29,12 +29,15 @@ crapper --threshold 30               # exit 2 when the worst score is higher
 crapper --lines 12,40,41             # score only the functions that hold these lines (CR-26)
 crapper --coverage-command '<cmd>'   # run your own coverage command
 crapper --coverage-basis line        # LCOV rule: line, branch, or auto (CR-48)
+crapper --explain choose             # print how a function's coverage was found (CR-47)
 crapper --root <path> -s <tree>      # project root and source trees
 ```
 
 It prints a table on stdout (worst score first) and writes `.metrics/crap.edn`. Exit codes: `0` ok, `1` bad arguments or a file that cannot be read, `2` threshold exceeded, `4` coverage command failed, `5` coverage report incomplete or in conflict, `6` no row to check against `--threshold`. A Git failure under `--changed` returns the exit code of Git.
 
 The last column `Basis` names the rule behind `Cov%`: `line` or `branch` for an LCOV report, `statement` for Go, `instruction` for JaCoCo, `form` for Cloverage form coverage, and `none` under `--no-coverage` or for a row with no coverage record (CR-50). For an LCOV row, `--coverage-basis line|branch|auto` selects the rule (CR-48). `branch` keeps the rule of the original, and `line` uses line coverage only. `auto` is the default: when a function holds fewer branch records than its decision points (CC minus one), it uses line coverage, and otherwise it uses branch coverage (CR-49). Two LCOV reports that hold different records for a used source file are a conflict: crapper prints `Coverage reports conflict for <key>: <path>, <path>` on stderr, prints no table, writes no snapshot, and exits 5 (CR-44).
+
+`--explain <function>` prints on stderr, after the table, a block for each row with that name (CR-47). The block names the file, the line span, the language, the reports that crapper read, the report keys that matched, the chosen key or class, the basis, the covered and total counts, the branch records and decision points, and the lines left out for nested functions. The option can repeat, takes any non-empty value including one that starts with `-`, has no effect on stdout, the snapshot, or the exit code, and has no effect with `--coverage-only`. An unknown name lists every function the parser found in the selected files, with the number of lines of its file.
 
 ```
 Function                       Namespace                             CC    Cov%     CRAP Basis      
@@ -80,6 +83,7 @@ The approved differences from the original are listed in `parity/fixes.toml`. Ea
 - CR-44: Two LCOV reports that hold different records for a used source file are a conflict. Crapper prints `Coverage reports conflict for <key>: <path>, <path>` on stderr, prints no table, writes no snapshot, and exits 5.
 - CR-45: An LCOV report whose last non-empty line is not `end_of_record` is incomplete. Crapper prints `Coverage report is incomplete: <path>` on stderr and, when every coverage command succeeded, exits 5 with no table and no snapshot.
 - CR-46: A table with no row prints its reason on stderr, and a line of `--lines` that no function holds is named. `--threshold` with no row exits 6. A selected source file that changes while coverage runs is named.
+- CR-47: The option `--explain <function>` prints on stderr how the coverage of each matching row was found, and lists the selected functions for an unknown name.
 - CR-48: The option `--coverage-basis line|branch|auto` sets the LCOV coverage rule. The default is `auto`.
 - CR-49: Under `--coverage-basis auto`, an LCOV row with fewer branch records than its decision points uses line coverage.
 - CR-50: The table has a last column `Basis` with the coverage rule of the row. The snapshot keeps the keys of the original.

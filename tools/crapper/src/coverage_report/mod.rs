@@ -14,11 +14,11 @@ use std::path::{Path, PathBuf};
 use crate::model::{Basis, CoverageBasis, Function};
 
 use formats::{
-    coverage_percent, go_totals, is_incomplete, jacoco_totals, parse_form_coverage,
-    parse_go_profile, parse_jacoco_index, parse_lcov, span_totals, FileCoverage, GoSegment,
-    JacocoMethod, LineHits,
+    coverage_percent, go_totals, is_incomplete, jacoco_selected, jacoco_totals,
+    parse_form_coverage, parse_go_profile, parse_jacoco_index, parse_lcov, span_totals,
+    FileCoverage, GoSegment, JacocoMethod, LineHits,
 };
-use paths::{lookup, resolve, source_parts, Keyed};
+use paths::{lookup, matched_keys, resolve, source_parts, Keyed};
 
 /// CR-47, CR-50: the basis, percent, counts, and branch record count of one row's coverage.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,9 +36,13 @@ pub struct CoverageBundle {
     lcov: Keyed<FileCoverage>,
     lcov_conflicts: HashMap<String, (String, String)>,
     lcov_incomplete: Vec<PathBuf>,
+    lcov_reports: Vec<(String, usize)>,
     form_html: Keyed<LineHits>,
+    form_reports: Vec<String>,
     go_profile: Keyed<Vec<GoSegment>>,
+    go_reports: Vec<String>,
     jacoco: Keyed<Vec<JacocoMethod>>,
+    jacoco_reports: Vec<String>,
     source_parts: Vec<Vec<String>>,
     pub basis: CoverageBasis,
 }
@@ -52,6 +56,68 @@ impl CoverageBundle {
     /// CR-45: the LCOV reports read for this bundle whose last non-empty line is not `end_of_record`.
     pub fn incomplete_reports(&self) -> &[PathBuf] {
         &self.lcov_incomplete
+    }
+
+    /// CR-47: each LCOV report read, with its number of `SF:` records.
+    pub fn lcov_reports(&self) -> &[(String, usize)] {
+        &self.lcov_reports
+    }
+
+    /// CR-47: each Go profile report read.
+    pub fn go_reports(&self) -> &[String] {
+        &self.go_reports
+    }
+
+    /// CR-47: each JaCoCo report read.
+    pub fn jacoco_reports(&self) -> &[String] {
+        &self.jacoco_reports
+    }
+
+    /// CR-47: each Cloverage form report read.
+    pub fn form_reports(&self) -> &[String] {
+        &self.form_reports
+    }
+
+    /// CR-47: the LCOV report keys that matched a candidate spelling of `path`.
+    pub fn lcov_matched_keys(&self, path: &str) -> Vec<String> {
+        matched_keys(&self.lcov, path)
+    }
+
+    /// CR-47: the LCOV report key that crapper chose for `path`.
+    pub fn lcov_chosen_key(&self, path: &str) -> Option<String> {
+        chosen_key(&self.lcov, path, &self.source_parts)
+    }
+
+    /// CR-47: the Go profile keys that matched a candidate spelling of `path`.
+    pub fn go_matched_keys(&self, path: &str) -> Vec<String> {
+        matched_keys(&self.go_profile, path)
+    }
+
+    /// CR-47: the Go profile key that crapper chose for `path`.
+    pub fn go_chosen_key(&self, path: &str) -> Option<String> {
+        chosen_key(&self.go_profile, path, &self.source_parts)
+    }
+
+    /// CR-47: the Cloverage form keys that matched a candidate spelling of `path`.
+    pub fn form_matched_keys(&self, path: &str) -> Vec<String> {
+        matched_keys(&self.form_html, path)
+    }
+
+    /// CR-47: the Cloverage form key that crapper chose for `path`.
+    pub fn form_chosen_key(&self, path: &str) -> Option<String> {
+        chosen_key(&self.form_html, path, &self.source_parts)
+    }
+
+    /// CR-47: whether Cloverage form counts score `path`.
+    pub fn uses_form_coverage(&self, path: &str) -> bool {
+        lookup(&self.form_html, path, &self.source_parts).is_some()
+    }
+
+    /// CR-47: the JaCoCo class that matched the function, if any.
+    pub fn java_chosen_class(&self, function: &Function) -> Option<String> {
+        let names = java_class_names(function);
+        let method = java_method_name(&function.name);
+        jacoco_selected(&self.jacoco, &names, method, function.start_line).map(|(class, _)| class)
     }
 
     /// CR-44: the conflict message for a selected source file that is scored from LCOV, if any.
@@ -148,6 +214,11 @@ fn decision_points(function: &Function) -> i64 {
     i64::from(function.complexity.saturating_sub(1))
 }
 
+/// CR-47: the report key that crapper chose for `path`.
+fn chosen_key<V>(index: &Keyed<V>, path: &str, source_parts: &[Vec<String>]) -> Option<String> {
+    index.select_key(path, source_parts).map(str::to_string)
+}
+
 fn detail(basis: Basis, covered: i64, total: i64, branch_records: i64) -> CoverageDetail {
     CoverageDetail {
         percent: coverage_percent(covered, total),
@@ -186,17 +257,21 @@ fn java_class_names(function: &Function) -> Vec<&str> {
 /// Python `load_coverage`: read every report under `root` and merge them.
 /// A malformed report, or one that cannot be read, is an error, as it is fatal in the Python original.
 pub fn load_bundle(root: &Path) -> Result<CoverageBundle, String> {
-    let go_profile = merge_go(root)?;
-    let jacoco = merge_jacoco(root)?;
+    let (go_profile, go_reports) = merge_go(root)?;
+    let (jacoco, jacoco_reports) = merge_jacoco(root)?;
     let lcov = merge_lcov(root)?;
-    let form_html = merge_forms(root)?;
+    let (form_html, form_reports) = merge_forms(root)?;
     Ok(CoverageBundle {
         lcov: lcov.records,
         lcov_conflicts: lcov.conflicts,
         lcov_incomplete: lcov.incomplete,
+        lcov_reports: lcov.reports,
         form_html,
+        form_reports,
         go_profile,
+        go_reports,
         jacoco,
+        jacoco_reports,
         source_parts: Vec::new(),
         basis: CoverageBasis::default(),
     })
@@ -218,13 +293,19 @@ pub fn load_named_bundle(files: &[PathBuf]) -> Result<CoverageBundle, String> {
         }
     }
     let lcov = merge_lcov_files(&lcov)?;
+    let (go_profile, go_reports) = merge_go_files(&go)?;
+    let (jacoco, jacoco_reports) = merge_jacoco_files(&jacoco)?;
     Ok(CoverageBundle {
         lcov: lcov.records,
         lcov_conflicts: lcov.conflicts,
         lcov_incomplete: lcov.incomplete,
+        lcov_reports: lcov.reports,
         form_html: Keyed::default(),
-        go_profile: merge_go_files(&go)?,
-        jacoco: merge_jacoco_files(&jacoco)?,
+        form_reports: Vec::new(),
+        go_profile,
+        go_reports,
+        jacoco,
+        jacoco_reports,
         source_parts: Vec::new(),
         basis: CoverageBasis::default(),
     })
@@ -249,6 +330,14 @@ struct MergedLcov {
     records: Keyed<FileCoverage>,
     conflicts: HashMap<String, (String, String)>,
     incomplete: Vec<PathBuf>,
+    reports: Vec<(String, usize)>,
+}
+
+/// CR-47: the number of `SF:` records in an LCOV report.
+fn sf_record_count(text: &str) -> usize {
+    text.lines()
+        .filter(|line| line.trim().starts_with("SF:"))
+        .count()
 }
 
 fn merge_lcov_files(paths: &[PathBuf]) -> Result<MergedLcov, String> {
@@ -256,11 +345,13 @@ fn merge_lcov_files(paths: &[PathBuf]) -> Result<MergedLcov, String> {
     let mut first: HashMap<String, (String, FileCoverage)> = HashMap::new();
     let mut conflicts: HashMap<String, (String, String)> = HashMap::new();
     let mut incomplete = Vec::new();
+    let mut reports = Vec::new();
     for (path, text) in merge_texts(paths)? {
         if is_incomplete(&text) {
             incomplete.push(path.clone());
         }
         let report = path.display().to_string();
+        reports.push((report.clone(), sf_record_count(&text)));
         for (key, record) in parse_lcov(&text) {
             match first.get(&key) {
                 Some((first_report, first_record)) => {
@@ -279,6 +370,7 @@ fn merge_lcov_files(paths: &[PathBuf]) -> Result<MergedLcov, String> {
         records,
         conflicts,
         incomplete,
+        reports,
     })
 }
 
@@ -302,20 +394,22 @@ fn form_html_paths(root: &Path) -> Result<Vec<PathBuf>, String> {
         .collect())
 }
 
-fn merge_forms(root: &Path) -> Result<Keyed<LineHits>, String> {
+fn merge_forms(root: &Path) -> Result<(Keyed<LineHits>, Vec<String>), String> {
     let coverage_dir = root.join("target").join("coverage");
     let mut found: Keyed<LineHits> = Keyed::default();
+    let mut reports = Vec::new();
     for (html_path, text) in form_html_sources(root)? {
         let Ok(relative) = html_path.strip_prefix(&coverage_dir) else {
             continue;
         };
+        reports.push(html_path.display().to_string());
         let key = as_posix(relative);
         found.insert(
             key.trim_end_matches(".html").to_string(),
             parse_form_coverage(&text),
         );
     }
-    Ok(found)
+    Ok((found, reports))
 }
 
 /// The `known` report locations, then one report per project module below `root`.
@@ -337,20 +431,22 @@ fn go_paths(root: &Path) -> Vec<PathBuf> {
     )
 }
 
-fn merge_go(root: &Path) -> Result<Keyed<Vec<GoSegment>>, String> {
+fn merge_go(root: &Path) -> Result<(Keyed<Vec<GoSegment>>, Vec<String>), String> {
     merge_go_files(&go_paths(root))
 }
 
-fn merge_go_files(paths: &[PathBuf]) -> Result<Keyed<Vec<GoSegment>>, String> {
+fn merge_go_files(paths: &[PathBuf]) -> Result<(Keyed<Vec<GoSegment>>, Vec<String>), String> {
     let mut merged: Keyed<Vec<GoSegment>> = Keyed::default();
+    let mut reports = Vec::new();
     for (path, text) in merge_texts(paths)? {
+        reports.push(path.display().to_string());
         let profile =
             parse_go_profile(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         for (key, segments) in profile {
             merged.get_mut_or_default(key).extend(segments);
         }
     }
-    Ok(merged)
+    Ok((merged, reports))
 }
 
 /// The JaCoCo reports to merge: the known location, then one per project module.
@@ -362,20 +458,24 @@ fn jacoco_paths(root: &Path) -> Vec<PathBuf> {
     )
 }
 
-fn merge_jacoco(root: &Path) -> Result<Keyed<Vec<JacocoMethod>>, String> {
+fn merge_jacoco(root: &Path) -> Result<(Keyed<Vec<JacocoMethod>>, Vec<String>), String> {
     merge_jacoco_files(&jacoco_paths(root))
 }
 
-fn merge_jacoco_files(paths: &[PathBuf]) -> Result<Keyed<Vec<JacocoMethod>>, String> {
+fn merge_jacoco_files(
+    paths: &[PathBuf],
+) -> Result<(Keyed<Vec<JacocoMethod>>, Vec<String>), String> {
     let mut merged: Keyed<Vec<JacocoMethod>> = Keyed::default();
+    let mut reports = Vec::new();
     for (path, text) in merge_texts(paths)? {
+        reports.push(path.display().to_string());
         let index =
             parse_jacoco_index(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         for (key, methods) in index {
             merged.get_mut_or_default(key).extend(methods);
         }
     }
-    Ok(merged)
+    Ok((merged, reports))
 }
 
 /// Each distinct file, by resolved path, with the first occurrence of a path kept.
@@ -1296,5 +1396,69 @@ mod tests {
         write(dir.path(), "target/site/jacoco/jacoco.xml", "");
         let bundle = load_bundle(dir.path()).expect("bundle loads");
         assert_eq!(bundle.percent_for(&function("go", "board.go", 1, 3)), None);
+    }
+
+    // CR-47: a loaded bundle keeps each report read, the LCOV record counts, and the chosen data.
+    #[test]
+    fn cr_47_a_bundle_keeps_its_reports_and_explain_lookups() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(
+            dir.path(),
+            "coverage/lcov.info",
+            "SF:src/demo/app.py\nDA:1,1\nend_of_record\nSF:src/demo/other.py\nDA:1,1\nend_of_record\n",
+        );
+        write(
+            dir.path(),
+            "target/coverage/go/coverage.out",
+            "mode: set\ndemo/board.go:1.1,2.2 1 1\n",
+        );
+        write(
+            dir.path(),
+            "target/site/jacoco/jacoco.xml",
+            r#"<report><class name="demo/Board"><method name="place" line="4"><counter type="INSTRUCTION" missed="1" covered="3"/></method></class></report>"#,
+        );
+        write(
+            dir.path(),
+            "target/coverage/demo/core.clj.html",
+            "<span title=\"1 out of 2 forms covered\">   4&nbsp;&nbsp;(if x 1)</span>",
+        );
+        let mut bundle = load_bundle(dir.path()).expect("bundle loads");
+        assert_eq!(bundle.lcov_reports().len(), 1);
+        assert_eq!(bundle.lcov_reports()[0].1, 2);
+        assert_eq!(bundle.go_reports().len(), 1);
+        assert_eq!(bundle.jacoco_reports().len(), 1);
+        assert_eq!(bundle.form_reports().len(), 1);
+        bundle.bind_sources(&[
+            "src/demo/app.py".to_string(),
+            "src/demo/core.clj".to_string(),
+        ]);
+        assert_eq!(
+            bundle.lcov_chosen_key("src/demo/app.py"),
+            Some("src/demo/app.py".to_string())
+        );
+        assert_eq!(
+            bundle.lcov_matched_keys("src/demo/app.py"),
+            ["src/demo/app.py".to_string()]
+        );
+        assert!(bundle.uses_form_coverage("src/demo/core.clj"));
+        assert_eq!(
+            bundle.form_chosen_key("src/demo/core.clj"),
+            Some("demo/core.clj".to_string())
+        );
+        assert!(!bundle.uses_form_coverage("src/demo/app.py"));
+        let java = Function {
+            name: "place".to_string(),
+            namespace: "demo.Board".to_string(),
+            jacoco_class: Some("demo.Board".to_string()),
+            ..function("java", "src/demo/Board.java", 4, 5)
+        };
+        assert_eq!(
+            bundle.java_chosen_class(&java),
+            Some("demo.Board".to_string())
+        );
+        assert_eq!(
+            bundle.java_chosen_class(&function("java", "src/demo/Board.java", 4, 5)),
+            None
+        );
     }
 }

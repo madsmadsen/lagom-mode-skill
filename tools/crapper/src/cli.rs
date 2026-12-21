@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
 use std::time::SystemTime;
 
-use crate::analyze::{analyze_files, Analysis, AnalyzeError, LineNote};
+use crate::analyze::{analyze_files, Analysis, AnalyzeError, FoundFunction, LineNote, RowFacts};
 use crate::coverage_report::{
     incomplete_lcov_reports, load_bundle, load_named_bundle, report_paths, CoverageBundle,
 };
@@ -67,6 +67,10 @@ Options:
                                 the type: lcov.info, coverage.out, jacoco.xml.
   --coverage-basis <rule>       Coverage rule for LCOV rows: line, branch,
                                 or auto. Default: auto.
+  --explain <function>          Print how the coverage of a function was found
+                                on stderr. May be repeated. Takes any non-empty
+                                value, also one that starts with -; -h and
+                                --help still print this help.
   --threshold <number>          Exit 2 when the worst CRAP score is above this.
   --lines <n,n,...>             Score only the functions that contain one of
                                 these source lines. The report, the snapshot,
@@ -142,6 +146,7 @@ pub struct Options {
     pub coverage_only: bool,
     pub coverage_reports: Vec<String>,
     pub coverage_basis: CoverageBasis,
+    pub explain: Vec<String>,
     pub threshold: Option<f64>,
     pub changed: bool,
     pub lines: Option<BTreeSet<u32>>,
@@ -159,6 +164,7 @@ impl Default for Options {
             coverage_only: false,
             coverage_reports: Vec::new(),
             coverage_basis: CoverageBasis::Auto,
+            explain: Vec::new(),
             threshold: None,
             changed: false,
             lines: None,
@@ -207,6 +213,11 @@ fn apply_option(options: &mut Options, args: &[String], index: usize) -> Result<
         "--use-existing-coverage" => options.use_existing_coverage = true,
         "--coverage-only" => options.coverage_only = true,
         "--changed" => options.changed = true,
+        "--explain" => {
+            let value = take_any(args, index, arg)?;
+            options.explain.push(value);
+            return Ok(2);
+        }
         "-s" | "--source-root" | "--root" | "--coverage-command" | "--coverage-report"
         | "--coverage-basis" | "--threshold" | "--lines" => {
             let value = take(args, index, arg)?;
@@ -245,6 +256,14 @@ fn apply_parsed_value(options: &mut Options, option: &str, value: &str) -> Resul
 fn take(args: &[String], index: usize, option: &str) -> Result<String, String> {
     match args.get(index + 1) {
         Some(value) if !value.is_empty() && !value.starts_with('-') => Ok(value.clone()),
+        _ => Err(format!("{option} requires a value")),
+    }
+}
+
+/// CR-47: `--explain` takes any non-empty value, also one that starts with `-`.
+fn take_any(args: &[String], index: usize, option: &str) -> Result<String, String> {
+    match args.get(index + 1) {
+        Some(value) if !value.is_empty() => Ok(value.clone()),
         _ => Err(format!("{option} requires a value")),
     }
 }
@@ -686,6 +705,182 @@ fn note_changed(changed: &[String]) {
     }
 }
 
+enum ExplainKind {
+    Lcov,
+    Form,
+    Go,
+    Jacoco,
+}
+
+/// CR-47: the stderr lines for every requested name, after the table.
+fn explain_lines(
+    analysis: &Analysis,
+    bundle: Option<&CoverageBundle>,
+    names: &[String],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for name in names {
+        let mut matched_row = false;
+        for row in &analysis.rows {
+            if row.function.name != *name {
+                continue;
+            }
+            matched_row = true;
+            lines.extend(explain_block(row, bundle));
+        }
+        if !matched_row {
+            lines.extend(explain_missing(name, &analysis.found));
+        }
+    }
+    lines
+}
+
+fn explain_kind(row: &RowFacts, bundle: Option<&CoverageBundle>) -> ExplainKind {
+    let function = &row.function;
+    if function.language == "java" {
+        ExplainKind::Jacoco
+    } else if function.language == "go" {
+        ExplainKind::Go
+    } else if bundle.is_some_and(|bundle| bundle.uses_form_coverage(&function.path)) {
+        ExplainKind::Form
+    } else {
+        ExplainKind::Lcov
+    }
+}
+
+fn explain_block(row: &RowFacts, bundle: Option<&CoverageBundle>) -> Vec<String> {
+    let function = &row.function;
+    let mut lines = vec![
+        format!("Explain {}", function.name),
+        format!(
+            "  file: {} {}-{} ({})",
+            function.path, function.start_line, function.end_line, function.language
+        ),
+    ];
+    match explain_kind(row, bundle) {
+        ExplainKind::Lcov => explain_lcov(&mut lines, row, bundle),
+        ExplainKind::Form => explain_form(&mut lines, row, bundle),
+        ExplainKind::Go => explain_go(&mut lines, row, bundle),
+        ExplainKind::Jacoco => explain_jacoco(&mut lines, row, bundle),
+    }
+    lines
+}
+
+fn coverage_summary(row: &RowFacts) -> (&'static str, i64, i64, i64) {
+    match &row.detail {
+        Some(detail) => (
+            detail.basis.as_str(),
+            detail.covered,
+            detail.total,
+            detail.branch_records,
+        ),
+        None => ("none", 0, 0, 0),
+    }
+}
+
+fn basis_line(row: &RowFacts) -> String {
+    let (basis, covered, total, _) = coverage_summary(row);
+    format!("  basis: {basis} {covered}/{total}")
+}
+
+fn branches_line(row: &RowFacts) -> String {
+    let (_, _, _, branch_records) = coverage_summary(row);
+    let decision_points = row.function.complexity.saturating_sub(1);
+    format!("  branches: {branch_records} records, {decision_points} decision points")
+}
+
+fn chosen_line(chosen: Option<String>) -> String {
+    format!(
+        "  chosen: {}",
+        chosen.unwrap_or_else(|| "no match".to_string())
+    )
+}
+
+fn push_reports(lines: &mut Vec<String>, reports: &[String]) {
+    for report in reports {
+        lines.push(format!("  reports: {report}"));
+    }
+}
+
+fn push_matched(lines: &mut Vec<String>, keys: &[String]) {
+    for key in keys {
+        lines.push(format!("  matched: {key}"));
+    }
+}
+
+fn push_left_out(lines: &mut Vec<String>, nested: &[(u32, u32)]) {
+    for (start, end) in nested {
+        lines.push(format!("  left out: {start}-{end}"));
+    }
+}
+
+fn explain_lcov(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageBundle>) {
+    let path = &row.function.path;
+    if let Some(bundle) = bundle {
+        for (report, count) in bundle.lcov_reports() {
+            lines.push(format!("  reports: {report} {count} records"));
+        }
+        push_matched(lines, &bundle.lcov_matched_keys(path));
+        lines.push(chosen_line(bundle.lcov_chosen_key(path)));
+    } else {
+        lines.push(chosen_line(None));
+    }
+    lines.push(basis_line(row));
+    lines.push(branches_line(row));
+    push_left_out(lines, &row.nested);
+}
+
+fn explain_form(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageBundle>) {
+    let path = &row.function.path;
+    if let Some(bundle) = bundle {
+        push_reports(lines, bundle.form_reports());
+        push_matched(lines, &bundle.form_matched_keys(path));
+        lines.push(chosen_line(bundle.form_chosen_key(path)));
+    } else {
+        lines.push(chosen_line(None));
+    }
+    lines.push(basis_line(row));
+    lines.push(branches_line(row));
+    push_left_out(lines, &row.nested);
+}
+
+fn explain_go(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageBundle>) {
+    let path = &row.function.path;
+    if let Some(bundle) = bundle {
+        push_reports(lines, bundle.go_reports());
+        push_matched(lines, &bundle.go_matched_keys(path));
+        lines.push(chosen_line(bundle.go_chosen_key(path)));
+    } else {
+        lines.push(chosen_line(None));
+    }
+    lines.push(basis_line(row));
+}
+
+fn explain_jacoco(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageBundle>) {
+    if let Some(bundle) = bundle {
+        push_reports(lines, bundle.jacoco_reports());
+        lines.push(chosen_line(bundle.java_chosen_class(&row.function)));
+    } else {
+        lines.push(chosen_line(None));
+    }
+    lines.push(basis_line(row));
+}
+
+fn explain_missing(name: &str, found: &[FoundFunction]) -> Vec<String> {
+    let mut lines = vec![format!("No function named {name} in the table")];
+    for function in found {
+        lines.push(format!(
+            "{}: {} {}-{} ({} lines)",
+            function.path,
+            function.name,
+            function.start_line,
+            function.end_line,
+            function.file_lines
+        ));
+    }
+    lines
+}
+
 fn show_help(message: &str, exit_code: i32) -> i32 {
     if exit_code == 0 {
         print!("{message}");
@@ -704,6 +899,7 @@ fn fail(message: &str) -> i32 {
 struct Scored {
     analysis: Analysis,
     changed: Vec<String>,
+    bundle: Option<CoverageBundle>,
 }
 
 fn selected_for_scoring(options: &Options) -> Result<Option<Vec<PathBuf>>, i32> {
@@ -764,7 +960,11 @@ fn scored_entries(options: &Options, root: &Path) -> Result<Option<Scored>, i32>
         note_changed(&changed);
         return Err(REPORT_FAILED_CODE);
     }
-    Ok(Some(Scored { analysis, changed }))
+    Ok(Some(Scored {
+        analysis,
+        changed,
+        bundle,
+    }))
 }
 
 /// Writes the metrics file, prints the report, and returns the threshold exit status.
@@ -784,7 +984,13 @@ fn report(options: &Options, root: &Path, scored: &Scored) -> i32 {
     if entries.is_empty() {
         eprintln!("{}", no_row_reason(analysis.functions));
     }
-    threshold_status(options.threshold, entries)
+    let status = threshold_status(options.threshold, entries);
+    if !options.explain.is_empty() {
+        for line in explain_lines(analysis, scored.bundle.as_ref(), &options.explain) {
+            eprintln!("{line}");
+        }
+    }
+    status
 }
 
 fn coverage_only_selection(options: &Options) -> Result<bool, i32> {
@@ -1338,7 +1544,7 @@ mod tests {
         let file = root.join("app.py");
         std::fs::write(&file, "x = 1\n").unwrap();
         let before = vec![stamp(&file)];
-        assert!(changed_sources(&[file.clone()], &before, root).is_empty());
+        assert!(changed_sources(std::slice::from_ref(&file), &before, root).is_empty());
         std::fs::write(&file, "x = 22\n").unwrap();
         assert_eq!(changed_sources(&[file], &before, root), vec!["app.py"]);
     }
@@ -1366,5 +1572,38 @@ mod tests {
         let incomplete = [PathBuf::from("coverage/lcov.info")];
         assert!(incomplete_check_fails(true, &incomplete));
         assert!(!incomplete_check_fails(true, &[]));
+    }
+
+    // CR-47: --explain takes any non-empty value, including one that starts with -, and repeats.
+    #[test]
+    fn cr_47_explain_takes_dash_values_and_repeats() {
+        let Parsed::Analyze(options) = parse_args(&args(&[
+            "--explain",
+            "-main",
+            "--explain",
+            "choose",
+            "--explain",
+            "--threshold",
+            "10",
+        ])) else {
+            panic!("expected an analysis");
+        };
+        assert_eq!(options.explain, ["-main", "choose", "--threshold"]);
+        assert_eq!(options.positionals, ["10"]);
+    }
+
+    // CR-47: --explain with no value or an empty value is a usage error.
+    #[test]
+    fn cr_47_explain_requires_a_non_empty_value() {
+        for flags in [vec!["--explain"], vec!["--explain", ""]] {
+            assert_eq!(
+                parse_args(&args(&flags)),
+                Parsed::Help {
+                    message: format!("--explain requires a value\n\n{}", help_text()),
+                    exit_code: 1,
+                },
+                "flags {flags:?}"
+            );
+        }
     }
 }

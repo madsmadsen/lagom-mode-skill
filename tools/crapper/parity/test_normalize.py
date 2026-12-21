@@ -84,6 +84,15 @@ class NormalizePortOnlyHelp(unittest.TestCase):
                 block = run.PORT_ONLY_HELP[index]
                 self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
 
+    def test_explain_help_block_is_left_out(self):
+        # CR-47: the port has --explain. The original has no such option.
+        before = b"  --threshold <number>          Exit 2.\n"
+        after = b"  --lines <n,n,...>             Score only.\n"
+        self.assertEqual(
+            run.normalize(before + run.PORT_ONLY_HELP[8] + after, MISSING),
+            before + after,
+        )
+
     def test_csharp_languages_help_block_is_left_out(self):
         # CR-40: the port reads C#. The original reads no C#.
         text = b"Rust (.rs), Python (.py).\n" + run.PORT_ONLY_HELP[4] + b"\nOptions:\n"

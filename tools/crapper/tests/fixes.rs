@@ -679,3 +679,16 @@ fn fix_basis_column_prints_a_basis_column_at_the_end() {
         out.code == 0 && out.stdout.contains("Basis      ")
     });
 }
+
+// fix: explain-option (CR-47, AC-60). The port accepts --explain and prints the explanation block on stderr.
+#[test]
+fn fix_explain_option_prints_the_explain_block() {
+    check("explain-option", |out| {
+        out.code == 0
+            && out.stderr.contains("Explain choose\n")
+            && out.stderr.contains("  basis: line 6/6")
+            && out
+                .stderr
+                .contains("  branches: 1 records, 2 decision points")
+    });
+}

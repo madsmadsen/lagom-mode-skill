@@ -46,6 +46,12 @@ pub fn sort_entries(mut entries: Vec<Entry>) -> Vec<Entry> {
     entries
 }
 
+/// CR-47: sorts entries with data attached to each row, in the order of `sort_entries`.
+pub fn sort_entries_with<T>(mut rows: Vec<(Entry, T)>) -> Vec<(Entry, T)> {
+    rows.sort_by(|(left, _), (right, _)| compare_entries(left, right));
+    rows
+}
+
 fn compare_entries(a: &Entry, b: &Entry) -> Ordering {
     let score_order = match (a.crap, b.crap) {
         (Some(x), Some(y)) => y.partial_cmp(&x).unwrap_or(Ordering::Equal),

@@ -853,3 +853,14 @@ setup = ["mv app.py.txt app.py"]
 requires = []
 covers = []
 fix = "basis-column"
+
+# CR-47: --explain is accepted and prints the explanation block on stderr. The original rejects the unknown option.
+[[run]]
+id = "fix-explain-option"
+fixture = "explain-option"
+args = ["--use-existing-coverage", "--explain", "choose"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py", "mkdir -p coverage", "mv lcov.txt coverage/lcov.info"]
+requires = []
+covers = []
+fix = "explain-option"
