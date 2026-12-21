@@ -481,4 +481,47 @@ mod tests {
         assert_eq!(coverage("Outer"), Some(100.0));
         assert_eq!(coverage("Board.Outer.inner"), Some(0.0));
     }
+
+    // CR-46
+    #[test]
+    fn cr_46_notes_for_lines_names_only_lines_outside_every_function_and_past_the_end() {
+        let at = |name: &str, start_line: u32, end_line: u32| Function {
+            name: name.into(),
+            namespace: "app".into(),
+            complexity: 1,
+            start_line,
+            end_line,
+            path: "app.py".into(),
+            language: "python".into(),
+            jacoco_class: None,
+        };
+        let functions = vec![at("a", 1, 2), at("b", 4, 5)];
+        let source = "def a():\n    return 1\n\ndef b():\n    return 2\n\nX = 2\n";
+        let lines: BTreeSet<u32> = [1, 2, 3, 4, 5, 6, 7, 8].into_iter().collect();
+        assert_eq!(
+            notes_for_lines(&lines, &functions, source, "app.py"),
+            vec![
+                LineNote {
+                    path: "app.py".into(),
+                    line: 3,
+                    past_end: false,
+                },
+                LineNote {
+                    path: "app.py".into(),
+                    line: 6,
+                    past_end: false,
+                },
+                LineNote {
+                    path: "app.py".into(),
+                    line: 7,
+                    past_end: false,
+                },
+                LineNote {
+                    path: "app.py".into(),
+                    line: 8,
+                    past_end: true,
+                },
+            ]
+        );
+    }
 }
