@@ -350,6 +350,11 @@ fn ac_16_stored_reports_give_recorded_snapshots() {
 
 #[test]
 fn ac_8_table_equals_recorded_original_table() {
+    let original = b"Function                       Namespace                             CC    Cov%     CRAP\n----------------------------------------------------------------------------------------\nchoose                         app                                    3 100.0%      3.0\n";
+    assert_eq!(
+        normalize(original, Path::new("/nonexistent")),
+        original.to_vec()
+    );
     check_group(
         "AC-8",
         &ids_where(|run| run.requires.is_empty() && has_recording(run)),
