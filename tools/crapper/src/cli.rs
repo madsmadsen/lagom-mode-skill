@@ -1110,4 +1110,27 @@ mod tests {
         let past_end = line_note_lines(&[note(25)]);
         assert_eq!(past_end, vec!["Line 25 is past the end of app.py"]);
     }
+
+    // CR-46
+    #[test]
+    fn cr_46_no_row_reason_names_the_missing_function_or_lines() {
+        assert_eq!(no_row_reason(0), "No row: no source file holds a function");
+        assert_eq!(
+            no_row_reason(1),
+            "No row: no function holds a line of --lines"
+        );
+    }
+
+    // CR-46
+    #[test]
+    fn cr_46_changed_sources_names_a_file_whose_stamp_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("app.py");
+        std::fs::write(&file, "x = 1\n").unwrap();
+        let before = vec![stamp(&file)];
+        assert!(changed_sources(&[file.clone()], &before, root).is_empty());
+        std::fs::write(&file, "x = 22\n").unwrap();
+        assert_eq!(changed_sources(&[file], &before, root), vec!["app.py"]);
+    }
 }

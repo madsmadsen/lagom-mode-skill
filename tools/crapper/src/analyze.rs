@@ -525,4 +525,28 @@ mod tests {
             ]
         );
     }
+
+    // CR-46
+    #[test]
+    fn cr_46_analyze_files_counts_functions_before_lines_remove_them() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("app.py"), "def a():\n    return 1\n").unwrap();
+        let lines: BTreeSet<u32> = [99].into_iter().collect();
+        let analysis = analyze_files(&[root.join("app.py")], root, None, Some(&lines)).unwrap();
+        assert!(analysis.entries.is_empty());
+        assert_eq!(analysis.functions, 1);
+        assert_eq!(
+            analysis.line_notes,
+            vec![LineNote {
+                path: "app.py".into(),
+                line: 99,
+                past_end: true,
+            }]
+        );
+        fs::write(root.join("empty.py"), "x = 1\n").unwrap();
+        let analysis = analyze_files(&[root.join("empty.py")], root, None, None).unwrap();
+        assert_eq!(analysis.functions, 0);
+        assert!(analysis.entries.is_empty());
+    }
 }
