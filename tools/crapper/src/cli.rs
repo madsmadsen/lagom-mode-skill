@@ -22,7 +22,7 @@ use crate::discover::{
     JS_TEST_SUFFIXES, SKIP_DIRS, TEST_DIRS,
 };
 use crate::metrics::write_metrics;
-use crate::model::Entry;
+use crate::model::{CoverageBasis, Entry};
 use crate::pynum::{python_float, python_int};
 use crate::report::format_report;
 use crate::runners::{
@@ -65,6 +65,8 @@ Options:
   --coverage-report <path>      Read this coverage report instead of running
                                 coverage. May be repeated. The file name sets
                                 the type: lcov.info, coverage.out, jacoco.xml.
+  --coverage-basis <rule>       Coverage rule for LCOV rows: line, branch,
+                                or auto. Default: auto.
   --threshold <number>          Exit 2 when the worst CRAP score is above this.
   --lines <n,n,...>             Score only the functions that contain one of
                                 these source lines. The report, the snapshot,
@@ -139,6 +141,7 @@ pub struct Options {
     pub coverage_command: Option<String>,
     pub coverage_only: bool,
     pub coverage_reports: Vec<String>,
+    pub coverage_basis: CoverageBasis,
     pub threshold: Option<f64>,
     pub changed: bool,
     pub lines: Option<BTreeSet<u32>>,
@@ -155,6 +158,7 @@ impl Default for Options {
             coverage_command: None,
             coverage_only: false,
             coverage_reports: Vec::new(),
+            coverage_basis: CoverageBasis::Auto,
             threshold: None,
             changed: false,
             lines: None,
@@ -204,7 +208,7 @@ fn apply_option(options: &mut Options, args: &[String], index: usize) -> Result<
         "--coverage-only" => options.coverage_only = true,
         "--changed" => options.changed = true,
         "-s" | "--source-root" | "--root" | "--coverage-command" | "--coverage-report"
-        | "--threshold" | "--lines" => {
+        | "--coverage-basis" | "--threshold" | "--lines" => {
             let value = take(args, index, arg)?;
             apply_value(options, arg, value)?;
             return Ok(2);
@@ -222,6 +226,7 @@ fn apply_value(options: &mut Options, option: &str, value: String) -> Result<(),
         "--root" => options.project_root = PathBuf::from(value),
         "--coverage-command" => options.coverage_command = Some(value),
         "--coverage-report" => options.coverage_reports.push(value),
+        "--coverage-basis" => options.coverage_basis = parse_coverage_basis(&value)?,
         "--lines" => options.lines = Some(parse_lines(&value)?),
         _ => options.threshold = Some(parse_threshold(&value)?),
     }
@@ -238,6 +243,16 @@ fn take(args: &[String], index: usize, option: &str) -> Result<String, String> {
 
 fn parse_threshold(raw: &str) -> Result<f64, String> {
     python_float(raw).ok_or_else(|| "--threshold requires a number".to_string())
+}
+
+/// CR-48: the coverage rule of `--coverage-basis`.
+fn parse_coverage_basis(raw: &str) -> Result<CoverageBasis, String> {
+    match raw {
+        "line" => Ok(CoverageBasis::Line),
+        "branch" => Ok(CoverageBasis::Branch),
+        "auto" => Ok(CoverageBasis::Auto),
+        _ => Err("--coverage-basis requires line, branch, or auto".to_string()),
+    }
 }
 
 /// The line numbers of `--lines`: positive integers separated by commas. Empty items are skipped.
@@ -509,25 +524,40 @@ fn coverage_bundle(
             .iter()
             .map(|path| resolve(&root.join(path)))
             .collect();
-        let bundle = load_named_bundle(&paths).map_err(CoverageError::Other)?;
+        let bundle = with_basis(
+            load_named_bundle(&paths).map_err(CoverageError::Other)?,
+            options.coverage_basis,
+        );
         return Ok(Some(CoverageInput {
             bundle,
             every_command_succeeded: false,
         }));
     }
     if options.use_existing_coverage {
-        let bundle = load_bundle(root).map_err(CoverageError::from)?;
+        let bundle = with_basis(
+            load_bundle(root).map_err(CoverageError::from)?,
+            options.coverage_basis,
+        );
         return Ok(Some(CoverageInput {
             bundle,
             every_command_succeeded: false,
         }));
     }
     let every_command_succeeded = run_coverage(root, files, options.coverage_command.as_deref())?;
-    let bundle = load_bundle(root).map_err(CoverageError::from)?;
+    let bundle = with_basis(
+        load_bundle(root).map_err(CoverageError::from)?,
+        options.coverage_basis,
+    );
     Ok(Some(CoverageInput {
         bundle,
         every_command_succeeded,
     }))
+}
+
+/// CR-48: sets the coverage rule on a loaded bundle.
+fn with_basis(mut bundle: CoverageBundle, basis: CoverageBasis) -> CoverageBundle {
+    bundle.basis = basis;
+    bundle
 }
 
 fn coverage_input(
@@ -891,6 +921,61 @@ mod tests {
         );
     }
 
+    // CR-48
+    #[test]
+    fn cr_48_coverage_basis_accepts_line_branch_auto_and_defaults_to_auto() {
+        for (value, expected) in [
+            ("line", CoverageBasis::Line),
+            ("branch", CoverageBasis::Branch),
+            ("auto", CoverageBasis::Auto),
+        ] {
+            let Parsed::Analyze(options) = parse_args(&args(&["--coverage-basis", value])) else {
+                panic!("expected an analysis for {value}");
+            };
+            assert_eq!(options.coverage_basis, expected, "value {value}");
+        }
+        let Parsed::Analyze(options) = parse_args(&[]) else {
+            panic!("expected an analysis");
+        };
+        assert_eq!(options.coverage_basis, CoverageBasis::Auto);
+    }
+
+    // CR-48
+    #[test]
+    fn cr_48_coverage_basis_rejects_a_bad_value_with_the_help_text() {
+        let parsed = parse_args(&args(&["--coverage-basis", "other"]));
+        assert_eq!(
+            parsed,
+            Parsed::Help {
+                message: format!(
+                    "--coverage-basis requires line, branch, or auto\n\n{}",
+                    help_text()
+                ),
+                exit_code: 1,
+            }
+        );
+        assert!(help_text().contains("--coverage-basis <rule>"));
+    }
+
+    // CR-48
+    #[test]
+    fn cr_48_coverage_basis_requires_a_value() {
+        for flags in [
+            vec!["--coverage-basis"],
+            vec!["--coverage-basis", ""],
+            vec!["--coverage-basis", "-x"],
+        ] {
+            assert_eq!(
+                parse_args(&args(&flags)),
+                Parsed::Help {
+                    message: format!("--coverage-basis requires a value\n\n{}", help_text()),
+                    exit_code: 1,
+                },
+                "flags {flags:?}"
+            );
+        }
+    }
+
     // CR-2
     #[test]
     fn cr_2_threshold_must_be_a_number() {
@@ -1124,6 +1209,7 @@ mod tests {
             crap: Some(crap),
             path: "m.py".into(),
             language: "python".into(),
+            basis: crate::model::Basis::Line,
         };
         assert_eq!(threshold_status(Some(10.0), &[entry(10.0)]), 0);
         assert_eq!(threshold_status(Some(9.99), &[entry(10.0)]), 2);

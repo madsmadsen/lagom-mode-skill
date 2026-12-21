@@ -6,7 +6,7 @@
 
 use std::cmp::Ordering;
 
-use crate::model::{Entry, Function};
+use crate::model::{Basis, Entry, Function};
 
 /// CRAP = CC² × (1 − coverage)³ + CC. `coverage_pct` is 0 to 100; `None` yields no score.
 pub fn crap_score(complexity: u32, coverage_pct: Option<f64>) -> Option<f64> {
@@ -25,7 +25,7 @@ pub fn round_metric(value: Option<f64>) -> Option<f64> {
     })
 }
 
-pub fn make_entry(function: &Function, coverage: Option<f64>) -> Entry {
+pub fn make_entry(function: &Function, coverage: Option<f64>, basis: Basis) -> Entry {
     let coverage = round_metric(coverage);
     Entry {
         name: function.name.clone(),
@@ -35,6 +35,7 @@ pub fn make_entry(function: &Function, coverage: Option<f64>) -> Entry {
         crap: round_metric(crap_score(function.complexity, coverage)),
         path: function.path.clone(),
         language: function.language.clone(),
+        basis,
     }
 }
 
@@ -84,6 +85,7 @@ mod tests {
             crap,
             path: "src/demo/core.clj".into(),
             language: "clojure".into(),
+            basis: Basis::None,
         }
     }
 
@@ -134,20 +136,22 @@ mod tests {
     // CR-10
     #[test]
     fn cr_10_make_entry_copies_identity_and_scores_five_half_covered() {
-        let entry = make_entry(&function(5), Some(50.0));
+        let entry = make_entry(&function(5), Some(50.0), Basis::Line);
         assert_eq!(entry.name, "score");
         assert_eq!(entry.namespace, "demo.core");
         assert_eq!(entry.language, "clojure");
         assert_eq!(entry.coverage, Some(50.0));
         assert_eq!(entry.crap, Some(8.125));
+        assert_eq!(entry.basis, Basis::Line);
     }
 
     // CR-10
     #[test]
     fn cr_10_make_entry_without_coverage_is_unscored() {
-        let entry = make_entry(&function(3), None);
+        let entry = make_entry(&function(3), None, Basis::None);
         assert_eq!(entry.coverage, None);
         assert_eq!(entry.crap, None);
+        assert_eq!(entry.basis, Basis::None);
     }
 
     // CR-16

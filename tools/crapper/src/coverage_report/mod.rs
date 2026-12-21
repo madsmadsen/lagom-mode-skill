@@ -11,14 +11,24 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::model::Function;
+use crate::model::{Basis, CoverageBasis, Function};
 
 use formats::{
-    branch_percent, go_percent, is_incomplete, jacoco_percent, parse_form_coverage,
-    parse_go_profile, parse_jacoco_index, parse_lcov, percent_for_range, FileCoverage, GoSegment,
+    coverage_percent, go_totals, is_incomplete, jacoco_totals, parse_form_coverage,
+    parse_go_profile, parse_jacoco_index, parse_lcov, span_totals, FileCoverage, GoSegment,
     JacocoMethod, LineHits,
 };
 use paths::{lookup, resolve, source_parts, Keyed};
+
+/// CR-47, CR-50: the basis, percent, counts, and branch record count of one row's coverage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverageDetail {
+    pub percent: f64,
+    pub basis: Basis,
+    pub covered: i64,
+    pub total: i64,
+    pub branch_records: i64,
+}
 
 /// Coverage reports loaded from a project tree, scored against functions.
 #[derive(Default)]
@@ -30,6 +40,7 @@ pub struct CoverageBundle {
     go_profile: Keyed<Vec<GoSegment>>,
     jacoco: Keyed<Vec<JacocoMethod>>,
     source_parts: Vec<Vec<String>>,
+    pub basis: CoverageBasis,
 }
 
 impl CoverageBundle {
@@ -66,33 +77,84 @@ impl CoverageBundle {
     /// CR-39: the coverage percent for a function, leaving out the lines in the spans of the
     /// functions nested in it, or None when no report covers it.
     pub fn percent_for_excluding(&self, function: &Function, nested: &[(u32, u32)]) -> Option<f64> {
+        self.coverage_detail_excluding(function, nested)
+            .map(|detail| detail.percent)
+    }
+
+    /// CR-47, CR-50: the coverage detail for a function with its basis and counts.
+    pub fn coverage_detail(&self, function: &Function) -> Option<CoverageDetail> {
+        self.coverage_detail_excluding(function, &[])
+    }
+
+    /// CR-39, CR-48, CR-49, CR-50: the coverage detail for a function, leaving out nested spans.
+    pub fn coverage_detail_excluding(
+        &self,
+        function: &Function,
+        nested: &[(u32, u32)],
+    ) -> Option<CoverageDetail> {
         match function.language.as_str() {
-            "java" => self.java_percent(function),
-            "go" => go_percent(
-                &self.go_profile,
-                &function.path,
-                function.start_line,
-                function.end_line,
-                &self.source_parts,
-            ),
-            _ => self.line_percent(function, nested),
+            "java" => self.java_detail(function),
+            "go" => self.go_detail(function),
+            _ => self.line_detail(function, nested),
         }
     }
 
-    fn java_percent(&self, function: &Function) -> Option<f64> {
+    fn java_detail(&self, function: &Function) -> Option<CoverageDetail> {
         let names = java_class_names(function);
         let method = java_method_name(&function.name);
-        jacoco_percent(&self.jacoco, &names, method, function.start_line)
+        let (covered, total) = jacoco_totals(&self.jacoco, &names, method, function.start_line)?;
+        Some(detail(Basis::Instruction, covered, total, 0))
     }
 
-    fn line_percent(&self, function: &Function, nested: &[(u32, u32)]) -> Option<f64> {
+    fn go_detail(&self, function: &Function) -> Option<CoverageDetail> {
+        let (covered, total) = go_totals(
+            &self.go_profile,
+            &function.path,
+            function.start_line,
+            function.end_line,
+            &self.source_parts,
+        )?;
+        Some(detail(Basis::Statement, covered, total, 0))
+    }
+
+    fn line_detail(&self, function: &Function, nested: &[(u32, u32)]) -> Option<CoverageDetail> {
         let (start, end) = (function.start_line, function.end_line);
         if let Some(hits) = lookup(&self.form_html, &function.path, &self.source_parts) {
-            return Some(percent_for_range(hits, start, end, nested));
+            let (covered, total) = span_totals(hits, start, end, nested);
+            return Some(detail(Basis::Form, covered, total, 0));
         }
         let record = lookup(&self.lcov, &function.path, &self.source_parts)?;
-        branch_percent(record, start, end, nested)
-            .or_else(|| Some(percent_for_range(&record.lines, start, end, nested)))
+        let (branch_covered, branch_total) = span_totals(&record.branches, start, end, nested);
+        let use_branch = match self.basis {
+            CoverageBasis::Line => false,
+            CoverageBasis::Branch => branch_total > 0,
+            CoverageBasis::Auto => branch_total > 0 && branch_total >= decision_points(function),
+        };
+        if use_branch {
+            return Some(detail(
+                Basis::Branch,
+                branch_covered,
+                branch_total,
+                branch_total,
+            ));
+        }
+        let (covered, total) = span_totals(&record.lines, start, end, nested);
+        Some(detail(Basis::Line, covered, total, branch_total))
+    }
+}
+
+/// CR-49: the decision points of a row, complexity minus one.
+fn decision_points(function: &Function) -> i64 {
+    i64::from(function.complexity.saturating_sub(1))
+}
+
+fn detail(basis: Basis, covered: i64, total: i64, branch_records: i64) -> CoverageDetail {
+    CoverageDetail {
+        percent: coverage_percent(covered, total),
+        basis,
+        covered,
+        total,
+        branch_records,
     }
 }
 
@@ -136,6 +198,7 @@ pub fn load_bundle(root: &Path) -> Result<CoverageBundle, String> {
         go_profile,
         jacoco,
         source_parts: Vec::new(),
+        basis: CoverageBasis::default(),
     })
 }
 
@@ -163,6 +226,7 @@ pub fn load_named_bundle(files: &[PathBuf]) -> Result<CoverageBundle, String> {
         go_profile: merge_go_files(&go)?,
         jacoco: merge_jacoco_files(&jacoco)?,
         source_parts: Vec::new(),
+        basis: CoverageBasis::default(),
     })
 }
 
@@ -525,6 +589,171 @@ mod tests {
             bundle.percent_for(&function("typescript", "src/demo/app.ts", 2, 3)),
             Some(50.0)
         );
+    }
+
+    // CR-48, CR-49, CR-50: line and branch settings choose the LCOV rule and report the basis.
+    #[test]
+    fn cr_48_cr_49_cr_50_lcov_detail_reports_the_basis_and_counts() {
+        let mut bundle = CoverageBundle {
+            lcov: formats::parse_lcov(
+                "SF:src/demo/app.py\nDA:1,1\nDA:2,1\nDA:3,1\nBRDA:2,0,0,1\nBRDA:2,0,1,0\nend_of_record\n",
+            ),
+            ..Default::default()
+        };
+        let function = Function {
+            complexity: 3,
+            ..function("python", "src/demo/app.py", 1, 3)
+        };
+        let auto = bundle.coverage_detail(&function).expect("detail");
+        assert_eq!(auto.basis, Basis::Branch);
+        assert_eq!(auto.percent, 50.0);
+        assert_eq!((auto.covered, auto.total, auto.branch_records), (1, 2, 2));
+
+        bundle.basis = CoverageBasis::Line;
+        let line = bundle.coverage_detail(&function).expect("detail");
+        assert_eq!(line.basis, Basis::Line);
+        assert_eq!(line.percent, 100.0);
+        assert_eq!((line.covered, line.total, line.branch_records), (3, 3, 2));
+
+        bundle.basis = CoverageBasis::Branch;
+        let branch = bundle.coverage_detail(&function).expect("detail");
+        assert_eq!(branch.basis, Basis::Branch);
+        assert_eq!(branch.percent, 50.0);
+    }
+
+    // CR-49: fewer branch records than decision points use line coverage under auto.
+    #[test]
+    fn cr_49_sparse_branch_records_use_line_coverage_under_auto() {
+        let bundle = CoverageBundle {
+            lcov: formats::parse_lcov(
+                "SF:src/demo/app.py\nDA:1,1\nDA:2,1\nDA:3,1\nBRDA:2,0,0,0\nend_of_record\n",
+            ),
+            ..Default::default()
+        };
+        let function = Function {
+            complexity: 3,
+            ..function("python", "src/demo/app.py", 1, 3)
+        };
+        let detail = bundle.coverage_detail(&function).expect("detail");
+        assert_eq!(detail.basis, Basis::Line);
+        assert_eq!(detail.percent, 100.0);
+        assert_eq!(detail.branch_records, 1);
+
+        let mut strict = bundle;
+        strict.basis = CoverageBasis::Branch;
+        let branch = strict.coverage_detail(&function).expect("detail");
+        assert_eq!(branch.basis, Basis::Branch);
+        assert_eq!(branch.percent, 0.0);
+    }
+
+    // CR-49: enough branch records, and complexity one, use branch coverage under auto.
+    #[test]
+    fn cr_49_enough_branch_records_and_complexity_one_use_branch_coverage() {
+        let bundle = CoverageBundle {
+            lcov: formats::parse_lcov(
+                "SF:src/demo/app.py\nDA:1,1\nDA:2,1\nBRDA:2,0,0,1\nBRDA:2,0,1,0\nend_of_record\n",
+            ),
+            ..Default::default()
+        };
+        let complexity_three = Function {
+            complexity: 3,
+            ..function("python", "src/demo/app.py", 1, 2)
+        };
+        let detail = bundle.coverage_detail(&complexity_three).expect("detail");
+        assert_eq!(detail.basis, Basis::Branch);
+        assert_eq!(detail.percent, 50.0);
+
+        let complexity_one = Function {
+            complexity: 1,
+            ..function("python", "src/demo/app.py", 1, 2)
+        };
+        let detail = bundle.coverage_detail(&complexity_one).expect("detail");
+        assert_eq!(detail.basis, Basis::Branch);
+        assert_eq!(detail.percent, 50.0);
+    }
+
+    // CR-49, CR-39: branch records in a nested span are left out before the count.
+    #[test]
+    fn cr_49_nested_branch_records_are_left_out_before_the_count() {
+        let bundle = CoverageBundle {
+            lcov: formats::parse_lcov(
+                "SF:src/demo/app.py\nDA:1,1\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,1\nBRDA:3,0,0,1\nBRDA:4,0,0,0\nend_of_record\n",
+            ),
+            ..Default::default()
+        };
+        let outer = Function {
+            complexity: 2,
+            ..function("python", "src/demo/app.py", 1, 5)
+        };
+        let excluded = bundle
+            .coverage_detail_excluding(&outer, &[(2, 4)])
+            .expect("detail");
+        assert_eq!(excluded.basis, Basis::Line);
+        assert_eq!(excluded.percent, 100.0);
+        assert_eq!(excluded.branch_records, 0);
+
+        let included = bundle.coverage_detail(&outer).expect("detail");
+        assert_eq!(included.basis, Basis::Branch);
+        assert_eq!(included.branch_records, 2);
+    }
+
+    // CR-50: each format reports its basis and counted units.
+    #[test]
+    fn cr_50_each_format_reports_its_basis_and_counts() {
+        let mut forms = CoverageBundle::default();
+        forms.form_html.insert(
+            "src/demo/core.clj".to_string(),
+            formats::parse_form_coverage(
+                r#"<span class="pc" title="1 out of 2 forms covered">   4&nbsp;&nbsp;(if x 1)</span>"#,
+            ),
+        );
+        let form = forms
+            .coverage_detail(&function("clojure", "src/demo/core.clj", 4, 4))
+            .expect("form detail");
+        assert_eq!(form.basis, Basis::Form);
+        assert_eq!((form.covered, form.total), (1, 2));
+
+        let go = CoverageBundle {
+            go_profile: formats::parse_go_profile(
+                "mode: set\ndemo/board.go:4.1,6.2 2 1\ndemo/board.go:8.1,9.2 1 0\n",
+            )
+            .expect("valid profile"),
+            ..Default::default()
+        };
+        let go_detail = go
+            .coverage_detail(&function("go", "demo/board.go", 4, 9))
+            .expect("go detail");
+        assert_eq!(go_detail.basis, Basis::Statement);
+        assert_eq!((go_detail.covered, go_detail.total), (2, 3));
+
+        let jacoco = CoverageBundle {
+            jacoco: formats::parse_jacoco_index(
+                r#"<report><class name="demo/Board"><method name="place" line="4"><counter type="INSTRUCTION" missed="1" covered="3"/></method></class></report>"#,
+            )
+            .expect("valid jacoco"),
+            ..Default::default()
+        };
+        let java = Function {
+            name: "place".to_string(),
+            namespace: "demo.Board".to_string(),
+            jacoco_class: Some("demo.Board".to_string()),
+            ..function("java", "src/demo/Board.java", 4, 4)
+        };
+        let java_detail = jacoco.coverage_detail(&java).expect("java detail");
+        assert_eq!(java_detail.basis, Basis::Instruction);
+        assert_eq!((java_detail.covered, java_detail.total), (3, 4));
+    }
+
+    // CR-50: a row with no coverage record has no detail.
+    #[test]
+    fn cr_50_a_row_with_no_record_has_no_detail() {
+        let bundle = CoverageBundle {
+            lcov: formats::parse_lcov("SF:src/other.py\nDA:1,1\nend_of_record\n"),
+            ..Default::default()
+        };
+        assert!(bundle
+            .coverage_detail(&function("python", "src/demo/app.py", 1, 3))
+            .is_none());
     }
 
     // CR-12: Go statement ranges score a function, and an unrelated Go file is None.

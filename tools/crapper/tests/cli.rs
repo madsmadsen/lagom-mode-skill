@@ -350,8 +350,9 @@ fn cr_16_report_first_row_is_worst_score() {
         first_row.starts_with("choose"),
         "first row was: {first_row}"
     );
-    assert!(
-        first_row.trim_end().ends_with("12.0"),
+    assert_eq!(
+        first_row.split_whitespace().nth(4),
+        Some("12.0"),
         "first row was: {first_row}"
     );
 }

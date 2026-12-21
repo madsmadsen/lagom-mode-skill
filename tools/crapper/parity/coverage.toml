@@ -820,3 +820,36 @@ setup = ["mv app.py.txt app.py", "mkdir -p coverage", "mv lcov-partial.txt cover
 requires = []
 covers = []
 fix = "incomplete-report-note"
+
+# CR-49: one BRDA record for a function with complexity 3 uses line coverage under auto. The original prints branch coverage.
+[[run]]
+id = "fix-sparse-branch-records"
+fixture = "sparse-branch-records"
+args = ["--use-existing-coverage"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py", "mkdir -p coverage", "mv lcov.txt coverage/lcov.info"]
+requires = []
+covers = []
+fix = "sparse-branch-records"
+
+# CR-48: --coverage-basis line is accepted and scores line coverage. The original rejects the unknown option.
+[[run]]
+id = "fix-coverage-basis-option"
+fixture = "coverage-basis-option"
+args = ["--use-existing-coverage", "--coverage-basis", "line"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py", "mkdir -p coverage", "mv lcov.txt coverage/lcov.info"]
+requires = []
+covers = []
+fix = "coverage-basis-option"
+
+# CR-50: the table has a Basis column at the end. The original table has no Basis column.
+[[run]]
+id = "fix-basis-column"
+fixture = "basis-column"
+args = ["--no-coverage"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py"]
+requires = []
+covers = []
+fix = "basis-column"

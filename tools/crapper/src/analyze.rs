@@ -14,7 +14,7 @@ use crate::coverage_report::CoverageBundle;
 use crate::crap::{make_entry, sort_entries};
 use crate::discover::{language_of, resolve};
 use crate::languages::functions_in_file;
-use crate::model::{Entry, Function};
+use crate::model::{Basis, Entry, Function};
 
 /// `None` means coverage was not requested (`--no-coverage`). A function the report
 /// does not mention scores 0%, so it sorts with the scored functions.
@@ -22,12 +22,14 @@ fn coverage_of(
     bundle: Option<&CoverageBundle>,
     function: &Function,
     nested: &[(u32, u32)],
-) -> Option<f64> {
-    bundle.map(|bundle| {
-        bundle
-            .percent_for_excluding(function, nested)
-            .unwrap_or(0.0)
-    })
+) -> (Option<f64>, Basis) {
+    match bundle {
+        None => (None, Basis::None),
+        Some(bundle) => match bundle.coverage_detail_excluding(function, nested) {
+            Some(detail) => (Some(detail.percent), detail.basis),
+            None => (Some(0.0), Basis::None),
+        },
+    }
 }
 
 /// CR-39: the `(start_line, end_line)` span of each function of `all` nested in `function`.
@@ -152,10 +154,8 @@ pub fn analyze_files(
                 continue;
             }
             let nested = nested_spans(function, &functions);
-            entries.push(make_entry(
-                function,
-                coverage_of(coverage, function, &nested),
-            ));
+            let (percent, basis) = coverage_of(coverage, function, &nested);
+            entries.push(make_entry(function, percent, basis));
         }
     }
     Ok(Analysis {
@@ -221,6 +221,7 @@ mod tests {
                 crap: None,
                 path: "src/app.py".into(),
                 language: "python".into(),
+                basis: Basis::None,
             }]
         );
     }
@@ -273,6 +274,54 @@ mod tests {
             ],
         );
         assert_eq!(nested, vec![(5, 7), (8, 10), (6, 9)]);
+    }
+
+    // CR-50: a row with a coverage record takes its basis from the coverage detail.
+    #[test]
+    fn cr_50_a_row_with_a_record_takes_its_basis_from_the_coverage_detail() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/app.py"), "def run():\n    return 1\n").unwrap();
+        fs::create_dir_all(root.join("coverage")).unwrap();
+        fs::write(
+            root.join("coverage/lcov.info"),
+            "SF:src/app.py\nDA:1,1\nDA:2,1\nend_of_record\n",
+        )
+        .unwrap();
+        let mut bundle = crate::coverage_report::load_bundle(root).unwrap();
+        let entries = analyze_files(&[root.join("src/app.py")], root, Some(&mut bundle), None)
+            .expect("analysis succeeds")
+            .entries;
+        assert_eq!(entries[0].coverage, Some(100.0));
+        assert_eq!(entries[0].basis, Basis::Line);
+
+        bundle.basis = crate::model::CoverageBasis::Branch;
+        let entries = analyze_files(&[root.join("src/app.py")], root, Some(&mut bundle), None)
+            .expect("analysis succeeds")
+            .entries;
+        assert_eq!(entries[0].basis, Basis::Line);
+    }
+
+    // CR-50: a row with no coverage record has the basis none and 0% coverage.
+    #[test]
+    fn cr_50_a_row_without_a_record_has_the_basis_none() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/app.py"), "def run():\n    return 1\n").unwrap();
+        fs::create_dir_all(root.join("coverage")).unwrap();
+        fs::write(
+            root.join("coverage/lcov.info"),
+            "SF:src/other.py\nDA:1,1\nend_of_record\n",
+        )
+        .unwrap();
+        let mut bundle = crate::coverage_report::load_bundle(root).unwrap();
+        let entries = analyze_files(&[root.join("src/app.py")], root, Some(&mut bundle), None)
+            .expect("analysis succeeds")
+            .entries;
+        assert_eq!(entries[0].coverage, Some(0.0));
+        assert_eq!(entries[0].basis, Basis::None);
     }
 
     // CR-5

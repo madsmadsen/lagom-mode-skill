@@ -1,0 +1,3 @@
+{:entries [
+  {:name "choose", :namespace "app", :complexity 3, :coverage nil, :crap nil}
+]}

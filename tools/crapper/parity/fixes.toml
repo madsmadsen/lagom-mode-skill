@@ -235,3 +235,24 @@ id = "incomplete-report-note"
 description = "A run with --use-existing-coverage on an LCOV report whose last non-empty line is not end_of_record: the port names the report on stderr. The original prints no note."
 behavior = "CR-45 items 1 and 3: an incomplete LCOV report prints Coverage report is incomplete: <path> on stderr in a run that reads reports that crapper did not make, and the exit code stays as before."
 fixture = "incomplete-report-note"
+
+# CR-49: sparse branch data uses line coverage under auto. The original prints the branch score.
+[[fix]]
+id = "sparse-branch-records"
+description = "An LCOV report with one BRDA record for a function with complexity 3 and all lines hit: the port uses line coverage under auto and scores 3.0 with the Basis value line. The original uses branch coverage and scores 12.0."
+behavior = "CR-49: under --coverage-basis auto, fewer branch records than the decision points of the row give line coverage and the Basis value line."
+fixture = "sparse-branch-records"
+
+# CR-48: --coverage-basis selects the LCOV coverage rule. The original rejects the unknown option.
+[[fix]]
+id = "coverage-basis-option"
+description = "The port accepts --coverage-basis line|branch|auto and scores the row with that rule. The original rejects the unknown option and exits with 1."
+behavior = "CR-48: --coverage-basis line uses line coverage for an LCOV row that holds branch records, and the help text lists the option."
+fixture = "coverage-basis-option"
+
+# CR-50: the table has a last Basis column. The original table has no Basis column.
+[[fix]]
+id = "basis-column"
+description = "The port adds a last Basis column to the table header, separator, and rows. The original table has no Basis column."
+behavior = "CR-50: the table has a last 11-character column Basis with the value line, branch, statement, instruction, form, or none."
+fixture = "basis-column"

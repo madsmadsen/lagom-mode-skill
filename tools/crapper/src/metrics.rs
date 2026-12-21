@@ -65,6 +65,7 @@ pub fn write_metrics(entries: &[Entry], root: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Basis;
 
     fn entry(
         name: &str,
@@ -81,6 +82,7 @@ mod tests {
             crap,
             path: "src/demo/core.clj".into(),
             language: "clojure".into(),
+            basis: Basis::None,
         }
     }
 

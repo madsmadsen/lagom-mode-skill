@@ -16,7 +16,7 @@ const CHOOSE_SOURCE: &str = "def choose(x):\n    if x > 0:\n        return 1\n  
 
 const NO_FUNCTION_SOURCE: &str = "x = 1\n";
 
-const EMPTY_TABLE: &str = "CRAP Report\n===========\nFunction                       Namespace                             CC    Cov%     CRAP\n----------------------------------------------------------------------------------------\n";
+const EMPTY_TABLE: &str = "CRAP Report\n===========\nFunction                       Namespace                             CC    Cov%     CRAP Basis      \n----------------------------------------------------------------------------------------------------\n";
 
 fn crapper(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_crapper"))

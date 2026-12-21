@@ -28,10 +28,19 @@ crapper combat                       # path fragment filter
 crapper --threshold 30               # exit 2 when the worst score is higher
 crapper --lines 12,40,41             # score only the functions that hold these lines (CR-26)
 crapper --coverage-command '<cmd>'   # run your own coverage command
+crapper --coverage-basis line        # LCOV rule: line, branch, or auto (CR-48)
 crapper --root <path> -s <tree>      # project root and source trees
 ```
 
-It prints a table on stdout (worst score first) and writes `.metrics/crap.edn`. Exit codes: `0` ok, `1` bad arguments or a file that cannot be read, `2` threshold exceeded. A Git failure under `--changed` returns the exit code of Git.
+It prints a table on stdout (worst score first) and writes `.metrics/crap.edn`. Exit codes: `0` ok, `1` bad arguments or a file that cannot be read, `2` threshold exceeded, `4` coverage command failed, `5` coverage report incomplete or in conflict, `6` no row to check against `--threshold`. A Git failure under `--changed` returns the exit code of Git.
+
+The last column `Basis` names the rule behind `Cov%`: `line` or `branch` for an LCOV report, `statement` for Go, `instruction` for JaCoCo, `form` for Cloverage form coverage, and `none` under `--no-coverage` or for a row with no coverage record (CR-50). For an LCOV row, `--coverage-basis line|branch|auto` selects the rule (CR-48). `branch` keeps the rule of the original, and `line` uses line coverage only. `auto` is the default: when a function holds fewer branch records than its decision points (CC minus one), it uses line coverage, and otherwise it uses branch coverage (CR-49). Two LCOV reports that hold different records for a used source file are a conflict: crapper prints `Coverage reports conflict for <key>: <path>, <path>` on stderr, prints no table, writes no snapshot, and exits 5 (CR-44).
+
+```
+Function                       Namespace                             CC    Cov%     CRAP Basis      
+----------------------------------------------------------------------------------------------------
+choose                         app                                    3  50.0%      4.1 branch     
+```
 
 The `Languages:` line lists the language of each file. Files in `.js`, `.jsx`, `.mjs`, and `.cjs` are listed as `javascript`, and other TypeScript files as `typescript` (CR-27). C# files are listed as `csharp` (CR-40). The snapshot in `.metrics/crap.edn` does not change.
 
@@ -68,5 +77,11 @@ The approved differences from the original are listed in `parity/fixes.toml`. Ea
 - CR-40 and CR-41: C# files are scored with the TypeScript rules of the port. A local function and a bound lambda inside an entry are their own entries, for example `Board.Total.add`. The original reads no C#. These entries wait for approval in `parity/fixes.toml`.
 - CR-42: C# coverage runs `dotnet test` with the coverlet collector and merges the LCOV reports of the test projects of one solution. The original runs no C# coverage. This entry waits for approval in `parity/fixes.toml`.
 - CR-43: C# installs the coverlet collector in a test project that lacks it, restores the project files from a snapshot, and recovers the snapshot after a kill. The original runs no C# coverage. This entry waits for approval in `parity/fixes.toml`.
+- CR-44: Two LCOV reports that hold different records for a used source file are a conflict. Crapper prints `Coverage reports conflict for <key>: <path>, <path>` on stderr, prints no table, writes no snapshot, and exits 5.
+- CR-45: An LCOV report whose last non-empty line is not `end_of_record` is incomplete. Crapper prints `Coverage report is incomplete: <path>` on stderr and, when every coverage command succeeded, exits 5 with no table and no snapshot.
+- CR-46: A table with no row prints its reason on stderr, and a line of `--lines` that no function holds is named. `--threshold` with no row exits 6. A selected source file that changes while coverage runs is named.
+- CR-48: The option `--coverage-basis line|branch|auto` sets the LCOV coverage rule. The default is `auto`.
+- CR-49: Under `--coverage-basis auto`, an LCOV row with fewer branch records than its decision points uses line coverage.
+- CR-50: The table has a last column `Basis` with the coverage rule of the row. The snapshot keeps the keys of the original.
 
 The naming corpus (CR-35) is the set of sources and expected rows in `tests/naming/` that `crapper` and `mutator` both check, so `crapper --lines` and `mutator --lines` name the same function. `mutator` keeps a copy of the same files. `NAMING_REGENERATE=1 cargo test --test naming_parity` makes the rows from the scanner of `crapper`, and `ci/naming-corpus.sh check|sync` compares or copies the two copies.

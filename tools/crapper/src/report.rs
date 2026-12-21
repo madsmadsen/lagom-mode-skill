@@ -13,6 +13,7 @@ const NAME_MIN: usize = 30;
 const NAME_MAX: usize = 48;
 const NAMESPACE_MIN: usize = 35;
 const NAMESPACE_MAX: usize = 72;
+const BASIS_WIDTH: usize = 11;
 
 /// Column width: at least `minimum`, grows with the longest value up to `maximum`.
 /// Widths count characters, as Python `len` counts code points.
@@ -35,12 +36,13 @@ fn format_crap(score: Option<f64>) -> String {
 
 fn format_row(entry: &Entry, name_width: usize, namespace_width: usize) -> String {
     format!(
-        "{:<name_width$} {:<namespace_width$} {:>4} {} {}",
+        "{:<name_width$} {:<namespace_width$} {:>4} {} {} {:<BASIS_WIDTH$}",
         entry.name,
         entry.namespace,
         entry.complexity,
         format_coverage(entry.coverage),
         format_crap(entry.crap),
+        entry.basis.as_str(),
     )
 }
 
@@ -75,8 +77,8 @@ pub fn format_report(entries: &[Entry]) -> String {
         entries.iter().map(|e| e.namespace.chars().count()),
     );
     let header = format!(
-        "{:<name_width$} {:<namespace_width$} {:>4} {:>7} {:>8}",
-        "Function", "Namespace", "CC", "Cov%", "CRAP",
+        "{:<name_width$} {:<namespace_width$} {:>4} {:>7} {:>8} {:<BASIS_WIDTH$}",
+        "Function", "Namespace", "CC", "Cov%", "CRAP", "Basis",
     );
     let separator = "-".repeat(header.chars().count());
     let languages = language_list(entries);
@@ -100,6 +102,7 @@ pub fn format_report(entries: &[Entry]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Basis;
 
     fn entry(
         name: &str,
@@ -117,6 +120,11 @@ mod tests {
             crap,
             path: "src/demo/core.clj".into(),
             language: language.into(),
+            basis: if coverage.is_some() {
+                Basis::Line
+            } else {
+                Basis::None
+            },
         }
     }
 
@@ -143,14 +151,14 @@ mod tests {
         assert_eq!(lines[3], "");
         assert_eq!(
             tokens(lines[4]),
-            ["Function", "Namespace", "CC", "Cov%", "CRAP"]
+            ["Function", "Namespace", "CC", "Cov%", "CRAP", "Basis"]
         );
-        assert_eq!(lines[5], "-".repeat(88));
+        assert_eq!(lines[5], "-".repeat(100));
         assert_eq!(
             tokens(lines[6]),
-            ["score", "demo.core", "1", "100.0%", "1.0"]
+            ["score", "demo.core", "1", "100.0%", "1.0", "line"]
         );
-        assert!(lines[6].ends_with("     1.0"));
+        assert!(lines[6].ends_with("     1.0 line       "));
         assert!(text.ends_with("\n"));
     }
 
@@ -161,9 +169,9 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             tokens(lines[6]),
-            ["missing", "demo.core", "3", "N/A", "N/A"]
+            ["missing", "demo.core", "3", "N/A", "N/A", "none"]
         );
-        assert!(lines[6].ends_with("     N/A"));
+        assert!(lines[6].ends_with("     N/A none       "));
     }
 
     // CR-16
@@ -176,9 +184,10 @@ mod tests {
         assert_eq!(lines[1], "===========");
         assert_eq!(
             tokens(lines[2]),
-            ["Function", "Namespace", "CC", "Cov%", "CRAP"]
+            ["Function", "Namespace", "CC", "Cov%", "CRAP", "Basis"]
         );
-        assert_eq!(lines[3], "-".repeat(88));
+        assert_eq!(lines[3], "-".repeat(100));
+        assert!(lines[2].ends_with("Basis      "));
         assert!(text.ends_with("\n"));
     }
 
@@ -199,8 +208,8 @@ mod tests {
         let long_name = "x".repeat(40);
         let text = format_report(&[entry(&long_name, "demo.core", "clojure", 1, None, None)]);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[4].chars().count(), 98);
-        assert_eq!(lines[5], "-".repeat(98));
+        assert_eq!(lines[4].chars().count(), 110);
+        assert_eq!(lines[5], "-".repeat(110));
     }
 
     fn entry_at(path: &str, language: &str) -> Entry {
@@ -212,6 +221,7 @@ mod tests {
             crap: None,
             path: path.into(),
             language: language.into(),
+            basis: Basis::None,
         }
     }
 
@@ -230,6 +240,26 @@ mod tests {
             text.lines().nth(2),
             Some("Languages: javascript, python, typescript")
         );
+    }
+
+    // CR-50
+    #[test]
+    fn cr_50_each_basis_is_printed_in_its_column() {
+        let cases = [
+            (Basis::Line, "line"),
+            (Basis::Branch, "branch"),
+            (Basis::Statement, "statement"),
+            (Basis::Instruction, "instruction"),
+            (Basis::Form, "form"),
+            (Basis::None, "none"),
+        ];
+        for (basis, label) in cases {
+            let mut row = entry("f", "demo", "python", 1, None, None);
+            row.basis = basis;
+            let text = format_report(&[row]);
+            let line = text.lines().nth(6).expect("row line");
+            assert!(line.ends_with(&format!(" {label:<11}")), "{line}");
+        }
     }
 
     // CR-27

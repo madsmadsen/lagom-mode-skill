@@ -97,6 +97,13 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         normalized = run.normalize(table + run.PORT_ONLY_HELP[6], MISSING)
         self.assertEqual(normalized, table)
 
+    def test_coverage_basis_help_block_is_left_out(self):
+        # CR-48: the port lists --coverage-basis in its help text. The original has no such option.
+        before = b"  --coverage-report <path>      Read this coverage report.\n"
+        after = b"  --threshold <number>          Exit 2.\n"
+        block = run.PORT_ONLY_HELP[7]
+        self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
+
     def test_port_help_without_port_only_blocks_is_the_recorded_help(self):
         # CR-40, CR-26, CR-37, CR-38, CR-3, CR-13: every port-only block is removed from the help
         # of the port, and what remains is the help that the original recorded.
@@ -107,6 +114,54 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         self.assertEqual(done.returncode, 0)
         recorded = (RUN_PATH.with_name("recorded") / "help-long" / "stdout.txt").read_bytes()
         self.assertEqual(run.normalize(done.stdout, MISSING), recorded)
+
+
+class NormalizeBasisColumn(unittest.TestCase):
+    HEADER = b"Function                       Namespace                             CC    Cov%     CRAP Basis      "
+    SEPARATOR = b"-" * 100
+    ROW = b"choose                         app                                    3 100.0%      3.0 line       "
+
+    def test_basis_column_is_dropped_from_a_port_table(self):
+        # CR-50: the port adds the Basis column; the normalizer drops its 12 trailing characters.
+        port = b"\n".join([self.HEADER, self.SEPARATOR, self.ROW, b""])
+        expected = b"\n".join(
+            [self.HEADER[:-12], self.SEPARATOR[:-12], self.ROW[:-12], b""]
+        )
+        self.assertEqual(run.normalize(port, MISSING), expected)
+
+    def test_table_of_the_original_stays_byte_identical(self):
+        # CR-50: a table of the original has no Basis header, so it stays byte-identical.
+        original = b"\n".join(
+            [
+                b"Function                       Namespace                             CC    Cov%     CRAP",
+                b"-" * 88,
+                b"choose                         app                                    3 100.0%      3.0",
+                b"",
+            ]
+        )
+        self.assertEqual(run.normalize(original, MISSING), original)
+
+    def test_five_spaces_after_basis_is_not_a_basis_header(self):
+        # CR-50: only the header that ends with Basis and its 6 padding spaces starts the column.
+        text = b"note Basis     \n"
+        self.assertEqual(run.normalize(text, MISSING), text)
+
+    def test_text_after_an_empty_line_is_not_trimmed(self):
+        # CR-50: the table ends at the next empty line.
+        port = b"\n".join(
+            [self.HEADER, self.SEPARATOR, self.ROW, b"", b"after the table line", b""]
+        )
+        expected = b"\n".join(
+            [
+                self.HEADER[:-12],
+                self.SEPARATOR[:-12],
+                self.ROW[:-12],
+                b"",
+                b"after the table line",
+                b"",
+            ]
+        )
+        self.assertEqual(run.normalize(port, MISSING), expected)
 
 
 class RecordRunWritesStderr(unittest.TestCase):

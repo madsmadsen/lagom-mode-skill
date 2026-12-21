@@ -652,3 +652,30 @@ fn fix_incomplete_report_note_names_the_report() {
             && out.stderr.contains("coverage/lcov.info")
     });
 }
+
+// fix: sparse-branch-records (CR-49, AC-62). One branch record for a complexity 3 function uses line coverage under auto.
+#[test]
+fn fix_sparse_branch_records_uses_line_coverage_under_auto() {
+    check("sparse-branch-records", |out| {
+        out.code == 0
+            && has_coverage(out, "choose", "100.0%")
+            && row_of(out, "choose")
+                .is_some_and(|row| row.split_whitespace().last() == Some("line"))
+    });
+}
+
+// fix: coverage-basis-option (CR-48, AC-61). The port accepts --coverage-basis line and scores line coverage.
+#[test]
+fn fix_coverage_basis_option_scores_with_the_line_rule() {
+    check("coverage-basis-option", |out| {
+        out.code == 0 && has_coverage(out, "choose", "100.0%")
+    });
+}
+
+// fix: basis-column (CR-50, AC-63). The table has a last Basis column.
+#[test]
+fn fix_basis_column_prints_a_basis_column_at_the_end() {
+    check("basis-column", |out| {
+        out.code == 0 && out.stdout.contains("Basis      ")
+    });
+}

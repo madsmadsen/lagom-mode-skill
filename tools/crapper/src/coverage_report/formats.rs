@@ -56,7 +56,12 @@ fn in_any_span(line: i64, nested: &[(u32, u32)]) -> bool {
 }
 
 /// CR-39: lines that lie in the span of a nested function are left out.
-fn span_totals(hits: &LineHits, start: u32, end: u32, nested: &[(u32, u32)]) -> (i64, i64) {
+pub(super) fn span_totals(
+    hits: &LineHits,
+    start: u32,
+    end: u32,
+    nested: &[(u32, u32)],
+) -> (i64, i64) {
     (i64::from(start)..=i64::from(end))
         .filter(|line| !in_any_span(*line, nested))
         .filter_map(|line| hits.get(&line))
@@ -67,6 +72,7 @@ fn span_totals(hits: &LineHits, start: u32, end: u32, nested: &[(u32, u32)]) -> 
 
 /// Python `_percent_for_range`: line coverage across a function's span.
 /// CR-39: lines in the span of a nested function are left out.
+#[cfg(test)]
 pub fn percent_for_range(lines: &LineHits, start: u32, end: u32, nested: &[(u32, u32)]) -> f64 {
     let (covered, total) = span_totals(lines, start, end, nested);
     coverage_percent(covered, total)
@@ -74,6 +80,7 @@ pub fn percent_for_range(lines: &LineHits, start: u32, end: u32, nested: &[(u32,
 
 /// Python `_branch_percent`: branch coverage across a span, or None when the span has no branches.
 /// CR-39: lines in the span of a nested function are left out.
+#[cfg(test)]
 pub fn branch_percent(
     record: &FileCoverage,
     start: u32,
@@ -206,7 +213,35 @@ fn leading_int(text: &str) -> Option<i64> {
     python_int(text.split('.').next()?)
 }
 
+/// Go statement totals for the blocks that overlap the function's lines.
+pub(super) fn go_totals(
+    profile: &Keyed<Vec<GoSegment>>,
+    path: &str,
+    start: u32,
+    end: u32,
+    source_parts: &[Vec<String>],
+) -> Option<(i64, i64)> {
+    let segments = lookup(profile, path, source_parts)?;
+    Some(
+        segments
+            .iter()
+            .filter(|segment| segment.end >= i64::from(start) && segment.start <= i64::from(end))
+            .fold((0_i64, 0_i64), |(covered, total), segment| {
+                let hit = if segment.hits > 0 {
+                    segment.statements
+                } else {
+                    0
+                };
+                (
+                    covered.saturating_add(hit),
+                    total.saturating_add(segment.statements),
+                )
+            }),
+    )
+}
+
 /// Python `_go_percent`: statement coverage over the Go blocks that overlap the function's lines.
+#[cfg(test)]
 pub fn go_percent(
     profile: &Keyed<Vec<GoSegment>>,
     path: &str,
@@ -214,22 +249,8 @@ pub fn go_percent(
     end: u32,
     source_parts: &[Vec<String>],
 ) -> Option<f64> {
-    let segments = lookup(profile, path, source_parts)?;
-    let (covered, total) = segments
-        .iter()
-        .filter(|segment| segment.end >= i64::from(start) && segment.start <= i64::from(end))
-        .fold((0_i64, 0_i64), |(covered, total), segment| {
-            let hit = if segment.hits > 0 {
-                segment.statements
-            } else {
-                0
-            };
-            (
-                covered.saturating_add(hit),
-                total.saturating_add(segment.statements),
-            )
-        });
-    Some(coverage_percent(covered, total))
+    go_totals(profile, path, start, end, source_parts)
+        .map(|(covered, total)| coverage_percent(covered, total))
 }
 
 static DOCTYPE: LazyLock<Regex> = LazyLock::new(|| {
@@ -305,13 +326,13 @@ fn attr_or_zero<'a, 'i>(node: roxmltree::Node<'a, 'i>, name: &'a str) -> &'a str
         .unwrap_or("0")
 }
 
-/// Python `_jacoco_percent`: the method at the function's line, else the nearest method by line.
-pub fn jacoco_percent(
+/// JaCoCo instruction totals of the method at the function's line, else the nearest method by line.
+pub(super) fn jacoco_totals(
     index: &Keyed<Vec<JacocoMethod>>,
     class_names: &[&str],
     method_name: &str,
     line: u32,
-) -> Option<f64> {
+) -> Option<(i64, i64)> {
     let pool: Vec<JacocoMethod> = class_names
         .iter()
         .filter_map(|class| index.get(&format!("{class}#{method_name}")))
@@ -320,15 +341,27 @@ pub fn jacoco_percent(
         .collect();
     let line = i64::from(line);
     if let Some(exact) = pool.iter().find(|method| method.line == line) {
-        return Some(method_percent(exact));
+        return Some(method_totals(exact));
     }
     pool.iter()
         .min_by_key(|method| method.line.abs_diff(line))
-        .map(method_percent)
+        .map(method_totals)
 }
 
-fn method_percent(method: &JacocoMethod) -> f64 {
-    coverage_percent(method.covered, method.missed.saturating_add(method.covered))
+/// Python `_jacoco_percent`: the method at the function's line, else the nearest method by line.
+#[cfg(test)]
+pub fn jacoco_percent(
+    index: &Keyed<Vec<JacocoMethod>>,
+    class_names: &[&str],
+    method_name: &str,
+    line: u32,
+) -> Option<f64> {
+    jacoco_totals(index, class_names, method_name, line)
+        .map(|(covered, total)| coverage_percent(covered, total))
+}
+
+fn method_totals(method: &JacocoMethod) -> (i64, i64) {
+    (method.covered, method.missed.saturating_add(method.covered))
 }
 
 #[cfg(test)]

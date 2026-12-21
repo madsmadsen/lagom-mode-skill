@@ -337,6 +337,8 @@ PORT_ONLY_HELP = (
     b"folder.\n",
     b"  C#           Ns.Type, and the method name\n",
     b"  C#           dotnet test with the coverlet collector, per .sln or .slnx\n",
+    b"  --coverage-basis <rule>       Coverage rule for LCOV rows: line, branch,\n"
+    b"                                or auto. Default: auto.\n",
 )
 
 
@@ -346,11 +348,32 @@ def replace_root(data: bytes, project: Path) -> bytes:
     return data
 
 
+BASIS_HEADER = b"Basis      "
+BASIS_COLUMN = 12
+
+
+def drop_basis_column(stdout: bytes) -> bytes:
+    """CR-50: drop the Basis column from a port table, leaving an original table unchanged."""
+    out = []
+    in_table = False
+    for line in stdout.split(b"\n"):
+        if line.endswith(BASIS_HEADER):
+            in_table = True
+        if in_table:
+            if line == b"":
+                in_table = False
+            else:
+                line = line[:-BASIS_COLUMN]
+        out.append(line)
+    return b"\n".join(out)
+
+
 def normalize(stdout: bytes, project: Path) -> bytes:
     stdout = replace_root(stdout, project)
     for block in PORT_ONLY_HELP:
         stdout = stdout.replace(block, b"")
-    return GO_TEST_TIME.sub(rb"\1<TIME>s\2", stdout)
+    stdout = GO_TEST_TIME.sub(rb"\1<TIME>s\2", stdout)
+    return drop_basis_column(stdout)
 
 
 def metrics_root(project: Path, args: list[str]) -> Path:

@@ -174,7 +174,7 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
 /// - the exit codes block (CR-3, CR-13, CR-46); the original does not document its codes.
 /// - the C# languages block and the C# uml-viewer row (CR-40); the original reads no C#.
 /// - the C# coverage row (CR-42); the original runs no C# coverage.
-const PORT_ONLY_HELP: [&[u8]; 7] = [
+const PORT_ONLY_HELP: [&[u8]; 8] = [
     b"  --lines <n,n,...>             Score only the functions that contain one of\n                                these source lines. The report, the snapshot,\n                                and --threshold see only those functions.\n",
     b"  --coverage-only               Run --coverage-command, print the paths of the\n                                reports it wrote, one per line, and stop.\n",
     b"  --coverage-report <path>      Read this coverage report instead of running\n                                coverage. May be repeated. The file name sets\n                                the type: lcov.info, coverage.out, jacoco.xml.\n",
@@ -182,7 +182,33 @@ const PORT_ONLY_HELP: [&[u8]; 7] = [
     b"C# (.cs) uses the TypeScript rules. It skips .cs files below a folder named\nobj, and test files named *Tests.cs or *Test.cs or below a *.Tests or *.Test\nfolder.\n",
     b"  C#           Ns.Type, and the method name\n",
     b"  C#           dotnet test with the coverlet collector, per .sln or .slnx\n",
+    b"  --coverage-basis <rule>       Coverage rule for LCOV rows: line, branch,\n                                or auto. Default: auto.\n",
 ];
+
+const BASIS_HEADER: &[u8] = b"Basis      ";
+const BASIS_COLUMN: usize = 12;
+
+/// CR-50: drop the Basis column from a port table, leaving an original table unchanged.
+fn drop_basis_column(stdout: Vec<u8>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(stdout.len());
+    let mut in_table = false;
+    for (index, line) in stdout.split(|byte| *byte == b'\n').enumerate() {
+        if index > 0 {
+            out.push(b'\n');
+        }
+        if line.ends_with(BASIS_HEADER) {
+            in_table = true;
+        }
+        if !in_table {
+            out.extend_from_slice(line);
+        } else if line.is_empty() {
+            in_table = false;
+        } else {
+            out.extend_from_slice(&line[..line.len() - BASIS_COLUMN]);
+        }
+    }
+    out
+}
 
 fn normalize(stdout: &[u8], project: &Path) -> Vec<u8> {
     let mut variants = vec![project.to_string_lossy().into_owned()];
@@ -193,9 +219,10 @@ fn normalize(stdout: &[u8], project: &Path) -> Vec<u8> {
     let rooted = variants.iter().fold(stdout.to_vec(), |acc, variant| {
         replace_bytes(&acc, variant.as_bytes(), b"<ROOT>")
     });
-    PORT_ONLY_HELP
+    let without_help = PORT_ONLY_HELP
         .iter()
-        .fold(rooted, |acc, block| replace_bytes(&acc, block, b""))
+        .fold(rooted, |acc, block| replace_bytes(&acc, block, b""));
+    drop_basis_column(without_help)
 }
 
 fn metrics_path(copy: &Path, args: &[String]) -> PathBuf {
