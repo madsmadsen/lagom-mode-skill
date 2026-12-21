@@ -14,7 +14,7 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use super::{coverage_report, exit_warning, modules_with, nearest, run_shell, warn, Cmd};
+use super::{coverage_report, exit_warning, modules_with, nearest, warn, Cmd};
 use crate::discover::{is_test_file, resolve};
 
 /// One line of an install flow: an announcement, or a command with an optional failure warning.
@@ -387,8 +387,12 @@ fn cover_python_with(
     Ok(())
 }
 
-pub(crate) fn cover_python(root: &Path, files: &[PathBuf]) -> Result<(), String> {
-    cover_python_with(root, files, &mut run_shell)
+pub(crate) fn cover_python(
+    root: &Path,
+    files: &[PathBuf],
+    exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
+) -> Result<(), String> {
+    cover_python_with(root, files, exec)
 }
 
 fn run_rust_module(
@@ -428,8 +432,12 @@ fn cover_rust_with(
     Ok(())
 }
 
-pub(crate) fn cover_rust(root: &Path, files: &[PathBuf]) -> Result<(), String> {
-    cover_rust_with(root, files, &on_path, &home(), &mut run_shell)
+pub(crate) fn cover_rust(
+    root: &Path,
+    files: &[PathBuf],
+    exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
+) -> Result<(), String> {
+    cover_rust_with(root, files, &on_path, &home(), exec)
 }
 
 #[cfg(test)]

@@ -297,10 +297,10 @@ fn cr_38_jacoco_named_copy_parity_with_use_existing_coverage() {
     assert_eq!(snapshot(&named_root), snapshot(&baseline_root));
 }
 
-// CR-38: reports are read in the given order, and a later record replaces an
-// earlier one. Each order gives what the last file alone gives.
+// CR-44, AC-49 item 2: two named LCOV files with different records for one
+// source exit 5 with the message, an empty stdout, and no snapshot, in either order.
 #[test]
-fn cr_38_later_named_lcov_file_replaces_the_earlier_record() {
+fn cr_44_named_lcov_files_with_different_records_for_one_source_exit_5() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path().join("project");
     python_project(&root);
@@ -314,38 +314,37 @@ fn cr_38_later_named_lcov_file_replaces_the_earlier_record() {
         "lcov.info",
         &lcov_record("src/app.py", 6, 0),
     );
+    let full_path = fs::canonicalize(&full).expect("canonical report");
+    let none_path = fs::canonicalize(&none).expect("canonical report");
+    let snapshot = root.join(".metrics/crap.edn");
 
     let full_then_none = crapper_with_reports(&root, &[&full, &none], &[]);
-    assert_eq!(
-        exit_code(&full_then_none),
-        0,
-        "stderr was: {}",
-        stderr(&full_then_none)
+    let forward_err = stderr(&full_then_none);
+    assert_eq!(exit_code(&full_then_none), 5, "stderr was: {forward_err}");
+    assert_eq!(stdout(&full_then_none), "");
+    assert!(!snapshot.exists(), "snapshot written");
+    assert!(
+        forward_err.contains(&format!(
+            "Coverage reports conflict for src/app.py: {}, {}",
+            full_path.display(),
+            none_path.display()
+        )),
+        "stderr was: {forward_err}"
     );
-    let none_then_full = crapper_with_reports(&root, &[&none, &full], &[]);
-    assert_eq!(
-        exit_code(&none_then_full),
-        0,
-        "stderr was: {}",
-        stderr(&none_then_full)
-    );
-    let full_only = crapper_with_reports(&root, &[&full], &[]);
-    let none_only = crapper_with_reports(&root, &[&none], &[]);
 
-    assert_eq!(
-        coverage_cell(&full_then_none, "choose"),
-        "0.0%",
-        "the later (empty) file must win: {}",
-        stdout(&full_then_none)
+    let none_then_full = crapper_with_reports(&root, &[&none, &full], &[]);
+    let backward_err = stderr(&none_then_full);
+    assert_eq!(exit_code(&none_then_full), 5, "stderr was: {backward_err}");
+    assert_eq!(stdout(&none_then_full), "");
+    assert!(!snapshot.exists(), "snapshot written");
+    assert!(
+        backward_err.contains(&format!(
+            "Coverage reports conflict for src/app.py: {}, {}",
+            none_path.display(),
+            full_path.display()
+        )),
+        "stderr was: {backward_err}"
     );
-    assert_eq!(
-        coverage_cell(&none_then_full, "choose"),
-        "100.0%",
-        "the later (full) file must win: {}",
-        stdout(&none_then_full)
-    );
-    assert_eq!(stdout(&full_then_none), stdout(&none_only));
-    assert_eq!(stdout(&none_then_full), stdout(&full_only));
 }
 
 // CR-38: the named files are the only coverage input, so a discovered report

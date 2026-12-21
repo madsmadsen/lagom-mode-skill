@@ -620,3 +620,35 @@ fn fix_source_changed_note_names_the_changed_file() {
             .contains("Source file changed while coverage ran: app.py")
     });
 }
+
+// fix: lcov-conflict-exit-5 (CR-44, AC-56). Two reports with different records for one scored file exit 5 with no table.
+#[test]
+fn fix_lcov_conflict_exit_5_ends_the_run_with_exit_5() {
+    check("lcov-conflict-exit-5", |out| {
+        out.code == 5
+            && out.stdout.is_empty()
+            && out
+                .stderr
+                .contains("Coverage reports conflict for app.py: ")
+    });
+}
+
+// fix: incomplete-report-exit-5 (CR-45, AC-57). A report that stops in a record after a successful command exits 5.
+#[test]
+fn fix_incomplete_report_exit_5_ends_the_run_with_exit_5() {
+    check("incomplete-report-exit-5", |out| {
+        out.code == 5
+            && out.stdout.is_empty()
+            && out.stderr.contains("Coverage report is incomplete: ")
+    });
+}
+
+// fix: incomplete-report-note (CR-45, AC-57). --use-existing-coverage names an incomplete report on stderr and exits as before.
+#[test]
+fn fix_incomplete_report_note_names_the_report() {
+    check("incomplete-report-note", |out| {
+        out.code == 0
+            && out.stderr.contains("Coverage report is incomplete: ")
+            && out.stderr.contains("coverage/lcov.info")
+    });
+}

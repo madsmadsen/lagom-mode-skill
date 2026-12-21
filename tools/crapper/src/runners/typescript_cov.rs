@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use super::{coverage_report, exit_warning, nearest, run_shell, warn, Cmd};
+use super::{coverage_report, exit_warning, nearest, warn, Cmd};
 use crate::discover::{is_test_file, language_of};
 
 const VITEST_CONFIGS: &[&str] = &[
@@ -51,8 +51,12 @@ type ManifestSnapshot = Vec<(PathBuf, Option<Vec<u8>>)>;
 #[derive(Debug)]
 struct PackageJsonError(String);
 
-pub(crate) fn cover_typescript(root: &Path, files: &[PathBuf]) -> Result<(), String> {
-    cover_typescript_with(root, files, &mut run_shell)
+pub(crate) fn cover_typescript(
+    root: &Path,
+    files: &[PathBuf],
+    exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
+) -> Result<(), String> {
+    cover_typescript_with(root, files, exec)
 }
 
 fn cover_typescript_with(

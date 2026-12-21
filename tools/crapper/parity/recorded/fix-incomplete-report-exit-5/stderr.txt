@@ -1,0 +1,2 @@
++ (<ROOT>) mkdir -p target/coverage/python && cp lcov-partial.txt target/coverage/python/lcov.info
+Wrote <ROOT>/.metrics/crap.edn

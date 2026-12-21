@@ -18,7 +18,7 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use super::{attempt, clean_dir, coverage_report, exit_warning, run_shell, warn, Cmd};
+use super::{attempt, clean_dir, coverage_report, exit_warning, warn, Cmd};
 use crate::discover::{language_of, resolve, SKIP_DIRS};
 
 const COLLECTOR: &str = "XPlat Code Coverage";
@@ -32,8 +32,12 @@ const ABSENT_FILE: &str = "absent.txt";
 const ROOT: &str = "root";
 const ABOVE: &str = "above";
 
-pub(crate) fn cover_csharp(root: &Path, files: &[PathBuf]) -> Result<(), String> {
-    cover_csharp_with(root, files, &mut run_shell, &mut warn, &mut live_process)
+pub(crate) fn cover_csharp(
+    root: &Path,
+    files: &[PathBuf],
+    exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
+) -> Result<(), String> {
+    cover_csharp_with(root, files, exec, &mut warn, &mut live_process)
 }
 
 fn cover_csharp_with(
@@ -1352,7 +1356,10 @@ mod tests {
         assert_eq!(done, Ok(()));
         assert!(calls.is_empty());
         assert_eq!(warnings, vec!["No .sln or .slnx; skipping C# coverage."]);
-        assert_eq!(cover_csharp(&root, &[board]), Ok(()));
+        assert_eq!(
+            cover_csharp(&root, &[board], &mut |_: &Cmd, _: &Path| 0),
+            Ok(())
+        );
 
         fs::create_dir_all(root.join("Fake.sln")).unwrap();
         let mut calls = Calls::new();

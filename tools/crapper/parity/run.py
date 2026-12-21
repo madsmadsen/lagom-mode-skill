@@ -330,6 +330,7 @@ PORT_ONLY_HELP = (
     b"                                the type: lcov.info, coverage.out, jacoco.xml.\n",
     b"Exit codes:\n  0  success\n  1  usage error or another failure\n"
     b"  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n"
+    b"  5  coverage report incomplete or in conflict\n"
     b"  6  no row to check against --threshold\n\n",
     b"C# (.cs) uses the TypeScript rules. It skips .cs files below a folder named\n"
     b"obj, and test files named *Tests.cs or *Test.cs or below a *.Tests or *.Test\n"

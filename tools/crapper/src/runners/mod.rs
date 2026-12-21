@@ -39,6 +39,9 @@ const COVERAGE_DIRS: &[&str] = &["typescript", "rust", "go", "python", "csharp"]
 /// The exit status when the user's `--coverage-command` fails.
 pub(crate) const COMMAND_FAILED_CODE: i32 = 4;
 
+/// The exit status when a coverage report is incomplete or in conflict (CR-44, CR-45).
+pub(crate) const REPORT_FAILED_CODE: i32 = 5;
+
 /// Why a coverage run failed: the user's command, or one language's runner.
 #[derive(Debug, PartialEq)]
 pub enum CoverageError {
@@ -294,8 +297,8 @@ fn clojure_commands() -> [Cmd; 2] {
     [argv(&["clj", "-M:cov", "--lcov"]), argv(&["clj", "-M:cov"])]
 }
 
-fn cover_clojure(root: &Path, files: &[PathBuf]) {
-    cover_clojure_with(root, files, &mut run_shell);
+fn cover_clojure(root: &Path, files: &[PathBuf], exec: &mut dyn FnMut(&Cmd, &Path) -> i32) {
+    cover_clojure_with(root, files, exec);
 }
 
 fn cover_clojure_with(root: &Path, _files: &[PathBuf], exec: &mut dyn FnMut(&Cmd, &Path) -> i32) {
@@ -328,8 +331,8 @@ fn maven_command() -> Cmd {
     argv(MAVEN)
 }
 
-fn cover_java(root: &Path, files: &[PathBuf]) {
-    cover_java_with(root, files, &mut run_shell);
+fn cover_java(root: &Path, files: &[PathBuf], exec: &mut dyn FnMut(&Cmd, &Path) -> i32) {
+    cover_java_with(root, files, exec);
 }
 
 fn cover_java_with(root: &Path, files: &[PathBuf], exec: &mut dyn FnMut(&Cmd, &Path) -> i32) {
@@ -372,8 +375,8 @@ fn go_command(profile: &Path) -> Cmd {
     ])
 }
 
-fn cover_go(root: &Path, files: &[PathBuf]) {
-    cover_go_with(root, files, &mut run_shell);
+fn cover_go(root: &Path, files: &[PathBuf], exec: &mut dyn FnMut(&Cmd, &Path) -> i32) {
+    cover_go_with(root, files, exec);
 }
 
 fn cover_go_with(root: &Path, files: &[PathBuf], exec: &mut dyn FnMut(&Cmd, &Path) -> i32) {
@@ -470,20 +473,20 @@ fn exit_warning(language: &str, code: i32, module: Option<&Path>) -> Option<Stri
     ))
 }
 
-type CoverFn = fn(&Path, &[PathBuf]) -> Result<(), String>;
+type CoverFn = fn(&Path, &[PathBuf], &mut dyn FnMut(&Cmd, &Path) -> i32) -> Result<(), String>;
 
 /// Each language's cover function, in the order they run.
 const COVERAGE_RUNNERS: &[(&str, CoverFn)] = &[
-    ("clojure", |root, files| {
-        cover_clojure(root, files);
+    ("clojure", |root, files, exec| {
+        cover_clojure(root, files, exec);
         Ok(())
     }),
-    ("java", |root, files| {
-        cover_java(root, files);
+    ("java", |root, files, exec| {
+        cover_java(root, files, exec);
         Ok(())
     }),
-    ("go", |root, files| {
-        cover_go(root, files);
+    ("go", |root, files, exec| {
+        cover_go(root, files, exec);
         Ok(())
     }),
     ("typescript", typescript_cov::cover_typescript),
@@ -492,22 +495,40 @@ const COVERAGE_RUNNERS: &[(&str, CoverFn)] = &[
     ("rust", rustpy::cover_rust),
 ];
 
+/// CR-45 item 2: whether every coverage command of the step exited with 0.
+/// A default run that starts no command succeeds, and an explicit command that fails returns Err.
 pub fn run_coverage(
     root: &Path,
     files: &[PathBuf],
     command: Option<&str>,
-) -> Result<(), CoverageError> {
+) -> Result<bool, CoverageError> {
     let root = resolved(root);
     if let Some(text) = command.filter(|text| !text.is_empty()) {
-        return run_explicit_command(&root, text);
+        run_explicit_command(&root, text)?;
+        return Ok(true);
     }
+    run_coverage_with(&root, files, &mut run_shell)
+}
+
+fn run_coverage_with(
+    root: &Path,
+    files: &[PathBuf],
+    exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
+) -> Result<bool, CoverageError> {
     let languages: HashSet<&str> = files.iter().filter_map(|file| language_of(file)).collect();
+    let mut all_commands_succeeded = true;
     for (language, cover) in COVERAGE_RUNNERS {
-        if languages.contains(language) {
-            cover(&root, files)?;
+        if !languages.contains(language) {
+            continue;
         }
+        let mut counted = |cmd: &Cmd, cwd: &Path| -> i32 {
+            let code = exec(cmd, cwd);
+            all_commands_succeeded &= code == 0;
+            code
+        };
+        cover(root, files, &mut counted)?;
     }
-    Ok(())
+    Ok(all_commands_succeeded)
 }
 
 #[cfg(test)]
@@ -676,7 +697,7 @@ mod tests {
             run_coverage(dir.path(), &[], Some("exit 3")),
             Err(CoverageError::CommandFailed)
         );
-        assert_eq!(run_coverage(dir.path(), &[], Some("true")), Ok(()));
+        assert_eq!(run_coverage(dir.path(), &[], Some("true")), Ok(true));
     }
 
     // CR-13 the failure reason names the exit code, the signal, or the start error
@@ -703,7 +724,7 @@ mod tests {
     #[test]
     fn cr_13_empty_command_is_no_command() {
         let dir = tempdir().unwrap();
-        assert_eq!(run_coverage(dir.path(), &[], Some("")), Ok(()));
+        assert_eq!(run_coverage(dir.path(), &[], Some("")), Ok(true));
     }
 
     type Calls = Vec<(String, PathBuf)>;
@@ -825,7 +846,7 @@ mod tests {
             root.join("main.go"),
             root.join("a.clj"),
         ];
-        assert_eq!(run_coverage(&root, &files, None), Ok(()));
+        assert_eq!(run_coverage(&root, &files, None), Ok(true));
     }
 
     // CR-3, AC-26 a module outside the project root is an error naming both paths
@@ -914,6 +935,50 @@ mod tests {
         let dir = tempdir().unwrap();
         let cmd = Cmd::Argv(vec!["sh".into(), "-c".into(), "exit 3".into()]);
         assert_eq!(run_shell(&cmd, dir.path()), 3);
+    }
+
+    // CR-45: a failed Python lcov step clears the flag although the test run succeeded.
+    #[test]
+    fn cr_45_a_failed_coverage_lcov_step_gives_no_exit_5() {
+        let dir = tempdir().unwrap();
+        let root = resolved(dir.path());
+        let source = touch(&root, "src/app.py", "def run():\n    return 1\n");
+        let files = vec![source];
+        let mut exec = |cmd: &Cmd, cwd: &Path| -> i32 {
+            let text = show(cmd);
+            if text.contains("coverage lcov") {
+                return 1;
+            }
+            if text.contains("coverage run") {
+                let data = cwd.join("target/coverage/python/.coverage");
+                fs::create_dir_all(data.parent().unwrap()).unwrap();
+                fs::write(data, "").unwrap();
+            }
+            0
+        };
+        assert_eq!(run_coverage_with(&root, &files, &mut exec), Ok(false));
+    }
+
+    // CR-45: a failed Clojure --lcov run followed by a good plain run clears the flag.
+    #[test]
+    fn cr_45_a_clojure_lcov_run_followed_by_a_good_run_gives_no_exit_5() {
+        let dir = tempdir().unwrap();
+        let root = resolved(dir.path());
+        touch(&root, "deps.edn", "{}");
+        let source = touch(&root, "src/demo/core.clj", "(ns demo.core)\n");
+        let files = vec![source];
+        let mut calls = Calls::new();
+        {
+            let mut exec = scripted(&mut calls, &[1, 0]);
+            assert_eq!(run_coverage_with(&root, &files, &mut exec), Ok(false));
+        }
+        assert_eq!(
+            calls,
+            vec![
+                ("clj -M:cov --lcov".to_string(), root.clone()),
+                ("clj -M:cov".to_string(), root.clone()),
+            ]
+        );
     }
 
     // CR-13 a successful Clojure alias returns 0 and no fallback alias runs

@@ -48,6 +48,12 @@ impl<V> Keyed<V> {
     pub fn get(&self, key: &str) -> Option<&V> {
         self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
+
+    /// CR-44: the report key that a source path resolves to, by `select_index`.
+    pub fn select_key(&self, source_path: &str, source_parts: &[Vec<String>]) -> Option<&str> {
+        let position = select_index(&self.entries, source_path, source_parts)?;
+        Some(&self.entries[position].0)
+    }
 }
 
 impl<V> IntoIterator for Keyed<V> {

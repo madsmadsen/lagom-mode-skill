@@ -85,21 +85,41 @@ pub struct Analysis {
     pub line_notes: Vec<LineNote>,
 }
 
+/// CR-44: a coverage conflict stops the run with exit 5, any other analysis error with exit 1.
+#[derive(Debug, PartialEq)]
+pub enum AnalyzeError {
+    Conflict(String),
+    Other(String),
+}
+
+impl From<String> for AnalyzeError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
 pub fn analyze_files(
     files: &[PathBuf],
     project_root: &Path,
     bundle: Option<&mut CoverageBundle>,
     lines: Option<&BTreeSet<u32>>,
-) -> Result<Analysis, String> {
+) -> Result<Analysis, AnalyzeError> {
     let root = resolve(project_root);
     let resolved: Vec<PathBuf> = files.iter().map(|file| resolve(file)).collect();
     let mut bundle = bundle;
-    if let Some(bundle) = bundle.as_deref_mut() {
+    if let Some(active) = bundle.as_deref_mut() {
         let paths: Vec<String> = resolved
             .iter()
             .map(|file| source_path(file, &root))
             .collect();
-        bundle.bind_sources(&paths);
+        active.bind_sources(&paths);
+        for (file, path) in resolved.iter().zip(&paths) {
+            if let Some(language) = language_of(file) {
+                if let Some(message) = active.conflict_message(path, language) {
+                    return Err(AnalyzeError::Conflict(message));
+                }
+            }
+        }
     }
     let coverage = bundle.as_deref();
     let root_text = root.to_string_lossy();
@@ -264,7 +284,7 @@ mod tests {
         std::os::unix::fs::symlink("/nonexistent/notes.md", root.join("notes.md")).unwrap();
         let entries = analyze_files(&[root.join("notes.md")], root, None, None)
             .map(|analysis| analysis.entries);
-        assert_eq!(entries, Ok(vec![]));
+        assert_eq!(entries, Ok::<_, AnalyzeError>(vec![]));
     }
 
     // CR-3, AC-26
@@ -276,6 +296,9 @@ mod tests {
         std::os::unix::fs::symlink("loop.py", root.join("src/loop.py")).unwrap();
         let message = analyze_files(&[root.join("src/loop.py")], root, None, None)
             .expect_err("symlink loop is an error");
+        let AnalyzeError::Other(message) = message else {
+            panic!("expected another error, got {message:?}");
+        };
         assert!(message.contains("loop.py"), "{message}");
     }
 
@@ -288,8 +311,11 @@ mod tests {
         fs::write(root.join("src/app.py"), "def run():\n    return 1\n").unwrap();
         std::os::unix::fs::symlink("/nonexistent/missing.py", root.join("src/broken.py")).unwrap();
         let files = [root.join("src/app.py"), root.join("src/broken.py")];
-        let message =
-            analyze_files(&files, root, None, None).expect_err("broken symlink is an error");
+        let AnalyzeError::Other(message) =
+            analyze_files(&files, root, None, None).expect_err("broken symlink is an error")
+        else {
+            panic!("expected another error");
+        };
         assert!(message.starts_with("cannot read "), "{message}");
         assert!(message.contains("broken.py"), "{message}");
         assert!(!message.contains('\n'), "{message}");

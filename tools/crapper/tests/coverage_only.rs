@@ -447,9 +447,9 @@ fn cr_37_coverage_only_lists_a_report_of_one_byte() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
     write_file(root, "src/app.py", CHOOSE_SOURCE);
-    write_file(root, "coverage/lcov.info", "x");
+    write_file(root, "target/coverage/coverage.out", "x");
 
     let output = crapper_in(root, &["--coverage-only", "--coverage-command", "true"]);
     assert_eq!(exit_code(&output), 0, "stderr was: {}", stderr(&output));
-    assert_report_paths(&output, root, &["coverage/lcov.info"]);
+    assert_report_paths(&output, root, &["target/coverage/coverage.out"]);
 }

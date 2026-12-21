@@ -137,6 +137,15 @@ pub fn parse_lcov(text: &str) -> Keyed<FileCoverage> {
     out
 }
 
+/// CR-45: an LCOV report is incomplete when its last non-empty line is not `end_of_record`.
+/// A report with only white space is complete, as it holds no record.
+pub fn is_incomplete(text: &str) -> bool {
+    text.lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .is_some_and(|line| line.trim() != "end_of_record")
+}
+
 fn store_lcov(out: &mut Keyed<FileCoverage>, file: Option<String>, record: FileCoverage) {
     if let Some(name) = file {
         out.insert(name, record);

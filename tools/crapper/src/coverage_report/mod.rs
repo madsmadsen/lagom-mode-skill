@@ -7,16 +7,16 @@
 mod formats;
 mod paths;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::model::Function;
 
 use formats::{
-    branch_percent, go_percent, jacoco_percent, parse_form_coverage, parse_go_profile,
-    parse_jacoco_index, parse_lcov, percent_for_range, FileCoverage, GoSegment, JacocoMethod,
-    LineHits,
+    branch_percent, go_percent, is_incomplete, jacoco_percent, parse_form_coverage,
+    parse_go_profile, parse_jacoco_index, parse_lcov, percent_for_range, FileCoverage, GoSegment,
+    JacocoMethod, LineHits,
 };
 use paths::{lookup, resolve, source_parts, Keyed};
 
@@ -24,6 +24,8 @@ use paths::{lookup, resolve, source_parts, Keyed};
 #[derive(Default)]
 pub struct CoverageBundle {
     lcov: Keyed<FileCoverage>,
+    lcov_conflicts: HashMap<String, (String, String)>,
+    lcov_incomplete: Vec<PathBuf>,
     form_html: Keyed<LineHits>,
     go_profile: Keyed<Vec<GoSegment>>,
     jacoco: Keyed<Vec<JacocoMethod>>,
@@ -34,6 +36,26 @@ impl CoverageBundle {
     /// Python `bind_sources`: the source paths that report keys are matched against.
     pub fn bind_sources(&mut self, paths: &[String]) {
         self.source_parts = source_parts(paths);
+    }
+
+    /// CR-45: the LCOV reports read for this bundle whose last non-empty line is not `end_of_record`.
+    pub fn incomplete_reports(&self) -> &[PathBuf] {
+        &self.lcov_incomplete
+    }
+
+    /// CR-44: the conflict message for a selected source file that is scored from LCOV, if any.
+    pub fn conflict_message(&self, source_path: &str, language: &str) -> Option<String> {
+        if matches!(language, "go" | "java") {
+            return None;
+        }
+        if lookup(&self.form_html, source_path, &self.source_parts).is_some() {
+            return None;
+        }
+        let key = self.lcov.select_key(source_path, &self.source_parts)?;
+        let (first, later) = self.lcov_conflicts.get(key)?;
+        Some(format!(
+            "Coverage reports conflict for {key}: {first}, {later}"
+        ))
     }
 
     /// Python `percent_for`: the coverage percent for a function, or None when no report covers it.
@@ -102,11 +124,17 @@ fn java_class_names(function: &Function) -> Vec<&str> {
 /// Python `load_coverage`: read every report under `root` and merge them.
 /// A malformed report, or one that cannot be read, is an error, as it is fatal in the Python original.
 pub fn load_bundle(root: &Path) -> Result<CoverageBundle, String> {
+    let go_profile = merge_go(root)?;
+    let jacoco = merge_jacoco(root)?;
+    let lcov = merge_lcov(root)?;
+    let form_html = merge_forms(root)?;
     Ok(CoverageBundle {
-        go_profile: merge_go(root)?,
-        jacoco: merge_jacoco(root)?,
-        lcov: merge_lcov(root)?,
-        form_html: merge_forms(root)?,
+        lcov: lcov.records,
+        lcov_conflicts: lcov.conflicts,
+        lcov_incomplete: lcov.incomplete,
+        form_html,
+        go_profile,
+        jacoco,
         source_parts: Vec::new(),
     })
 }
@@ -126,8 +154,11 @@ pub fn load_named_bundle(files: &[PathBuf]) -> Result<CoverageBundle, String> {
             Some(_) | None => {}
         }
     }
+    let lcov = merge_lcov_files(&lcov)?;
     Ok(CoverageBundle {
-        lcov: merge_lcov_files(&lcov)?,
+        lcov: lcov.records,
+        lcov_conflicts: lcov.conflicts,
+        lcov_incomplete: lcov.incomplete,
         form_html: Keyed::default(),
         go_profile: merge_go_files(&go)?,
         jacoco: merge_jacoco_files(&jacoco)?,
@@ -146,18 +177,45 @@ fn lcov_paths(root: &Path) -> Vec<PathBuf> {
     lcov_files
 }
 
-fn merge_lcov(root: &Path) -> Result<Keyed<FileCoverage>, String> {
+fn merge_lcov(root: &Path) -> Result<MergedLcov, String> {
     merge_lcov_files(&lcov_paths(root))
 }
 
-fn merge_lcov_files(paths: &[PathBuf]) -> Result<Keyed<FileCoverage>, String> {
-    let mut merged: Keyed<FileCoverage> = Keyed::default();
-    for (_, text) in merge_texts(paths)? {
+struct MergedLcov {
+    records: Keyed<FileCoverage>,
+    conflicts: HashMap<String, (String, String)>,
+    incomplete: Vec<PathBuf>,
+}
+
+fn merge_lcov_files(paths: &[PathBuf]) -> Result<MergedLcov, String> {
+    let mut records: Keyed<FileCoverage> = Keyed::default();
+    let mut first: HashMap<String, (String, FileCoverage)> = HashMap::new();
+    let mut conflicts: HashMap<String, (String, String)> = HashMap::new();
+    let mut incomplete = Vec::new();
+    for (path, text) in merge_texts(paths)? {
+        if is_incomplete(&text) {
+            incomplete.push(path.clone());
+        }
+        let report = path.display().to_string();
         for (key, record) in parse_lcov(&text) {
-            merged.insert(key, record);
+            match first.get(&key) {
+                Some((first_report, first_record)) => {
+                    if *first_record != record && !conflicts.contains_key(&key) {
+                        conflicts.insert(key.clone(), (first_report.clone(), report.clone()));
+                    }
+                }
+                None => {
+                    first.insert(key.clone(), (report.clone(), record.clone()));
+                }
+            }
+            records.insert(key, record);
         }
     }
-    Ok(merged)
+    Ok(MergedLcov {
+        records,
+        conflicts,
+        incomplete,
+    })
 }
 
 /// The Cloverage report HTML below `target/coverage` that holds form counts, with its text.
@@ -275,6 +333,23 @@ fn merge_texts(paths: &[PathBuf]) -> Result<Vec<(PathBuf, String)>, String> {
         }
     }
     Ok(texts)
+}
+
+/// CR-45: the LCOV reports among `paths` that are incomplete, in the order given.
+pub fn incomplete_lcov_reports(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut found = Vec::new();
+    for path in paths {
+        if path.file_name().and_then(|name| name.to_str()) != Some("lcov.info") {
+            continue;
+        }
+        let Some(text) = read_text(path)? else {
+            continue;
+        };
+        if !text.is_empty() && is_incomplete(&text) {
+            found.push(path.clone());
+        }
+    }
+    Ok(found)
 }
 
 /// The report files that a coverage run wrote, in merge order: Go, JaCoCo, LCOV, then form HTML.

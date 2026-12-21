@@ -178,7 +178,7 @@ const PORT_ONLY_HELP: [&[u8]; 7] = [
     b"  --lines <n,n,...>             Score only the functions that contain one of\n                                these source lines. The report, the snapshot,\n                                and --threshold see only those functions.\n",
     b"  --coverage-only               Run --coverage-command, print the paths of the\n                                reports it wrote, one per line, and stop.\n",
     b"  --coverage-report <path>      Read this coverage report instead of running\n                                coverage. May be repeated. The file name sets\n                                the type: lcov.info, coverage.out, jacoco.xml.\n",
-    b"Exit codes:\n  0  success\n  1  usage error or another failure\n  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n  6  no row to check against --threshold\n\n",
+    b"Exit codes:\n  0  success\n  1  usage error or another failure\n  2  the worst CRAP score is above --threshold\n  4  coverage command failed\n  5  coverage report incomplete or in conflict\n  6  no row to check against --threshold\n\n",
     b"C# (.cs) uses the TypeScript rules. It skips .cs files below a folder named\nobj, and test files named *Tests.cs or *Test.cs or below a *.Tests or *.Test\nfolder.\n",
     b"  C#           Ns.Type, and the method name\n",
     b"  C#           dotnet test with the coverlet collector, per .sln or .slnx\n",

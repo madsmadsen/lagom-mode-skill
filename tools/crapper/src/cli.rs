@@ -13,8 +13,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
 use std::time::SystemTime;
 
-use crate::analyze::{analyze_files, Analysis, LineNote};
-use crate::coverage_report::{load_bundle, load_named_bundle, report_paths, CoverageBundle};
+use crate::analyze::{analyze_files, Analysis, AnalyzeError, LineNote};
+use crate::coverage_report::{
+    incomplete_lcov_reports, load_bundle, load_named_bundle, report_paths, CoverageBundle,
+};
 use crate::discover::{
     is_test_file, iter_source_files, language_of, CLOJURE_TEST_SUFFIXES, GO_TEST_SUFFIX,
     JS_TEST_SUFFIXES, SKIP_DIRS, TEST_DIRS,
@@ -25,6 +27,7 @@ use crate::pynum::{python_float, python_int};
 use crate::report::format_report;
 use crate::runners::{
     recover_csharp, run_coverage, run_coverage_only_command, CoverageError, COMMAND_FAILED_CODE,
+    REPORT_FAILED_CODE,
 };
 
 /// Full `--help` text. Its skipped-directory and test-pattern lists come from `discover`.
@@ -72,6 +75,7 @@ Exit codes:
   1  usage error or another failure
   2  the worst CRAP score is above --threshold
   4  coverage command failed
+  5  coverage report incomplete or in conflict
   6  no row to check against --threshold
 
 Arguments:
@@ -485,13 +489,22 @@ fn resolve(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// The coverage input of a scored run and whether its reports came from this run's commands.
+struct CoverageInput {
+    bundle: Option<CoverageBundle>,
+    every_command_succeeded: bool,
+}
+
 fn coverage_bundle(
     options: &Options,
     root: &Path,
     files: &[PathBuf],
-) -> Result<Option<CoverageBundle>, CoverageError> {
+) -> Result<CoverageInput, CoverageError> {
     if options.no_coverage {
-        return Ok(None);
+        return Ok(CoverageInput {
+            bundle: None,
+            every_command_succeeded: false,
+        });
     }
     if !options.coverage_reports.is_empty() {
         let paths: Vec<PathBuf> = options
@@ -499,15 +512,31 @@ fn coverage_bundle(
             .iter()
             .map(|path| resolve(&root.join(path)))
             .collect();
-        return load_named_bundle(&paths)
-            .map(Some)
-            .map_err(CoverageError::Other);
+        let bundle = load_named_bundle(&paths).map_err(CoverageError::Other)?;
+        return Ok(CoverageInput {
+            bundle: Some(bundle),
+            every_command_succeeded: false,
+        });
     }
     if options.use_existing_coverage {
-        return load_bundle(root).map(Some).map_err(CoverageError::from);
+        let bundle = load_bundle(root).map_err(CoverageError::from)?;
+        return Ok(CoverageInput {
+            bundle: Some(bundle),
+            every_command_succeeded: false,
+        });
     }
-    run_coverage(root, files, options.coverage_command.as_deref())?;
-    load_bundle(root).map(Some).map_err(CoverageError::from)
+    let every_command_succeeded = run_coverage(root, files, options.coverage_command.as_deref())?;
+    let bundle = load_bundle(root).map_err(CoverageError::from)?;
+    Ok(CoverageInput {
+        bundle: Some(bundle),
+        every_command_succeeded,
+    })
+}
+
+/// CR-45 item 2: the incomplete-report check ends the run with exit 5 only when every
+/// coverage command of this run exited with 0 and at least one report is incomplete.
+fn incomplete_check_fails(every_command_succeeded: bool, incomplete: &[PathBuf]) -> bool {
+    every_command_succeeded && !incomplete.is_empty()
 }
 
 fn threshold_status(threshold: Option<f64>, entries: &[Entry]) -> i32 {
@@ -625,15 +654,35 @@ fn scored_entries(options: &Options, root: &Path) -> Result<Option<Scored>, i32>
         return Ok(None);
     }
     let before: Vec<Stamp> = files.iter().map(|file| stamp(file)).collect();
-    let mut bundle = match coverage_bundle(options, root, &files) {
-        Ok(bundle) => bundle,
+    let input = match coverage_bundle(options, root, &files) {
+        Ok(input) => input,
         Err(CoverageError::CommandFailed) => return Err(COMMAND_FAILED_CODE),
         Err(CoverageError::Other(message)) => return Err(fail(&message)),
     };
+    let mut bundle = input.bundle;
+    let incomplete_fails = match &bundle {
+        Some(bundle) => {
+            let incomplete = bundle.incomplete_reports();
+            for path in incomplete {
+                eprintln!("Coverage report is incomplete: {}", path.display());
+            }
+            incomplete_check_fails(input.every_command_succeeded, incomplete)
+        }
+        None => false,
+    };
     let changed = changed_sources(&files, &before, root);
     match analyze_files(&files, root, bundle.as_mut(), options.lines.as_ref()) {
-        Ok(analysis) => Ok(Some(Scored { analysis, changed })),
-        Err(error) => Err(fail(&error)),
+        Ok(analysis) => {
+            if incomplete_fails {
+                return Err(REPORT_FAILED_CODE);
+            }
+            Ok(Some(Scored { analysis, changed }))
+        }
+        Err(AnalyzeError::Conflict(message)) => {
+            eprintln!("{message}");
+            Err(REPORT_FAILED_CODE)
+        }
+        Err(AnalyzeError::Other(message)) => Err(fail(&message)),
     }
 }
 
@@ -677,9 +726,15 @@ fn coverage_only_paths(options: &Options) -> Result<Option<Vec<PathBuf>>, i32> {
         Err(CoverageError::CommandFailed) => return Err(COMMAND_FAILED_CODE),
         Err(CoverageError::Other(message)) => return Err(fail(&message)),
     }
-    report_paths(&root)
-        .map(Some)
-        .map_err(|message| fail(&message))
+    let paths = report_paths(&root).map_err(|message| fail(&message))?;
+    let incomplete = incomplete_lcov_reports(&paths).map_err(|message| fail(&message))?;
+    for path in &incomplete {
+        eprintln!("Coverage report is incomplete: {}", path.display());
+    }
+    if incomplete_check_fails(true, &incomplete) {
+        return Err(REPORT_FAILED_CODE);
+    }
+    Ok(Some(paths))
 }
 
 /// `--coverage-only`: run the command, then print the report paths it wrote. Nothing is scored.
@@ -1154,5 +1209,21 @@ mod tests {
             changed_source_note("src/app.py"),
             "Source file changed while coverage ran: src/app.py"
         );
+    }
+
+    // CR-45
+    #[test]
+    fn cr_45_the_check_is_skipped_when_a_command_failed() {
+        let incomplete = [PathBuf::from("coverage/lcov.info")];
+        assert!(!incomplete_check_fails(false, &incomplete));
+        assert!(!incomplete_check_fails(false, &[]));
+    }
+
+    // CR-45
+    #[test]
+    fn cr_45_the_check_runs_when_every_command_succeeded() {
+        let incomplete = [PathBuf::from("coverage/lcov.info")];
+        assert!(incomplete_check_fails(true, &incomplete));
+        assert!(!incomplete_check_fails(true, &[]));
     }
 }

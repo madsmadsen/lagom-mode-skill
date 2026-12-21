@@ -214,3 +214,24 @@ id = "source-changed-note"
 description = "A coverage command that changes a selected source file. The original prints no note about the change."
 behavior = "CR-46 item 4: stderr names the file with Source file changed while coverage ran: app.py."
 fixture = "source-changed-note"
+
+# CR-44: two reports with different records for one scored source file exit 5. The original scores the later report and exits 0.
+[[fix]]
+id = "lcov-conflict-exit-5"
+description = "Two LCOV reports in coverage/ with different records for one scored source file: the run exits 5 with the conflict message on stderr and no table. The original scores the later report and exits 0."
+behavior = "CR-44: a selected source file that resolves to a conflicting LCOV key ends the run with exit 5, the message Coverage reports conflict for <key>: <path>, <path> on stderr, no table, and no snapshot."
+fixture = "lcov-conflict-exit-5"
+
+# CR-45: a command that writes a report that stops in a record makes the run exit 5. The original exits 0.
+[[fix]]
+id = "incomplete-report-exit-5"
+description = "A coverage command that writes an LCOV report whose last non-empty line is not end_of_record: the run prints the incomplete-report note and exits 5 with no table. The original exits 0."
+behavior = "CR-45 items 1 and 2: when every coverage command exited with 0, an incomplete LCOV report prints Coverage report is incomplete: <path> on stderr and gives exit 5, no table, and no snapshot."
+fixture = "incomplete-report-exit-5"
+
+# CR-45: --use-existing-coverage with a report that stops in a record prints the note and exits as before. The original prints no note.
+[[fix]]
+id = "incomplete-report-note"
+description = "A run with --use-existing-coverage on an LCOV report whose last non-empty line is not end_of_record: the port names the report on stderr. The original prints no note."
+behavior = "CR-45 items 1 and 3: an incomplete LCOV report prints Coverage report is incomplete: <path> on stderr in a run that reads reports that crapper did not make, and the exit code stays as before."
+fixture = "incomplete-report-note"

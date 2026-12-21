@@ -787,3 +787,36 @@ setup = ["mv app.py.txt app.py"]
 requires = []
 covers = []
 fix = "source-changed-note"
+
+# CR-44: two reports with conflicting records for one scored source file exit 5. The original scores the later report and exits 0.
+[[run]]
+id = "fix-lcov-conflict-exit-5"
+fixture = "lcov-conflict-exit-5"
+args = ["--use-existing-coverage"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py", "mkdir -p coverage/a coverage/b", "mv lcov-full.txt coverage/a/lcov.info", "mv lcov-none.txt coverage/b/lcov.info"]
+requires = []
+covers = []
+fix = "lcov-conflict-exit-5"
+
+# CR-45: a command that writes a report that stops in a record gives exit 5. The original exits 0.
+[[run]]
+id = "fix-incomplete-report-exit-5"
+fixture = "incomplete-report-exit-5"
+args = ["--coverage-command", "mkdir -p target/coverage/python && cp lcov-partial.txt target/coverage/python/lcov.info"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py"]
+requires = []
+covers = []
+fix = "incomplete-report-exit-5"
+
+# CR-45: --use-existing-coverage with a report that stops in a record prints the note and exits as before.
+[[run]]
+id = "fix-incomplete-report-note"
+fixture = "incomplete-report-note"
+args = ["--use-existing-coverage"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = ["mv app.py.txt app.py", "mkdir -p coverage", "mv lcov-partial.txt coverage/lcov.info"]
+requires = []
+covers = []
+fix = "incomplete-report-note"
