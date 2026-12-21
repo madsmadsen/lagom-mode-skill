@@ -491,7 +491,7 @@ fn resolve(path: &Path) -> PathBuf {
 
 /// The coverage input of a scored run and whether its reports came from this run's commands.
 struct CoverageInput {
-    bundle: Option<CoverageBundle>,
+    bundle: CoverageBundle,
     every_command_succeeded: bool,
 }
 
@@ -499,12 +499,9 @@ fn coverage_bundle(
     options: &Options,
     root: &Path,
     files: &[PathBuf],
-) -> Result<CoverageInput, CoverageError> {
+) -> Result<Option<CoverageInput>, CoverageError> {
     if options.no_coverage {
-        return Ok(CoverageInput {
-            bundle: None,
-            every_command_succeeded: false,
-        });
+        return Ok(None);
     }
     if !options.coverage_reports.is_empty() {
         let paths: Vec<PathBuf> = options
@@ -513,23 +510,34 @@ fn coverage_bundle(
             .map(|path| resolve(&root.join(path)))
             .collect();
         let bundle = load_named_bundle(&paths).map_err(CoverageError::Other)?;
-        return Ok(CoverageInput {
-            bundle: Some(bundle),
+        return Ok(Some(CoverageInput {
+            bundle,
             every_command_succeeded: false,
-        });
+        }));
     }
     if options.use_existing_coverage {
         let bundle = load_bundle(root).map_err(CoverageError::from)?;
-        return Ok(CoverageInput {
-            bundle: Some(bundle),
+        return Ok(Some(CoverageInput {
+            bundle,
             every_command_succeeded: false,
-        });
+        }));
     }
     let every_command_succeeded = run_coverage(root, files, options.coverage_command.as_deref())?;
     let bundle = load_bundle(root).map_err(CoverageError::from)?;
-    Ok(CoverageInput {
-        bundle: Some(bundle),
+    Ok(Some(CoverageInput {
+        bundle,
         every_command_succeeded,
+    }))
+}
+
+fn coverage_input(
+    options: &Options,
+    root: &Path,
+    files: &[PathBuf],
+) -> Result<Option<CoverageInput>, i32> {
+    coverage_bundle(options, root, files).map_err(|error| match error {
+        CoverageError::CommandFailed => COMMAND_FAILED_CODE,
+        CoverageError::Other(message) => fail(&message),
     })
 }
 
@@ -537,6 +545,21 @@ fn coverage_bundle(
 /// coverage command of this run exited with 0 and at least one report is incomplete.
 fn incomplete_check_fails(every_command_succeeded: bool, incomplete: &[PathBuf]) -> bool {
     every_command_succeeded && !incomplete.is_empty()
+}
+
+fn note_incomplete(incomplete: &[PathBuf]) {
+    for path in incomplete {
+        eprintln!("Coverage report is incomplete: {}", path.display());
+    }
+}
+
+fn report_incomplete(bundle: Option<&CoverageBundle>, every_command_succeeded: bool) -> bool {
+    let Some(bundle) = bundle else {
+        return false;
+    };
+    let incomplete = bundle.incomplete_reports();
+    note_incomplete(incomplete);
+    incomplete_check_fails(every_command_succeeded, incomplete)
 }
 
 fn threshold_status(threshold: Option<f64>, entries: &[Entry]) -> i32 {
@@ -639,8 +662,7 @@ struct Scored {
     changed: Vec<String>,
 }
 
-/// Selects the files, runs coverage, and scores them. `Ok(None)` means there was nothing to analyze.
-fn scored_entries(options: &Options, root: &Path) -> Result<Option<Scored>, i32> {
+fn selected_for_scoring(options: &Options) -> Result<Option<Vec<PathBuf>>, i32> {
     let files = match select_files(options) {
         Ok(files) => files,
         Err(error) => {
@@ -653,37 +675,43 @@ fn scored_entries(options: &Options, root: &Path) -> Result<Option<Scored>, i32>
         eprintln!("No row: no source file was selected");
         return Ok(None);
     }
-    let before: Vec<Stamp> = files.iter().map(|file| stamp(file)).collect();
-    let input = match coverage_bundle(options, root, &files) {
-        Ok(input) => input,
-        Err(CoverageError::CommandFailed) => return Err(COMMAND_FAILED_CODE),
-        Err(CoverageError::Other(message)) => return Err(fail(&message)),
-    };
-    let mut bundle = input.bundle;
-    let incomplete_fails = match &bundle {
-        Some(bundle) => {
-            let incomplete = bundle.incomplete_reports();
-            for path in incomplete {
-                eprintln!("Coverage report is incomplete: {}", path.display());
-            }
-            incomplete_check_fails(input.every_command_succeeded, incomplete)
-        }
-        None => false,
-    };
-    let changed = changed_sources(&files, &before, root);
-    match analyze_files(&files, root, bundle.as_mut(), options.lines.as_ref()) {
-        Ok(analysis) => {
-            if incomplete_fails {
-                return Err(REPORT_FAILED_CODE);
-            }
-            Ok(Some(Scored { analysis, changed }))
-        }
+    Ok(Some(files))
+}
+
+fn analyze_selected(
+    files: &[PathBuf],
+    root: &Path,
+    bundle: Option<&mut CoverageBundle>,
+    lines: Option<&BTreeSet<u32>>,
+) -> Result<Analysis, i32> {
+    match analyze_files(files, root, bundle, lines) {
+        Ok(analysis) => Ok(analysis),
         Err(AnalyzeError::Conflict(message)) => {
             eprintln!("{message}");
             Err(REPORT_FAILED_CODE)
         }
         Err(AnalyzeError::Other(message)) => Err(fail(&message)),
     }
+}
+
+/// Selects the files, runs coverage, and scores them. `Ok(None)` means there was nothing to analyze.
+fn scored_entries(options: &Options, root: &Path) -> Result<Option<Scored>, i32> {
+    let Some(files) = selected_for_scoring(options)? else {
+        return Ok(None);
+    };
+    let before: Vec<Stamp> = files.iter().map(|file| stamp(file)).collect();
+    let input = coverage_input(options, root, &files)?;
+    let every_command_succeeded = input
+        .as_ref()
+        .is_some_and(|input| input.every_command_succeeded);
+    let mut bundle = input.map(|input| input.bundle);
+    let incomplete_fails = report_incomplete(bundle.as_ref(), every_command_succeeded);
+    let changed = changed_sources(&files, &before, root);
+    let analysis = analyze_selected(&files, root, bundle.as_mut(), options.lines.as_ref())?;
+    if incomplete_fails {
+        return Err(REPORT_FAILED_CODE);
+    }
+    Ok(Some(Scored { analysis, changed }))
 }
 
 /// Writes the metrics file, prints the report, and returns the threshold exit status.
@@ -708,29 +736,35 @@ fn report(options: &Options, root: &Path, scored: &Scored) -> i32 {
     threshold_status(options.threshold, entries)
 }
 
+fn coverage_only_selection(options: &Options) -> Result<bool, i32> {
+    let files = select_files(options).map_err(|error| fail(&error.message))?;
+    if files.is_empty() {
+        eprintln!("No source files. The coverage command did not run.");
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn run_coverage_only(root: &Path, command: &str) -> Result<(), i32> {
+    match run_coverage_only_command(root, command) {
+        Ok(()) => Ok(()),
+        Err(CoverageError::CommandFailed) => Err(COMMAND_FAILED_CODE),
+        Err(CoverageError::Other(message)) => Err(fail(&message)),
+    }
+}
+
 /// `--coverage-only`: the report paths the command wrote, or the exit code of a failure.
 /// `Ok(None)` means there were no source files, so the command did not run.
 fn coverage_only_paths(options: &Options) -> Result<Option<Vec<PathBuf>>, i32> {
-    let root = resolve(&options.project_root);
-    let files = match select_files(options) {
-        Ok(files) => files,
-        Err(error) => return Err(fail(&error.message)),
-    };
-    if files.is_empty() {
-        eprintln!("No source files. The coverage command did not run.");
+    if !coverage_only_selection(options)? {
         return Ok(None);
     }
+    let root = resolve(&options.project_root);
     let command = options.coverage_command.as_deref().unwrap_or_default();
-    match run_coverage_only_command(&root, command) {
-        Ok(()) => {}
-        Err(CoverageError::CommandFailed) => return Err(COMMAND_FAILED_CODE),
-        Err(CoverageError::Other(message)) => return Err(fail(&message)),
-    }
+    run_coverage_only(&root, command)?;
     let paths = report_paths(&root).map_err(|message| fail(&message))?;
     let incomplete = incomplete_lcov_reports(&paths).map_err(|message| fail(&message))?;
-    for path in &incomplete {
-        eprintln!("Coverage report is incomplete: {}", path.display());
-    }
+    note_incomplete(&incomplete);
     if incomplete_check_fails(true, &incomplete) {
         return Err(REPORT_FAILED_CODE);
     }

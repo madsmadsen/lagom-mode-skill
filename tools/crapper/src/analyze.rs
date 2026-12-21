@@ -85,6 +85,27 @@ pub struct Analysis {
     pub line_notes: Vec<LineNote>,
 }
 
+/// Binds the selected sources to the bundle and stops on the first conflicting record.
+fn check_conflicts(
+    active: &mut CoverageBundle,
+    resolved: &[PathBuf],
+    root: &Path,
+) -> Result<(), AnalyzeError> {
+    let paths: Vec<String> = resolved
+        .iter()
+        .map(|file| source_path(file, root))
+        .collect();
+    active.bind_sources(&paths);
+    for (file, path) in resolved.iter().zip(&paths) {
+        if let Some(language) = language_of(file) {
+            if let Some(message) = active.conflict_message(path, language) {
+                return Err(AnalyzeError::Conflict(message));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// CR-44: a coverage conflict stops the run with exit 5, any other analysis error with exit 1.
 #[derive(Debug, PartialEq)]
 pub enum AnalyzeError {
@@ -108,18 +129,7 @@ pub fn analyze_files(
     let resolved: Vec<PathBuf> = files.iter().map(|file| resolve(file)).collect();
     let mut bundle = bundle;
     if let Some(active) = bundle.as_deref_mut() {
-        let paths: Vec<String> = resolved
-            .iter()
-            .map(|file| source_path(file, &root))
-            .collect();
-        active.bind_sources(&paths);
-        for (file, path) in resolved.iter().zip(&paths) {
-            if let Some(language) = language_of(file) {
-                if let Some(message) = active.conflict_message(path, language) {
-                    return Err(AnalyzeError::Conflict(message));
-                }
-            }
-        }
+        check_conflicts(active, &resolved, &root)?;
     }
     let coverage = bundle.as_deref();
     let root_text = root.to_string_lossy();
