@@ -145,11 +145,12 @@ fn notes_for_lines(
     lines
         .iter()
         .filter_map(|&line| {
-            if line > line_count {
+            let past_end = line > line_count;
+            if past_end {
                 return Some(LineNote {
                     path: path.to_string(),
                     line,
-                    past_end: true,
+                    past_end,
                 });
             }
             let held = functions
@@ -158,7 +159,7 @@ fn notes_for_lines(
             (!held).then(|| LineNote {
                 path: path.to_string(),
                 line,
-                past_end: false,
+                past_end,
             })
         })
         .collect()
