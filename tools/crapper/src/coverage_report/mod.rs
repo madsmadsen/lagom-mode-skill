@@ -1461,4 +1461,19 @@ mod tests {
             None
         );
     }
+
+    // CR-45: an empty report file is no report and a one-byte report file is one.
+    #[test]
+    fn cr_45_an_empty_report_is_no_report_and_a_one_byte_report_is_one() {
+        let empty_dir = tempfile::tempdir().expect("tempdir");
+        write(empty_dir.path(), "coverage/lcov.info", "");
+        assert!(report_paths(empty_dir.path()).expect("paths").is_empty());
+
+        let one_dir = tempfile::tempdir().expect("tempdir");
+        write(one_dir.path(), "coverage/lcov.info", "x");
+        assert_eq!(
+            report_paths(one_dir.path()).expect("paths"),
+            vec![one_dir.path().join("coverage/lcov.info")]
+        );
+    }
 }

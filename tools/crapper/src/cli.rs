@@ -1593,6 +1593,56 @@ mod tests {
         assert!(!incomplete_check_fails(true, &[]));
     }
 
+    // CR-45: a named report is read without a coverage command of this run.
+    #[test]
+    fn cr_45_named_reports_do_not_count_as_a_successful_command() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let report = dir.path().join("coverage/lcov.info");
+        std::fs::create_dir_all(report.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&report, "SF:app.py\nDA:1,1\n").expect("write report");
+        let options = Options {
+            project_root: dir.path().to_path_buf(),
+            coverage_reports: vec!["coverage/lcov.info".to_string()],
+            ..Default::default()
+        };
+        let input = coverage_bundle(&options, dir.path(), &[])
+            .expect("bundle loads")
+            .expect("coverage input");
+        assert!(!input.every_command_succeeded);
+        assert_eq!(input.bundle.incomplete_reports().len(), 1);
+    }
+
+    // CR-45: --coverage-only exits 5 when the command writes an incomplete report.
+    #[test]
+    fn cr_45_coverage_only_exits_5_for_an_incomplete_report() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("app.py"), "x = 1\n").expect("source");
+        let options = Options {
+            project_root: dir.path().to_path_buf(),
+            coverage_only: true,
+            coverage_command: Some(
+                "mkdir -p coverage && printf 'SF:app.py\\nDA:1,1\\n' > coverage/lcov.info"
+                    .to_string(),
+            ),
+            ..Default::default()
+        };
+        assert_eq!(coverage_only_paths(&options), Err(REPORT_FAILED_CODE));
+    }
+
+    // CR-46: --coverage-only with no source file does not run the coverage command.
+    #[test]
+    fn cr_46_coverage_only_with_no_source_file_does_not_run_the_command() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let options = Options {
+            project_root: dir.path().to_path_buf(),
+            coverage_only: true,
+            coverage_command: Some("touch ran".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(coverage_only_paths(&options), Ok(None));
+        assert!(!dir.path().join("ran").exists());
+    }
+
     // CR-47: --explain takes any non-empty value, including one that starts with -, and repeats.
     #[test]
     fn cr_47_explain_takes_dash_values_and_repeats() {

@@ -240,6 +240,26 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    // CR-12: path normalization finishes on a path with ordinary characters. This test sorts
+    // first among the unit tests, so a runaway loop fails the test binary instead of hanging it.
+    #[test]
+    fn cr_12_path_normalization_terminates_on_ordinary_characters() {
+        use crate::coverage_report::CoverageBundle;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (done, waiting) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut bundle = CoverageBundle::default();
+            bundle.bind_sources(&["./app.py".to_string()]);
+            let _ = done.send(());
+        });
+        if waiting.recv_timeout(Duration::from_secs(1)).is_err() {
+            eprintln!("path normalization did not finish within one second");
+            std::process::exit(1);
+        }
+    }
+
     // CR-4, CR-10
     #[test]
     fn cr_4_cr_10_without_a_bundle_entries_have_no_coverage_and_no_crap() {

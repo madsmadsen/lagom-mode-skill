@@ -17,6 +17,10 @@
 //! install fixtures and checks the install command, the coverage, and that each
 //! manifest byte and lockfile presence came back as it was (CR-18, AC-27).
 
+#[allow(dead_code)]
+mod common;
+
+use common::{assert_no_snapshot, crapper_in, exit_code, stderr, write_file, CHOOSE_SOURCE};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -691,4 +695,26 @@ fn fix_explain_option_prints_the_explain_block() {
                 .stderr
                 .contains("  branches: 1 records, 2 decision points")
     });
+}
+
+// CR-46: a changed source file is still named when the run ends on a conflict.
+#[test]
+fn cr_46_a_changed_source_is_named_when_the_run_also_has_a_conflict() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(root, "app.py", CHOOSE_SOURCE);
+    let command = "echo '# changed' >> app.py && mkdir -p coverage/one coverage/two && printf 'SF:app.py\\nDA:1,1\\nend_of_record\\n' > coverage/one/lcov.info && printf 'SF:app.py\\nDA:1,0\\nend_of_record\\n' > coverage/two/lcov.info";
+    let output = crapper_in(root, &["--coverage-command", command, "app.py"]);
+    assert_eq!(exit_code(&output), 5, "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("Coverage reports conflict for app.py: "),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        stderr(&output).contains("Source file changed while coverage ran: app.py"),
+        "{}",
+        stderr(&output)
+    );
+    assert_no_snapshot(root);
 }

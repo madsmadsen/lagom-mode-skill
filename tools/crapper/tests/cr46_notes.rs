@@ -8,73 +8,27 @@
 //! function or past the end of its file, a source file that changed while coverage ran,
 //! and exit 6 when `--threshold` has no row to check.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+#[allow(dead_code)]
+mod common;
 
-const CHOOSE_SOURCE: &str = "def choose(x):\n    if x > 0:\n        return 1\n    elif x < 0:\n        return -1\n    return 0\n";
+use common::{
+    assert_no_snapshot, crapper_in, exit_code, lcov_record, snapshot_path, stderr, stdout,
+    write_file, CHOOSE_SOURCE,
+};
+use std::fs;
+use std::path::Path;
+use std::process::Output;
 
 const NO_FUNCTION_SOURCE: &str = "x = 1\n";
 
 const EMPTY_TABLE: &str = "CRAP Report\n===========\nFunction                       Namespace                             CC    Cov%     CRAP Basis      \n----------------------------------------------------------------------------------------------------\n";
 
-fn crapper(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_crapper"))
-        .args(args)
-        .output()
-        .expect("crapper binary runs")
-}
-
-fn crapper_in(root: &Path, args: &[&str]) -> Output {
-    let root = root.to_str().expect("utf-8 temp path");
-    let mut full = vec!["--root", root];
-    full.extend_from_slice(args);
-    crapper(&full)
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn exit_code(output: &Output) -> i32 {
-    output.status.code().expect("process exits normally")
-}
-
-fn write_file(root: &Path, relative: &str, content: &str) {
-    let path = root.join(relative);
-    fs::create_dir_all(path.parent().expect("file has parent")).expect("create dirs");
-    fs::write(path, content).expect("write file");
-}
-
-fn lcov_record(path: &str, lines: u32, hits: u32) -> String {
-    let mut record = format!("SF:{path}\n");
-    for line in 1..=lines {
-        record.push_str(&format!("DA:{line},{hits}\n"));
-    }
-    record.push_str("end_of_record\n");
-    record
-}
-
 fn write_lcov(root: &Path, records: &str) {
     write_file(root, "target/coverage/python/lcov.info", records);
 }
 
-fn snapshot_path(root: &Path) -> PathBuf {
-    fs::canonicalize(root)
-        .expect("canonical root")
-        .join(".metrics/crap.edn")
-}
-
 fn snapshot(root: &Path) -> String {
     fs::read_to_string(snapshot_path(root)).expect("snapshot written")
-}
-
-fn assert_no_snapshot(root: &Path) {
-    assert!(!snapshot_path(root).exists(), "snapshot written");
 }
 
 fn assert_empty_table(output: &Output) {
