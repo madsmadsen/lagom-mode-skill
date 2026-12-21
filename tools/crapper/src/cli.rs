@@ -806,59 +806,68 @@ fn chosen_line(chosen: Option<String>) -> String {
     )
 }
 
-fn push_reports(lines: &mut Vec<String>, reports: &[String]) {
-    for report in reports {
-        lines.push(format!("  reports: {report}"));
-    }
-}
-
-fn push_matched(lines: &mut Vec<String>, keys: &[String]) {
-    for key in keys {
-        lines.push(format!("  matched: {key}"));
-    }
-}
-
-fn push_left_out(lines: &mut Vec<String>, nested: &[(u32, u32)]) {
-    for (start, end) in nested {
-        lines.push(format!("  left out: {start}-{end}"));
+fn push_each(
+    lines: &mut Vec<String>,
+    prefix: &str,
+    values: impl IntoIterator<Item = impl std::fmt::Display>,
+) {
+    for value in values {
+        lines.push(format!("{prefix}{value}"));
     }
 }
 
 fn explain_lcov(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageBundle>) {
     let path = &row.function.path;
     if let Some(bundle) = bundle {
-        for (report, count) in bundle.lcov_reports() {
-            lines.push(format!("  reports: {report} {count} records"));
-        }
-        push_matched(lines, &bundle.lcov_matched_keys(path));
+        push_each(
+            lines,
+            "  reports: ",
+            bundle
+                .lcov_reports()
+                .iter()
+                .map(|(report, count)| format!("{report} {count} records")),
+        );
+        push_each(lines, "  matched: ", bundle.lcov_matched_keys(path));
         lines.push(chosen_line(bundle.lcov_chosen_key(path)));
     } else {
         lines.push(chosen_line(None));
     }
     lines.push(basis_line(row));
     lines.push(branches_line(row));
-    push_left_out(lines, &row.nested);
+    push_each(
+        lines,
+        "  left out: ",
+        row.nested
+            .iter()
+            .map(|(start, end)| format!("{start}-{end}")),
+    );
 }
 
 fn explain_form(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageBundle>) {
     let path = &row.function.path;
     if let Some(bundle) = bundle {
-        push_reports(lines, bundle.form_reports());
-        push_matched(lines, &bundle.form_matched_keys(path));
+        push_each(lines, "  reports: ", bundle.form_reports());
+        push_each(lines, "  matched: ", bundle.form_matched_keys(path));
         lines.push(chosen_line(bundle.form_chosen_key(path)));
     } else {
         lines.push(chosen_line(None));
     }
     lines.push(basis_line(row));
     lines.push(branches_line(row));
-    push_left_out(lines, &row.nested);
+    push_each(
+        lines,
+        "  left out: ",
+        row.nested
+            .iter()
+            .map(|(start, end)| format!("{start}-{end}")),
+    );
 }
 
 fn explain_go(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageBundle>) {
     let path = &row.function.path;
     if let Some(bundle) = bundle {
-        push_reports(lines, bundle.go_reports());
-        push_matched(lines, &bundle.go_matched_keys(path));
+        push_each(lines, "  reports: ", bundle.go_reports());
+        push_each(lines, "  matched: ", bundle.go_matched_keys(path));
         lines.push(chosen_line(bundle.go_chosen_key(path)));
     } else {
         lines.push(chosen_line(None));
@@ -868,7 +877,7 @@ fn explain_go(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageB
 
 fn explain_jacoco(lines: &mut Vec<String>, row: &RowFacts, bundle: Option<&CoverageBundle>) {
     if let Some(bundle) = bundle {
-        push_reports(lines, bundle.jacoco_reports());
+        push_each(lines, "  reports: ", bundle.jacoco_reports());
         lines.push(chosen_line(bundle.java_chosen_class(&row.function)));
     } else {
         lines.push(chosen_line(None));

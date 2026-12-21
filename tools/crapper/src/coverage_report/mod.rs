@@ -436,14 +436,24 @@ fn merge_go(root: &Path) -> Result<(Keyed<Vec<GoSegment>>, Vec<String>), String>
 }
 
 fn merge_go_files(paths: &[PathBuf]) -> Result<(Keyed<Vec<GoSegment>>, Vec<String>), String> {
-    let mut merged: Keyed<Vec<GoSegment>> = Keyed::default();
+    merge_report_lists(paths, parse_go_profile)
+}
+
+/// Merges reports that each hold keyed lists, and records the path of each report read.
+fn merge_report_lists<T, F>(
+    paths: &[PathBuf],
+    parse: F,
+) -> Result<(Keyed<Vec<T>>, Vec<String>), String>
+where
+    F: Fn(&str) -> Result<Keyed<Vec<T>>, String>,
+{
+    let mut merged: Keyed<Vec<T>> = Keyed::default();
     let mut reports = Vec::new();
     for (path, text) in merge_texts(paths)? {
         reports.push(path.display().to_string());
-        let profile =
-            parse_go_profile(&text).map_err(|error| format!("{}: {error}", path.display()))?;
-        for (key, segments) in profile {
-            merged.get_mut_or_default(key).extend(segments);
+        let parsed = parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        for (key, items) in parsed {
+            merged.get_mut_or_default(key).extend(items);
         }
     }
     Ok((merged, reports))
@@ -465,17 +475,7 @@ fn merge_jacoco(root: &Path) -> Result<(Keyed<Vec<JacocoMethod>>, Vec<String>), 
 fn merge_jacoco_files(
     paths: &[PathBuf],
 ) -> Result<(Keyed<Vec<JacocoMethod>>, Vec<String>), String> {
-    let mut merged: Keyed<Vec<JacocoMethod>> = Keyed::default();
-    let mut reports = Vec::new();
-    for (path, text) in merge_texts(paths)? {
-        reports.push(path.display().to_string());
-        let index =
-            parse_jacoco_index(&text).map_err(|error| format!("{}: {error}", path.display()))?;
-        for (key, methods) in index {
-            merged.get_mut_or_default(key).extend(methods);
-        }
-    }
-    Ok((merged, reports))
+    merge_report_lists(paths, parse_jacoco_index)
 }
 
 /// Each distinct file, by resolved path, with the first occurrence of a path kept.
