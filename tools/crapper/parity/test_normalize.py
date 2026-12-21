@@ -72,7 +72,7 @@ class NormalizePortOnlyHelp(unittest.TestCase):
         self.assertEqual(run.normalize(before + block + after, MISSING), before + after)
 
     def test_exit_codes_block_is_left_out(self):
-        # CR-3, CR-13, CR-46: the port documents its exit codes. The original has no such block.
+        # CR-3, CR-13: the port documents its exit codes. The original has no such block.
         before = b"  --threshold <number>          Exit 2.\n\n"
         after = b"Arguments:\n"
         block = run.PORT_ONLY_HELP[3]
