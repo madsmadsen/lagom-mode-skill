@@ -392,7 +392,8 @@ pub(crate) fn cover_python(
     files: &[PathBuf],
     exec: &mut dyn FnMut(&Cmd, &Path) -> i32,
 ) -> Result<(), String> {
-    cover_python_with(root, files, exec)
+    cover_python_with(root, files, exec)?;
+    Ok(())
 }
 
 fn run_rust_module(

@@ -8,86 +8,23 @@
 //! incomplete. Crapper names it on stderr, and exits 5 after a successful coverage
 //! step, with no table and no snapshot.
 
+#[allow(dead_code)]
+mod common;
+
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Command;
 
-const CHOOSE_SOURCE: &str = "def choose(x):\n    if x > 0:\n        return 1\n    elif x < 0:\n        return -1\n    return 0\n";
+use common::{
+    assert_no_snapshot, canonical, coverage_cell, crapper_in, exit_code, lcov_record,
+    partial_lcov_record, snapshot_path, stderr, stdout, write_file, CHOOSE_SOURCE,
+};
 
 const CLOJURE_SOURCE: &str = "(ns demo.core)\n\n(defn choose [x]\n  (if (pos? x) 1 0))\n";
 
-fn crapper_in(root: &Path, args: &[&str]) -> Output {
-    let root = root.to_str().expect("utf-8 temp path");
-    let mut full = vec!["--root", root];
-    full.extend_from_slice(args);
-    Command::new(env!("CARGO_BIN_EXE_crapper"))
-        .args(&full)
-        .output()
-        .expect("crapper binary runs")
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn exit_code(output: &Output) -> i32 {
-    output.status.code().expect("process exits normally")
-}
-
-fn write_file(root: &Path, relative: &str, content: &str) {
-    let path = root.join(relative);
-    fs::create_dir_all(path.parent().expect("file has parent")).expect("create dirs");
-    fs::write(path, content).expect("write file");
-}
-
-fn lcov_record(path: &str, lines: u32, hits: u32) -> String {
-    let mut record = format!("SF:{path}\n");
-    for line in 1..=lines {
-        record.push_str(&format!("DA:{line},{hits}\n"));
-    }
-    record.push_str("end_of_record\n");
-    record
-}
-
-fn incomplete_record(path: &str, lines: u32, hits: u32) -> String {
-    let mut record = format!("SF:{path}\n");
-    for line in 1..=lines {
-        record.push_str(&format!("DA:{line},{hits}\n"));
-    }
-    record
-}
-
-fn canonical(path: &Path) -> PathBuf {
-    fs::canonicalize(path).expect("canonical path")
-}
-
-fn snapshot_path(root: &Path) -> PathBuf {
-    canonical(root).join(".metrics/crap.edn")
-}
-
-fn assert_no_snapshot(root: &Path) {
-    assert!(!snapshot_path(root).exists(), "snapshot written");
-}
-
 fn note_for(path: &Path) -> String {
     format!("Coverage report is incomplete: {}", path.display())
-}
-
-fn coverage_cell(output: &Output, name: &str) -> String {
-    let report = stdout(output);
-    let row = report
-        .lines()
-        .find(|line| line.split_whitespace().next() == Some(name))
-        .unwrap_or_else(|| panic!("report has no row for {name}:\n{report}"));
-    row.split_whitespace()
-        .nth(3)
-        .unwrap_or_else(|| panic!("row of {name} has no coverage cell: {row}"))
-        .to_string()
 }
 
 const COPY_PARTIAL: &str =
@@ -99,7 +36,11 @@ fn cr_45_a_report_without_end_of_record_exits_5_after_a_command() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
     write_file(root, "src/app.py", CHOOSE_SOURCE);
-    write_file(root, "partial.lcov", &incomplete_record("src/app.py", 6, 1));
+    write_file(
+        root,
+        "partial.lcov",
+        &partial_lcov_record("src/app.py", 6, 1),
+    );
 
     let output = crapper_in(root, &["--coverage-command", COPY_PARTIAL]);
     let err = stderr(&output);
@@ -125,7 +66,7 @@ fn cr_45_an_incomplete_report_and_a_conflict_print_both_messages() {
     write_file(
         root,
         "coverage/b/lcov.info",
-        &incomplete_record("src/app.py", 6, 0),
+        &partial_lcov_record("src/app.py", 6, 0),
     );
 
     let output = crapper_in(root, &["--coverage-command", "true"]);
@@ -156,7 +97,7 @@ fn cr_45_a_stale_incomplete_report_is_named_and_gives_exit_5() {
     write_file(
         root,
         "target/coverage/lcov.info",
-        &incomplete_record("src/app.py", 6, 1),
+        &partial_lcov_record("src/app.py", 6, 1),
     );
 
     let output = crapper_in(root, &["--coverage-command", "true"]);
@@ -216,7 +157,7 @@ fn cr_45_use_existing_coverage_prints_the_note_and_exits_as_before() {
     write_file(
         root,
         "coverage/lcov.info",
-        &incomplete_record("src/app.py", 6, 1),
+        &partial_lcov_record("src/app.py", 6, 1),
     );
 
     let output = crapper_in(root, &["--use-existing-coverage"]);
@@ -237,7 +178,7 @@ fn cr_45_coverage_report_prints_the_note_and_exits_as_before() {
     write_file(
         root,
         "reports/lcov.info",
-        &incomplete_record("src/app.py", 6, 1),
+        &partial_lcov_record("src/app.py", 6, 1),
     );
 
     let output = crapper_in(root, &["--coverage-report", "reports/lcov.info"]);
@@ -255,7 +196,11 @@ fn cr_45_coverage_only_exits_5_and_prints_no_path() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
     write_file(root, "src/app.py", CHOOSE_SOURCE);
-    write_file(root, "partial.lcov", &incomplete_record("src/app.py", 6, 1));
+    write_file(
+        root,
+        "partial.lcov",
+        &partial_lcov_record("src/app.py", 6, 1),
+    );
 
     let output = crapper_in(
         root,
@@ -279,7 +224,11 @@ fn cr_45_an_incomplete_report_writes_no_snapshot() {
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path();
     write_file(root, "src/app.py", CHOOSE_SOURCE);
-    write_file(root, "partial.lcov", &incomplete_record("src/app.py", 6, 1));
+    write_file(
+        root,
+        "partial.lcov",
+        &partial_lcov_record("src/app.py", 6, 1),
+    );
     let output = crapper_in(root, &["--coverage-command", COPY_PARTIAL]);
     assert_eq!(exit_code(&output), 5, "stderr was: {}", stderr(&output));
     assert_eq!(stdout(&output), "");
@@ -291,7 +240,7 @@ fn cr_45_an_incomplete_report_writes_no_snapshot() {
     write_file(
         empty_root,
         "target/coverage/lcov.info",
-        &incomplete_record("empty.py", 1, 1),
+        &partial_lcov_record("empty.py", 1, 1),
     );
     let threshold = crapper_in(
         empty_root,
@@ -335,7 +284,7 @@ fn cr_45_a_complete_report_exits_as_before() {
     write_file(
         broken_root,
         "coverage/lcov.info",
-        &incomplete_record("src/broken.py", 1, 1),
+        &partial_lcov_record("src/broken.py", 1, 1),
     );
     let broken = crapper_in(broken_root, &["--coverage-command", "true"]);
     let broken_err = stderr(&broken);
@@ -382,7 +331,7 @@ fn cr_45_a_failed_explicit_command_keeps_exit_4_and_gives_no_note() {
     write_file(
         root,
         "coverage/lcov.info",
-        &incomplete_record("src/app.py", 6, 1),
+        &partial_lcov_record("src/app.py", 6, 1),
     );
 
     let output = crapper_in(root, &["--coverage-command", "exit 3"]);

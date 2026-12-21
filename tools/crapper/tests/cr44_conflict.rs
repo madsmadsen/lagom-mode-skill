@@ -7,11 +7,13 @@
 //! CR-44: conflicting LCOV reports for a selected source file exit 5 with no table
 //! and no snapshot, and the message names the key and both report paths.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+#[allow(dead_code)]
+mod common;
 
-const CHOOSE_SOURCE: &str = "def choose(x):\n    if x > 0:\n        return 1\n    elif x < 0:\n        return -1\n    return 0\n";
+use common::{
+    assert_no_snapshot, canonical, coverage_cell, crapper_in, crapper_with_reports, exit_code,
+    lcov_record, outside_report, snapshot_path, stderr, stdout, write_file, CHOOSE_SOURCE,
+};
 
 const CLOJURE_SOURCE: &str = "(ns demo.core)\n\n(defn choose [x]\n  (if (pos? x) 1 0))\n";
 
@@ -21,88 +23,6 @@ const GO_SOURCE: &str =
     "package calc\n\nfunc Choose(x int) int {\n\tif x > 0 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n";
 
 const JAVA_SOURCE: &str = "package demo.pkg;\n\npublic class Board {\n    public int choose(int x) {\n        return x > 0 ? 1 : 0;\n    }\n}\n";
-
-fn crapper_in(root: &Path, args: &[&str]) -> Output {
-    let root = root.to_str().expect("utf-8 temp path");
-    let mut full = vec!["--root", root];
-    full.extend_from_slice(args);
-    Command::new(env!("CARGO_BIN_EXE_crapper"))
-        .args(&full)
-        .output()
-        .expect("crapper binary runs")
-}
-
-fn crapper_with_reports(root: &Path, reports: &[&str], extra: &[&str]) -> Output {
-    let root = root.to_str().expect("utf-8 temp path");
-    let mut args = vec!["--root".to_string(), root.to_string()];
-    for report in reports {
-        args.push("--coverage-report".to_string());
-        args.push((*report).to_string());
-    }
-    args.extend(extra.iter().map(|item| item.to_string()));
-    Command::new(env!("CARGO_BIN_EXE_crapper"))
-        .args(&args)
-        .output()
-        .expect("crapper binary runs")
-}
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-fn exit_code(output: &Output) -> i32 {
-    output.status.code().expect("process exits normally")
-}
-
-fn write_file(root: &Path, relative: &str, content: &str) {
-    let path = root.join(relative);
-    fs::create_dir_all(path.parent().expect("file has parent")).expect("create dirs");
-    fs::write(path, content).expect("write file");
-}
-
-fn lcov_record(path: &str, lines: u32, hits: u32) -> String {
-    let mut record = format!("SF:{path}\n");
-    for line in 1..=lines {
-        record.push_str(&format!("DA:{line},{hits}\n"));
-    }
-    record.push_str("end_of_record\n");
-    record
-}
-
-fn outside_report(dir: &Path, name: &str, content: &str) -> PathBuf {
-    fs::create_dir_all(dir).expect("create report dir");
-    let path = dir.join(name);
-    fs::write(&path, content).expect("write report");
-    path
-}
-
-fn canonical(path: &Path) -> PathBuf {
-    fs::canonicalize(path).expect("canonical path")
-}
-
-fn snapshot_path(root: &Path) -> PathBuf {
-    canonical(root).join(".metrics/crap.edn")
-}
-
-fn assert_no_snapshot(root: &Path) {
-    assert!(!snapshot_path(root).exists(), "snapshot written");
-}
-
-fn coverage_cell(output: &Output, name: &str) -> String {
-    let report = stdout(output);
-    let row = report
-        .lines()
-        .find(|line| line.split_whitespace().next() == Some(name))
-        .unwrap_or_else(|| panic!("report has no row for {name}:\n{report}"));
-    row.split_whitespace()
-        .nth(3)
-        .unwrap_or_else(|| panic!("row of {name} has no coverage cell: {row}"))
-        .to_string()
-}
 
 // CR-44: two reports with different records for a selected source file exit 5.
 #[test]
