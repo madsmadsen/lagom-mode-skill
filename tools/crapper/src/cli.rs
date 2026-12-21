@@ -1089,4 +1089,25 @@ mod tests {
             );
         }
     }
+
+    // CR-46
+    #[test]
+    fn cr_46_line_note_lines_sums_up_only_more_than_twenty_notes() {
+        let note = |line: u32| LineNote {
+            path: "app.py".into(),
+            line,
+            past_end: line == 25,
+        };
+        let twenty: Vec<LineNote> = (1..=20).map(note).collect();
+        let lines = line_note_lines(&twenty);
+        assert_eq!(lines.len(), 20);
+        assert_eq!(lines[19], "Line 20 is in no scored function of app.py");
+        let mut twenty_one = twenty;
+        twenty_one.push(note(21));
+        let lines = line_note_lines(&twenty_one);
+        assert_eq!(lines.len(), 21);
+        assert_eq!(lines[20], "and 1 more");
+        let past_end = line_note_lines(&[note(25)]);
+        assert_eq!(past_end, vec!["Line 25 is past the end of app.py"]);
+    }
 }
