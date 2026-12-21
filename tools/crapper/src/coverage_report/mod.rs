@@ -711,7 +711,7 @@ mod tests {
             .coverage_detail(&function("clojure", "src/demo/core.clj", 4, 4))
             .expect("form detail");
         assert_eq!(form.basis, Basis::Form);
-        assert_eq!((form.covered, form.total), (1, 2));
+        assert_eq!((form.covered, form.total, form.branch_records), (1, 2, 0));
 
         let go = CoverageBundle {
             go_profile: formats::parse_go_profile(
@@ -724,7 +724,10 @@ mod tests {
             .coverage_detail(&function("go", "demo/board.go", 4, 9))
             .expect("go detail");
         assert_eq!(go_detail.basis, Basis::Statement);
-        assert_eq!((go_detail.covered, go_detail.total), (2, 3));
+        assert_eq!(
+            (go_detail.covered, go_detail.total, go_detail.branch_records),
+            (2, 3, 0)
+        );
 
         let jacoco = CoverageBundle {
             jacoco: formats::parse_jacoco_index(
@@ -741,7 +744,14 @@ mod tests {
         };
         let java_detail = jacoco.coverage_detail(&java).expect("java detail");
         assert_eq!(java_detail.basis, Basis::Instruction);
-        assert_eq!((java_detail.covered, java_detail.total), (3, 4));
+        assert_eq!(
+            (
+                java_detail.covered,
+                java_detail.total,
+                java_detail.branch_records
+            ),
+            (3, 4, 0)
+        );
     }
 
     // CR-50: a row with no coverage record has no detail.
