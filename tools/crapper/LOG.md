@@ -836,3 +836,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Reason: The mutator worker overlay skips a directory named `coverage` (`SKIP_LINK` in `tools/mutator/src/workers.rs`), so the W2 mutation gate could not compile the crate. The user chose to rename the module before W2 merges instead of adding a scratch-copy workaround.
 - Change: `git mv tools/crapper/src/coverage tools/crapper/src/coverage_report`; `pub mod coverage_report` in `src/lib.rs`; updated `crate::coverage` paths in `src/analyze.rs`, `src/cli.rs`, and the unit tests of `src/coverage_report/formats.rs`. The public CLI behavior does not change.
 - Checks: `cargo test --manifest-path tools/crapper/Cargo.toml --lib --test cr46_notes --test cli --test fixes --test recorded` passed (624 tests in 5 suites).
+
+## 2026-12-21: unit tests for the CR-46 notes and the coverage command path (CR-46, issue 2)
+
+- Reason: After the module rename, the W2 mutation gate ran on `src/analyze.rs` and `src/cli.rs`. It reported survivors and an uncovered branch in `notes_for_lines` and a survivor in `line_note_lines`, because the integration tests run the binary as a subprocess. The work item coverage command also wrote reports below `tools/crapper/coverage/`, where crapper and mutator do not read them from the worktree root.
+- Change: `src/analyze.rs` adds the unit test `cr_46_notes_for_lines_names_only_lines_outside_every_function_and_past_the_end` and keeps `past_end` on a covered line. `src/cli.rs` adds the unit test `cr_46_line_note_lines_sums_up_only_more_than_twenty_notes`. The work item coverage command now writes `coverage/python/lcov.info` and `coverage/lcov.info` at the worktree root.
+- Checks: `cargo test --manifest-path tools/crapper/Cargo.toml --lib --test cr46_notes --test cli --test fixes --test recorded` passed, `cargo fmt --check` clean, and the one-file gates on `src/analyze.rs` and `src/cli.rs` passed with 0 survivors and 0 uncovered sites.
