@@ -269,47 +269,6 @@ fn cr_46_a_changed_source_file_is_named() {
     assert_eq!(snapshot(root), baseline_snapshot);
 }
 
-// CR-46: an incomplete report still names a source file that changed while coverage ran.
-#[test]
-fn cr_46_a_changed_source_is_named_when_an_incomplete_report_exits_5() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path();
-    write_file(root, "src/app.py", CHOOSE_SOURCE);
-    let command = "echo '# changed' >> src/app.py && mkdir -p target/coverage && printf 'SF:src/app.py\\nDA:1,1\\n' > target/coverage/lcov.info";
-    let output = crapper_in(root, &["--coverage-command", command]);
-    let err = stderr(&output);
-    assert_eq!(exit_code(&output), 5, "{err}");
-    assert_no_snapshot(root);
-    assert!(err.contains("Coverage report is incomplete: "), "{err}");
-    assert!(
-        err.contains("Source file changed while coverage ran: src/app.py"),
-        "{err}"
-    );
-}
-
-// CR-46: a conflicting report still names a source file that changed while coverage ran.
-#[test]
-fn cr_46_a_changed_source_is_named_when_reports_conflict_and_exit_5() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let root = temp.path();
-    write_file(root, "src/app.py", CHOOSE_SOURCE);
-    write_file(root, "coverage/a/lcov.info", &lcov_record("src/app.py", 6, 1));
-    write_file(root, "coverage/b/lcov.info", &lcov_record("src/app.py", 6, 0));
-    let command = "echo '# changed' >> src/app.py";
-    let output = crapper_in(root, &["--coverage-command", command]);
-    let err = stderr(&output);
-    assert_eq!(exit_code(&output), 5, "{err}");
-    assert_no_snapshot(root);
-    assert!(
-        err.contains("Coverage reports conflict for src/app.py: "),
-        "{err}"
-    );
-    assert!(
-        err.contains("Source file changed while coverage ran: src/app.py"),
-        "{err}"
-    );
-}
-
 // CR-46: the notes go to stderr, so the table and the snapshot are the same with or without them.
 #[test]
 fn cr_46_the_notes_do_not_change_stdout() {

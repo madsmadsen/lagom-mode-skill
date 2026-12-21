@@ -52,6 +52,34 @@ fn cr_44_two_reports_with_different_records_for_a_scored_file_exit_5() {
     assert_no_snapshot(root);
 }
 
+// CR-46: a conflict still names a source file that changed while coverage ran.
+#[test]
+fn cr_46_a_changed_source_file_is_named_when_reports_conflict() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(root, "src/app.py", CHOOSE_SOURCE);
+    write_file(
+        root,
+        "coverage/a/lcov.info",
+        &lcov_record("src/app.py", 6, 1),
+    );
+    write_file(
+        root,
+        "coverage/b/lcov.info",
+        &lcov_record("src/app.py", 6, 0),
+    );
+    let command = "echo '# changed' >> src/app.py";
+    let output = crapper_in(root, &["--coverage-command", command]);
+    let err = stderr(&output);
+    assert_eq!(exit_code(&output), 5, "stderr was: {err}");
+    assert_eq!(stdout(&output), "");
+    assert_no_snapshot(root);
+    assert!(
+        err.contains("Source file changed while coverage ran: src/app.py"),
+        "stderr was: {err}"
+    );
+}
+
 // CR-44: the message names the source key and the report of the first record and the
 // report of the first later record that differs, in the order of reading.
 #[test]

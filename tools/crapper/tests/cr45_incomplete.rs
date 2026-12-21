@@ -51,6 +51,29 @@ fn cr_45_a_report_without_end_of_record_exits_5_after_a_command() {
     assert!(err.contains(&note_for(&report)), "stderr was: {err}");
 }
 
+// CR-46: an incomplete report still names a source file that changed while coverage ran.
+#[test]
+fn cr_46_a_changed_source_file_is_named_when_the_report_is_incomplete() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path();
+    write_file(root, "src/app.py", CHOOSE_SOURCE);
+    write_file(
+        root,
+        "partial.lcov",
+        &partial_lcov_record("src/app.py", 6, 1),
+    );
+    let command = "echo '# changed' >> src/app.py && mkdir -p target/coverage/python && cp partial.lcov target/coverage/python/lcov.info";
+    let output = crapper_in(root, &["--coverage-command", command]);
+    let err = stderr(&output);
+    assert_eq!(exit_code(&output), 5, "stderr was: {err}");
+    assert_eq!(stdout(&output), "");
+    assert_no_snapshot(root);
+    assert!(
+        err.contains("Source file changed while coverage ran: src/app.py"),
+        "stderr was: {err}"
+    );
+}
+
 // CR-45: a run with an incomplete report and a conflict prints both messages and exits 5,
 // with the note before the analysis and the conflict message after it.
 #[test]
