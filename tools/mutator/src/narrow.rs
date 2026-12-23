@@ -299,28 +299,37 @@ mod rust {
                     continue;
                 };
                 if kind.is_dir() {
-                    if let Some(name) = path.file_name().and_then(OsStr::to_str) {
-                        if !skipped_dir(name) {
-                            pending.push(path);
-                        }
-                    }
-                } else if kind.is_file() && entry.file_name() == wanted.as_str() {
-                    let in_tests = path
-                        .parent()
-                        .and_then(Path::file_name)
-                        .and_then(OsStr::to_str)
-                        == Some("tests");
-                    let own_package = package.is_none_or(|package| {
-                        package_dir(root, &path).as_deref() == Some(package)
-                    });
-                    if in_tests && own_package {
-                        found.push(path);
-                    }
+                    pending.extend(dir_to_visit(&path));
+                } else if kind.is_file()
+                    && entry.file_name() == wanted.as_str()
+                    && is_package_test(root, &path, package)
+                {
+                    found.push(path);
                 }
             }
         }
         found.sort();
         found
+    }
+
+    /// The folder to search next: a directory that the search enters.
+    fn dir_to_visit(path: &Path) -> Option<PathBuf> {
+        let name = path.file_name()?.to_str()?;
+        (!skipped_dir(name)).then(|| path.to_path_buf())
+    }
+
+    /// True for a `<stem>.rs` file in a `tests` folder of the package of the source file.
+    fn is_package_test(root: &Path, path: &Path, package: Option<&Path>) -> bool {
+        let in_tests = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(OsStr::to_str)
+            == Some("tests");
+        let own = match package {
+            Some(package) => package_dir(root, path).as_deref() == Some(package),
+            None => true,
+        };
+        in_tests && own
     }
 
     /// True for a folder that the search does not enter (MU-47 rule 42).
