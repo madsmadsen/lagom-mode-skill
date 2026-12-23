@@ -164,6 +164,11 @@ mod rust {
         if let Some(reason) = source_problem(&source, &package, stem) {
             return Narrowed::Refused(reason);
         }
+        if !safe_test_name(stem) {
+            return Narrowed::Refused(
+                "the test name is not made of ASCII letters, digits, _ and -".to_owned(),
+            );
+        }
         if let Err(reason) = validate_command(command, &package, &cwd) {
             return Narrowed::Refused(reason);
         }
@@ -218,6 +223,14 @@ mod rust {
             }
             None => Ok(()),
         }
+    }
+
+    /// A test name that is safe as a flag value and adds nothing to a shell command.
+    fn safe_test_name(name: &str) -> bool {
+        !name.starts_with('-')
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
     }
 
     /// The full command with `--test <stem>` at its end.
@@ -782,6 +795,47 @@ mod tests {
                     .to_owned()
             )
         );
+    }
+
+    // R47: a test name that a shell could interpret, or that looks like a flag, gives no guess.
+    #[test]
+    fn mu_47_rust_shell_unsafe_test_name_no_guess() {
+        for name in ["foo;id", "foo$(id)", "foo bar", "-foo"] {
+            let root = tempdir().expect("tempdir");
+            write(root.path(), "Cargo.toml", CARGO);
+            write(root.path(), &format!("src/{name}.rs"), SOURCE);
+            write(root.path(), &format!("tests/{name}.rs"), TEST);
+            let source = root.path().join(format!("src/{name}.rs"));
+            for command in [
+                Command::Shell("cargo test".to_owned()),
+                argv(&["cargo", "test"]),
+            ] {
+                let result = narrow(
+                    root.path(),
+                    root.path(),
+                    &source,
+                    Language::Rust,
+                    &command,
+                );
+                assert!(
+                    matches!(result, Narrowed::Refused(_)),
+                    "{name}: {command:?}: {result:?}"
+                );
+            }
+        }
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "Cargo.toml", CARGO);
+        write(root.path(), "src/Foo_bar-1.rs", SOURCE);
+        write(root.path(), "tests/Foo_bar-1.rs", TEST);
+        let source = root.path().join("src/Foo_bar-1.rs");
+        let found = narrow(
+            root.path(),
+            root.path(),
+            &source,
+            Language::Rust,
+            &argv(&["cargo", "test"]),
+        );
+        assert!(matches!(found, Narrowed::Guess(_)), "{found:?}");
     }
 
     // R61: every flag in the Rust table is accepted.
