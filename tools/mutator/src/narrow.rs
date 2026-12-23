@@ -124,6 +124,12 @@ mod rust {
     /// The flags of the Rust table that take a value of their own.
     const VALUE_FLAGS: [&str; 4] = ["-p", "--package", "--features", "-j"];
 
+    enum FoundTest {
+        None,
+        One(PathBuf),
+        Refused(String),
+    }
+
     pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
         let root = absolute(root);
         let cwd = absolute(cwd);
@@ -131,21 +137,20 @@ mod rust {
         let Some(stem) = source.file_stem().and_then(OsStr::to_str) else {
             return Narrowed::NoMatch;
         };
-        let tests = matching_tests(&cwd, stem);
-        let test = match tests.len() {
-            0 => return Narrowed::NoMatch,
-            1 => &tests[0],
-            count => return Narrowed::Refused(format!("{count} matching test files")),
+        let test = match find_test(&cwd, stem) {
+            FoundTest::None => return Narrowed::NoMatch,
+            FoundTest::One(path) => path,
+            FoundTest::Refused(reason) => return Narrowed::Refused(reason),
         };
-        let test_path = test.strip_prefix(&cwd).unwrap_or(test).to_path_buf();
-        let Some(package) = package_dir(&root, &source) else {
-            return Narrowed::Refused("the source file is not in a Cargo package".to_owned());
+        let test_path = test.strip_prefix(&cwd).unwrap_or(&test).to_path_buf();
+        let package = match package_dir(&root, &source) {
+            Some(package) => package,
+            None => {
+                return Narrowed::Refused("the source file is not in a Cargo package".to_owned());
+            }
         };
-        if let Err(reason) = check_source(&source, &package) {
+        if let Some(reason) = source_problem(&source, &package, stem) {
             return Narrowed::Refused(reason);
-        }
-        if target_has_no_tests(&package, stem) {
-            return Narrowed::Refused(format!("the target {stem} has test = false"));
         }
         let parsed = match parse_words(command) {
             Ok(parsed) => parsed,
@@ -154,20 +159,51 @@ mod rust {
         let Some(name) = package_name(&package) else {
             return Narrowed::Refused("the package has no name in Cargo.toml".to_owned());
         };
-        if let Some(selected) = &parsed.package {
-            if *selected != name {
-                return Narrowed::Refused("the command names another package".to_owned());
-            }
-        } else if package != cwd {
-            return Narrowed::Refused(
-                "the package of the file is not in the folder of the command".to_owned(),
-            );
+        if let Err(reason) = package_allows(&parsed, &name, &package, &cwd) {
+            return Narrowed::Refused(reason);
         }
         Narrowed::Guess(Guess {
             command: with_test(command, stem),
             check: TestCheck::RunningTests,
             test_path,
         })
+    }
+
+    /// The exactly one matching test file below `cwd`, or why there is no guess.
+    fn find_test(cwd: &Path, stem: &str) -> FoundTest {
+        let tests = matching_tests(cwd, stem);
+        match tests.len() {
+            0 => FoundTest::None,
+            1 => FoundTest::One(tests[0].clone()),
+            count => FoundTest::Refused(format!("{count} matching test files")),
+        }
+    }
+
+    /// The source shape and target conditions of the Rust table.
+    fn source_problem(source: &Path, package: &Path, stem: &str) -> Option<String> {
+        if let Err(reason) = check_source(source, package) {
+            return Some(reason);
+        }
+        target_has_no_tests(package, stem).then(|| format!("the target {stem} has test = false"))
+    }
+
+    /// The package condition of the Rust table.
+    fn package_allows(
+        parsed: &Parsed,
+        name: &str,
+        package: &Path,
+        cwd: &Path,
+    ) -> Result<(), String> {
+        match &parsed.package {
+            Some(selected) if selected != name => {
+                Err("the command names another package".to_owned())
+            }
+            Some(_) => Ok(()),
+            None if package != cwd => {
+                Err("the package of the file is not in the folder of the command".to_owned())
+            }
+            None => Ok(()),
+        }
     }
 
     /// The full command with `--test <stem>` at its end.
@@ -203,6 +239,14 @@ mod rust {
 
     /// The source path shape of the Rust table: `<package>/src/<name>.rs`.
     fn check_source(source: &Path, package: &Path) -> Result<(), String> {
+        let name = source_name(source)?;
+        let relative = source
+            .strip_prefix(package)
+            .map_err(|_| "the source file is outside its Cargo package".to_owned())?;
+        check_source_path(relative, name)
+    }
+
+    fn source_name(source: &Path) -> Result<&str, String> {
         let name = source
             .file_name()
             .and_then(OsStr::to_str)
@@ -210,9 +254,10 @@ mod rust {
         if name == "lib.rs" || name == "main.rs" {
             return Err(format!("the source file is {name}"));
         }
-        let relative = source
-            .strip_prefix(package)
-            .map_err(|_| "the source file is outside its Cargo package".to_owned())?;
+        Ok(name)
+    }
+
+    fn check_source_path(relative: &Path, name: &str) -> Result<(), String> {
         let parts: Vec<&str> = relative
             .components()
             .filter_map(|part| match part {
@@ -220,12 +265,13 @@ mod rust {
                 _ => None,
             })
             .collect();
-        match parts.as_slice() {
-            ["src", file] if *file == name => Ok(()),
-            ["src", _] => Err("the source file is in a subfolder of src".to_owned()),
-            ["src", _, ..] => Err("the source file is in a subfolder of src".to_owned()),
-            _ => Err("the source file is not src/<name>.rs".to_owned()),
+        if parts.first().copied() != Some("src") {
+            return Err("the source file is not src/<name>.rs".to_owned());
         }
+        if parts.len() == 2 && parts[1] == name {
+            return Ok(());
+        }
+        Err("the source file is in a subfolder of src".to_owned())
     }
 
     /// The matching test files below `cwd`: a file `<stem>.rs` in a folder named `tests`.
@@ -374,61 +420,99 @@ mod rust {
         {
             return Err("the test command is not cargo test".to_owned());
         }
+        parse_flags(&words[2..])
+    }
+
+    fn parse_flags(words: &[String]) -> Result<Parsed, String> {
         let mut parsed = Parsed { package: None };
-        let mut index = 2;
+        let mut index = 0;
         while index < words.len() {
-            let word = words[index].as_str();
-            if word == "--" {
-                return Err("`--` is not allowed".to_owned());
-            }
-            if VALUE_FLAGS.contains(&word) {
-                let value = words
-                    .get(index + 1)
-                    .ok_or_else(|| format!("the flag {word} needs a value"))?;
-                if value.starts_with('-') {
-                    return Err(format!("the flag {word} needs a value"));
-                }
-                if word == "-p" || word == "--package" {
-                    if parsed.package.is_some() {
-                        return Err("the command has more than one package flag".to_owned());
-                    }
-                    parsed.package = Some(value.clone());
-                }
-                index += 2;
-            } else if let Some(value) = word.strip_prefix("--package=") {
-                if parsed.package.is_some() || value.is_empty() {
-                    return Err("the command has a bad package flag".to_owned());
-                }
-                parsed.package = Some(value.to_owned());
-                index += 1;
-            } else if let Some(value) = word.strip_prefix("--features=") {
-                if value.is_empty() {
-                    return Err("--features needs a value".to_owned());
-                }
-                index += 1;
-            } else if let Some(value) = word.strip_prefix("-j") {
-                if value.is_empty() {
-                    let next = words
-                        .get(index + 1)
-                        .ok_or_else(|| "-j needs a value".to_owned())?;
-                    if next.starts_with('-') {
-                        return Err("-j needs a value".to_owned());
-                    }
-                    index += 2;
-                } else if value.bytes().all(|byte| byte.is_ascii_digit()) {
-                    index += 1;
-                } else {
-                    return Err(format!("the flag {word} is not allowed"));
-                }
-            } else if FLAGS.contains(&word) {
-                index += 1;
-            } else if word.starts_with('-') {
-                return Err(format!("the flag {word} is not allowed"));
-            } else {
-                return Err(format!("the test filter {word} is not allowed"));
-            }
+            index += parse_flag(&mut parsed, words, index)?;
         }
         Ok(parsed)
+    }
+
+    fn parse_flag(parsed: &mut Parsed, words: &[String], index: usize) -> Result<usize, String> {
+        let word = words[index].as_str();
+        if word == "--" {
+            return Err("`--` is not allowed".to_owned());
+        }
+        if let Some(value) = word.strip_prefix("--package=") {
+            return package_value(parsed, value);
+        }
+        if let Some(value) = word.strip_prefix("--features=") {
+            return feature_value(value);
+        }
+        if let Some(value) = word.strip_prefix("-j") {
+            return j_value(words, index, word, value);
+        }
+        if VALUE_FLAGS.contains(&word) {
+            return next_value(parsed, words, index, word);
+        }
+        flag_only(word)
+    }
+
+    fn package_value(parsed: &mut Parsed, value: &str) -> Result<usize, String> {
+        if parsed.package.is_some() || value.is_empty() {
+            return Err("the command has a bad package flag".to_owned());
+        }
+        parsed.package = Some(value.to_owned());
+        Ok(1)
+    }
+
+    fn feature_value(value: &str) -> Result<usize, String> {
+        if value.is_empty() {
+            return Err("--features needs a value".to_owned());
+        }
+        Ok(1)
+    }
+
+    fn j_value(words: &[String], index: usize, word: &str, value: &str) -> Result<usize, String> {
+        if !value.is_empty() {
+            return value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then_some(1)
+                .ok_or_else(|| format!("the flag {word} is not allowed"));
+        }
+        let next = words
+            .get(index + 1)
+            .ok_or_else(|| "-j needs a value".to_owned())?;
+        if next.starts_with('-') {
+            return Err("-j needs a value".to_owned());
+        }
+        Ok(2)
+    }
+
+    fn next_value(
+        parsed: &mut Parsed,
+        words: &[String],
+        index: usize,
+        word: &str,
+    ) -> Result<usize, String> {
+        let value = words
+            .get(index + 1)
+            .ok_or_else(|| format!("the flag {word} needs a value"))?;
+        if value.starts_with('-') {
+            return Err(format!("the flag {word} needs a value"));
+        }
+        if word == "-p" || word == "--package" {
+            if parsed.package.is_some() {
+                return Err("the command has more than one package flag".to_owned());
+            }
+            parsed.package = Some(value.clone());
+        }
+        Ok(2)
+    }
+
+    fn flag_only(word: &str) -> Result<usize, String> {
+        if FLAGS.contains(&word) {
+            return Ok(1);
+        }
+        if word.starts_with('-') {
+            return Err(format!("the flag {word} is not allowed"));
+        }
+        Err(format!("the test filter {word} is not allowed"))
     }
 
     /// Removes the leading `NAME=value` environment words.
