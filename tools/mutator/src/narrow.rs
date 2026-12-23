@@ -196,14 +196,25 @@ fn check_result(ran: bool, unreadable: bool) -> CheckResult {
 
 /// Reads pytest's `passed` count. A summary token `passed` after a number above 0 shows that a
 /// test ran. A `passed` token without a number before it makes the output unreadable, unless
-/// another line shows that a test ran.
+/// another line shows that a test ran. A quiet progress line of pytest shows a passed test
+/// when the summary holds no count.
 fn pytest_passed(output: &str) -> CheckResult {
+    match pytest_words(output, &["passed"]) {
+        CheckResult::NoTest if quiet_passed(output) => CheckResult::Ran,
+        result => result,
+    }
+}
+
+/// Reads pytest summary tokens of `output` as `words` counts. A token after a number above 0
+/// shows that a test ran. A token without a number before it makes the output unreadable,
+/// unless another token shows a count.
+fn pytest_words(output: &str, words: &[&str]) -> CheckResult {
     let mut ran = false;
     let mut unreadable = false;
     for line in output.lines() {
         let tokens: Vec<&str> = line.split_whitespace().collect();
         for (index, token) in tokens.iter().enumerate() {
-            if token.trim_end_matches(',') != "passed" {
+            if !words.contains(&token.trim_end_matches(',')) {
                 continue;
             }
             match index
@@ -217,6 +228,26 @@ fn pytest_passed(output: &str) -> CheckResult {
         }
     }
     check_result(ran, unreadable)
+}
+
+/// True when pytest's quiet progress output shows a passed test. A verbosity below -1 prints
+/// no summary with a `passed` count. It prints one progress mark for each test, `.` for a
+/// passed test, and the percent at the end of the line, for example `..  [100%]`.
+fn quiet_passed(output: &str) -> bool {
+    output.lines().any(|line| {
+        let Some((marks, percent)) = line.rsplit_once('[') else {
+            return false;
+        };
+        let Some(count) = percent.trim_end().strip_suffix("%]") else {
+            return false;
+        };
+        let marks = marks.trim();
+        count.trim().parse::<u32>().is_ok()
+            && marks.contains('.')
+            && marks
+                .chars()
+                .all(|c| matches!(c, '.' | 's' | 'F' | 'E' | 'x' | 'X'))
+    })
 }
 
 /// Reads unittest's `Ran N tests` line. A valid line with N above 0 shows that a test ran. A
@@ -446,7 +477,15 @@ mod rust {
     /// The folder to search next: a directory that the search enters.
     pub(super) fn dir_to_visit(path: &Path) -> Option<PathBuf> {
         let name = path.file_name()?.to_str()?;
-        (!skipped_dir(name)).then(|| path.to_path_buf())
+        if skipped_dir(name) || virtual_env(path) {
+            return None;
+        }
+        Some(path.to_path_buf())
+    }
+
+    /// True for a folder that holds a Python virtual environment or a conda environment.
+    fn virtual_env(path: &Path) -> bool {
+        path.join("pyvenv.cfg").is_file() || path.join("conda-meta/history").is_file()
     }
 
     /// True for a `<stem>.rs` file in a `tests` folder whose nearest Cargo package is the package
@@ -737,8 +776,11 @@ mod python {
     }
 
     /// The files that can set a pytest or coverage threshold.
-    const CONFIGS: [&str; 5] = [
+    const CONFIGS: [&str; 8] = [
         "pytest.ini",
+        ".pytest.ini",
+        "pytest.toml",
+        ".pytest.toml",
         "pyproject.toml",
         "setup.cfg",
         "tox.ini",
@@ -1927,6 +1969,15 @@ mod tests {
     fn mu_47_python_coverage_threshold() {
         for (path, text) in [
             ("pytest.ini", "[pytest]\naddopts = --cov-fail-under=80\n"),
+            (".pytest.ini", "[pytest]\naddopts = --cov-fail-under=80\n"),
+            (
+                "pytest.toml",
+                "[pytest]\naddopts = \"--cov-fail-under=80\"\n",
+            ),
+            (
+                ".pytest.toml",
+                "[pytest]\naddopts = \"--cov-fail-under=80\"\n",
+            ),
             (
                 "pyproject.toml",
                 "[tool.coverage.report]\nfail_under = 90\n",
@@ -2221,6 +2272,35 @@ mod tests {
                 "{folder}"
             );
         }
+        for (folder, marker) in [
+            ("py3.12-venv", "pyvenv.cfg"),
+            ("conda-env", "conda-meta/history"),
+        ] {
+            let sample = tempdir().expect("tempdir");
+            write(
+                sample.path(),
+                "pkg/foo.py",
+                "def lt(a, b):\n    return a < b\n",
+            );
+            write(sample.path(), &format!("{folder}/{marker}"), "");
+            write(
+                sample.path(),
+                &format!("{folder}/test_foo.py"),
+                "def test_lt():\n    pass\n",
+            );
+            let source = sample.path().join("pkg/foo.py");
+            assert_eq!(
+                narrow(
+                    sample.path(),
+                    sample.path(),
+                    &source,
+                    Language::Python,
+                    &argv(&["pytest"])
+                ),
+                Narrowed::NoMatch,
+                "{folder}"
+            );
+        }
         let linked = tempdir().expect("tempdir");
         write(
             linked.path(),
@@ -2331,6 +2411,13 @@ mod tests {
                 "many passed in 0.01s\n2 passed in 0.02s\n",
                 CheckResult::Ran,
             ),
+            (".   [100%]\n", CheckResult::Ran),
+            ("..  [ 50%]\n", CheckResult::Ran),
+            ("s.  [100%]\n", CheckResult::Ran),
+            ("s   [100%]\n", CheckResult::NoTest),
+            ("a.  [100%]\n", CheckResult::NoTest),
+            ("..  [x%]\n", CheckResult::NoTest),
+            ("..  [100%\n", CheckResult::NoTest),
         ] {
             assert_eq!(check_output(TestCheck::Pytest, text), wanted, "{text:?}");
         }

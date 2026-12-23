@@ -808,6 +808,14 @@ pub fn outcome_of(result: &CommandResult) -> Status {
     }
 }
 
+/// True when a guessed run of pytest or unittest exited with code 5: it collected or ran no
+/// test. The full command decides the mutant then (MU-47 rule 4, R46).
+fn no_test_exit(check: TestCheck, result: &CommandResult) -> bool {
+    !result.timed_out
+        && result.code == 5
+        && matches!(check, TestCheck::Pytest | TestCheck::Unittest)
+}
+
 /// Runs the command in `cwd` with the slot `slot` of the pool. A run that gave way beside other
 /// commands waits until another command ends and runs again (MU-46 rule 11). The time of the wait
 /// is not part of the timeout.
@@ -889,9 +897,9 @@ fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> Mu
                 };
             }
         }
-        Some(FastCommand::Guess { command, .. }) => {
+        Some(FastCommand::Guess { command, check }) => {
             let (fast_result, _) = run_checked(plan.runner, command, cwd, limits, slot);
-            if outcome_of(&fast_result) == Status::Killed {
+            if outcome_of(&fast_result) == Status::Killed && !no_test_exit(check, &fast_result) {
                 return MutantRun {
                     result: fast_result,
                     by_guess: true,

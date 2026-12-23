@@ -10,7 +10,7 @@ mod common;
 use common::{Out, logged, project, run_env, snapshots, write};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const CARGO: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
@@ -45,14 +45,18 @@ fn setup(source: &str, tests: &[(&str, &str)]) -> Fixture {
     }
 }
 
+fn write_program(bin: &Path, name: &str, script: &str) {
+    let path = bin.join(name);
+    fs::write(&path, script).expect("write fake program");
+    let mut permissions = fs::metadata(&path).expect("meta").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&path, permissions).expect("chmod fake program");
+}
+
 impl Fixture {
     fn fake_cargo(&self, body: &str) {
-        let path = self.bin.path().join("cargo");
         let script = format!("#!/bin/sh\n{body}\n");
-        fs::write(&path, script).expect("write fake cargo");
-        let mut permissions = fs::metadata(&path).expect("meta").permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&path, permissions).expect("chmod fake cargo");
+        write_program(self.bin.path(), "cargo", &script);
     }
 
     fn run(&self, args: &[&str]) -> Out {
@@ -1137,8 +1141,6 @@ mod mu_47_rust_shared {
 mod mu_47_python_shared {
     use super::*;
     use common::{logged, project, run_env, write};
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     const PY_SOURCE: &str =
         "def lt(a, b):\n    return a < b\n\n\ndef eq(a, b):\n    return a == b\n";
@@ -1167,12 +1169,8 @@ mod mu_47_python_shared {
 
     impl PyFixture {
         fn fake_python3(&self, full_collect: &str) {
-            let path = self.bin.path().join("python3");
-            let log = self.log.display();
-            let script = format!(
-                r#"#!/bin/sh
-echo "$PWD|$*" >> '{log}'
-case " $* " in
+            self.fake_python3_script(&format!(
+                r#"case " $* " in
   *" --collect-only "*)
     case " $* " in
       *" -x "*) echo "pkg/test_foo.py::test_lt" ;;
@@ -1186,18 +1184,19 @@ esac
 if [ "$2" = "pytest" ] && [ "$3" = "-x" ]; then
   echo "1 passed in 0.01s"
 else
-  echo "1 passed in 0.01s"
+  echo "2 passed in 0.01s"
 fi
 if grep -q -e 'a <= b' -e 'a != b' pkg/foo.py 2>/dev/null; then
   exit 1
 fi
-exit 0
-"#
-            );
-            fs::write(&path, script).expect("write fake python3");
-            let mut permissions = fs::metadata(&path).expect("meta").permissions();
-            permissions.set_mode(0o755);
-            fs::set_permissions(&path, permissions).expect("chmod");
+exit 0"#
+            ));
+        }
+
+        fn fake_python3_script(&self, body: &str) {
+            let log = self.log.display();
+            let script = format!("#!/bin/sh\necho \"$PWD|$*\" >> '{log}'\n{body}\n");
+            write_program(self.bin.path(), "python3", &script);
         }
 
         fn run(&self, workers: &str) -> Out {
@@ -1381,6 +1380,66 @@ exit 0
                 >= 2,
             "runs: {:?}",
             fx.runs()
+        );
+    }
+
+    // R46: a guessed mutant run that exits with code 5 ran no test, and the full command
+    // decides the mutant.
+    #[test]
+    fn mu_47_shared_python_no_test_exit_goes_to_full() {
+        let fx = py_setup();
+        fx.fake_python3_script(
+            r#"case " $* " in
+  *" --collect-only "*)
+    case " $* " in
+      *" -x "*) echo "pkg/test_foo.py::test_lt" ;;
+      *) echo "pkg/test_foo.py::test_lt"; echo "tests/test_other.py::test_other" ;;
+    esac
+    exit 0
+    ;;
+esac
+if [ "$2" = "pytest" ] && [ "$3" = "-x" ]; then
+  if grep -q 'a <= b' pkg/foo.py 2>/dev/null; then
+    echo "no tests ran in 0.01s"
+    exit 5
+  fi
+  echo "1 passed in 0.01s"
+  exit 0
+fi
+if grep -q 'a != b' pkg/foo.py 2>/dev/null; then
+  echo "1 failed in 0.01s"
+  exit 1
+fi
+echo "2 passed in 0.01s"
+exit 0"#,
+        );
+        let out = fx.run("1");
+        assert_eq!(
+            out.code, 3,
+            "stdout:\n{}\nstderr:\n{}",
+            out.stdout, out.stderr
+        );
+        assert!(
+            out.stdout
+                .lines()
+                .any(|line| line == "SURVIVED  pkg/foo.py:2 < -> <="),
+            "stdout:\n{}",
+            out.stdout
+        );
+        assert!(
+            out.stdout
+                .lines()
+                .any(|line| line == "KILLED    pkg/foo.py:6 == -> !="),
+            "stdout:\n{}",
+            out.stdout
+        );
+        assert!(
+            out.stderr
+                .lines()
+                .last()
+                .is_some_and(|line| line == "Matching test killed 0 mutants."),
+            "stderr:\n{}",
+            out.stderr
         );
     }
 }
