@@ -856,7 +856,12 @@ exit 0"#
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
-    assert_eq!(fx.count("slow-guess-start"), 1, "runs: {:?}", fx.log_lines());
+    assert_eq!(
+        fx.count("slow-guess-start"),
+        1,
+        "runs: {:?}",
+        fx.log_lines()
+    );
     assert_eq!(fx.count("slow-guess-end"), 1, "runs: {:?}", fx.log_lines());
 }
 
@@ -1022,7 +1027,12 @@ echo full >> "$MU47_LOG"
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
-    assert_eq!(count_phrase(&out.stdout, "KILLED"), 2, "stdout:\n{}", out.stdout);
+    assert_eq!(
+        count_phrase(&out.stdout, "KILLED"),
+        2,
+        "stdout:\n{}",
+        out.stdout
+    );
     let last = out.stderr.lines().last().unwrap_or("");
     assert_eq!(
         last, "Matching test killed 1 mutants.",

@@ -1195,13 +1195,11 @@ fn drop_output_links(worker: &Path, root: &Path, cwd: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// The result of one file's mutants: a halt, the mutants the guess killed, and the reason a
-/// guess was dropped (MU-47 rule 4 or rule 5).
+/// The result of one file's mutants: a halt and the mutants the guess killed (MU-47).
 #[derive(Debug, Default)]
 pub struct RunOutcome {
     pub halt: Option<Halt>,
     pub guess_killed: usize,
-    pub dropped: Option<String>,
 }
 
 /// Mutates `sites` in parallel overlays of `root`. The source stays put. First the unmutated
@@ -1249,15 +1247,13 @@ pub fn run_mutants_counted(
     let pool = MemoryPool::new(spec.memory.budget, count, spec.read_memory);
     let setup = match setup_run(root, &relative, original, count, runner, spec, &pool) {
         Ok(setup) => setup,
-        Err((dropped, halt)) => {
+        Err(halt) => {
             return RunOutcome {
                 halt: Some(halt),
                 guess_killed: 0,
-                dropped,
             };
         }
     };
-    let dropped = setup.dropped.clone();
     let shared = Shared {
         plan: Plan {
             root,
@@ -1290,27 +1286,21 @@ pub fn run_mutants_counted(
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
     let halt = collect_results(&pool, results, outcomes);
-    RunOutcome {
-        halt,
-        guess_killed,
-        dropped,
-    }
+    RunOutcome { halt, guess_killed }
 }
 
-/// The run folder, worker folders, fast command, dropped notice and timeout of a file.
+/// The run folder, worker folders, fast command and timeout of a file.
 struct Setup<'a> {
     _run: RunDir,
     directories: Vec<PathBuf>,
     fast: Option<FastCommand<'a>>,
-    dropped: Option<String>,
     timeout: Duration,
 }
 
 impl Setup<'_> {
-    /// Records a dropped guess and prints its notice before any mutant runs.
-    fn drop_guess(&mut self, reason: String) {
+    /// Prints the notice of a dropped guess before any mutant runs.
+    fn drop_guess(&self, reason: &str) {
         eprintln!("Matching test dropped: {reason}");
-        self.dropped = Some(reason);
     }
 }
 
@@ -1323,7 +1313,7 @@ fn setup_run<'a>(
     runner: &CommandRunner,
     spec: &RunSpec<'a>,
     pool: &MemoryPool,
-) -> Result<Setup<'a>, (Option<String>, Halt)> {
+) -> Result<Setup<'a>, Halt> {
     let run = RunDir(or_fail(
         new_run_dir(&run_dir_parent(root, relative)),
         "run directory",
@@ -1336,15 +1326,13 @@ fn setup_run<'a>(
         _run: run,
         directories,
         fast: spec.fast,
-        dropped: None,
         timeout: Duration::ZERO,
     };
     setup.timeout = match spec.fast {
         Some(FastCommand::Guess { command, check }) => setup_guess(
             &mut setup, root, relative, original, count, runner, spec, pool, command, check,
         )?,
-        _ => baseline_timeout(&setup.directories, root, runner, spec, pool)
-            .map_err(|halt| (None, halt))?,
+        _ => baseline_timeout(&setup.directories, root, runner, spec, pool)?,
     };
     Ok(setup)
 }
@@ -1362,11 +1350,10 @@ fn setup_guess<'a>(
     pool: &MemoryPool,
     command: &Command,
     check: TestCheck,
-) -> Result<Duration, (Option<String>, Halt)> {
-    let proofs = prove_guess(&setup.directories, root, runner, spec, pool, command, check)
-        .map_err(|halt| (None, halt))?;
+) -> Result<Duration, Halt> {
+    let proofs = prove_guess(&setup.directories, root, runner, spec, pool, command, check)?;
     if let Some(proof) = proofs.iter().find(|proof| proof.full_failed) {
-        setup.drop_guess("the full command failed after the guess".to_owned());
+        setup.drop_guess("the full command failed after the guess");
         setup._run = RunDir(or_fail(
             new_run_dir(&run_dir_parent(root, relative)),
             "run directory",
@@ -1383,11 +1370,10 @@ fn setup_guess<'a>(
             spec,
             pool,
             proof.guess_seconds,
-        )
-        .map_err(|halt| (setup.dropped.clone(), halt));
+        );
     }
     if let Some(reason) = proofs.iter().find_map(|proof| proof.drop.clone()) {
-        setup.drop_guess(reason);
+        setup.drop_guess(&reason);
         setup.fast = None;
     }
     Ok(match spec.baseline {
@@ -3450,7 +3436,6 @@ mod tests {
             "{:?}",
             outcome.halt
         );
-        assert!(outcome.dropped.is_none(), "{:?}", outcome.dropped);
         assert_eq!(outcome.guess_killed, 0);
         assert!(outcomes.is_empty());
     }

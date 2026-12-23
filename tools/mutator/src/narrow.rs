@@ -73,8 +73,9 @@ pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
     }
 }
 
-/// Reads Cargo's `running N tests` lines. A line that starts with `running ` but does not hold
-/// a number and a test word makes the output unreadable.
+/// Reads Cargo's `running N tests` lines. A valid line with a number above 0 shows that a test
+/// ran. A line that starts with `running ` but does not hold a number and a test word makes the
+/// output unreadable, unless another line shows that a test ran.
 fn running_tests(output: &str) -> CheckResult {
     let mut ran = false;
     let mut unreadable = false;
@@ -155,6 +156,11 @@ mod rust {
                 return Narrowed::Refused("the source file is not in a Cargo package".to_owned());
             }
         };
+        if !is_direct_package_test(&package, &test) {
+            return Narrowed::Refused(format!(
+                "the matching test {stem}.rs is not in the package tests folder"
+            ));
+        }
         if let Some(reason) = source_problem(&source, &package, stem) {
             return Narrowed::Refused(reason);
         }
@@ -318,7 +324,8 @@ mod rust {
         (!skipped_dir(name)).then(|| path.to_path_buf())
     }
 
-    /// True for a `<stem>.rs` file in a `tests` folder of the package of the source file.
+    /// True for a `<stem>.rs` file in a `tests` folder whose nearest Cargo package is the package
+    /// of the source file.
     fn is_package_test(root: &Path, path: &Path, package: Option<&Path>) -> bool {
         let in_tests = path
             .parent()
@@ -330,6 +337,11 @@ mod rust {
             None => true,
         };
         in_tests && own
+    }
+
+    /// True when a single matching file is directly `<package>/tests/<stem>.rs`.
+    fn is_direct_package_test(package: &Path, path: &Path) -> bool {
+        path.parent() == Some(package.join("tests").as_path())
     }
 
     /// True for a folder that the search does not enter (MU-47 rule 42).
@@ -1180,6 +1192,29 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(found.test_path, PathBuf::from("a/tests/foo.rs"));
+    }
+
+    // R59: a single file in a nested tests folder is not the package test file, so no guess.
+    #[test]
+    fn mu_47_rust_single_match_outside_package_tests_no_guess() {
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "Cargo.toml", CARGO);
+        write(root.path(), "src/foo.rs", SOURCE);
+        write(root.path(), "other/tests/foo.rs", TEST);
+        let source = root.path().join("src/foo.rs");
+        let result = narrow(
+            root.path(),
+            root.path(),
+            &source,
+            Language::Rust,
+            &argv(&["cargo", "test"]),
+        );
+        assert_eq!(
+            result,
+            Narrowed::Refused(
+                "the matching test foo.rs is not in the package tests folder".to_owned()
+            )
+        );
     }
 
     // R63: a valid running line wins over an unrelated line that starts with running.
