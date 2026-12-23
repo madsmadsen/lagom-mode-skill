@@ -1100,6 +1100,9 @@ mod typescript {
     /// The extensions that the default patterns of `node --test` find.
     const NODE_EXTENSIONS: [&str; 3] = ["js", "mjs", "cjs"];
 
+    /// The plain threshold keys of Vitest before version 1.
+    const THRESHOLD_KEYS: [&str; 4] = ["lines", "functions", "branches", "statements"];
+
     /// The runner configuration files that can set a coverage threshold.
     const CONFIGS: [&str; 20] = [
         "vitest.config.ts",
@@ -1363,125 +1366,366 @@ mod typescript {
         let Ok(text) = fs::read_to_string(path) else {
             return false;
         };
-        let declared = declared_thresholds(&text);
-        text.lines()
-            .any(|line| marked_threshold(line) || shorthand_threshold(line, &declared))
-    }
-
-    /// The threshold keys that the config declares as a variable with a value.
-    fn declared_thresholds(text: &str) -> Vec<&'static str> {
-        THRESHOLD_KEYS
-            .iter()
-            .copied()
-            .filter(|key| {
-                text.lines()
-                    .any(|line| declared_number(&line.to_ascii_lowercase(), key))
-            })
-            .collect()
-    }
-
-    /// True when a coverage setting uses a declared threshold key by its short name.
-    fn shorthand_threshold(line: &str, declared: &[&'static str]) -> bool {
-        let lower = line.to_ascii_lowercase();
-        lower.contains("coverage") && declared.iter().any(|key| shorthand_key(&lower, key))
-    }
-
-    /// True when `lower` holds the bare key between object separators.
-    fn shorthand_key(lower: &str, key: &str) -> bool {
-        lower.match_indices(key).any(|(at, _)| {
-            let before = lower[..at].trim_end();
-            let after = lower[at + key.len()..].trim_start();
-            starts_key(lower, at)
-                && before.ends_with(|character: char| character == '{' || character == ',')
-                && after.starts_with(|character: char| character == ',' || character == '}')
-        })
-    }
-
-    fn marked_threshold(line: &str) -> bool {
-        let code = line.trim();
-        let comment = code.starts_with('#')
-            || code.starts_with("//")
-            || code.starts_with('*')
-            || code.starts_with("/*");
-        !comment && {
-            let lower = code.to_ascii_lowercase();
-            lower.contains("coveragethreshold")
-                || lower.contains("thresholds")
-                || lower.contains("100:")
-                || lower.contains("\"100\"")
-                || lower.contains("'100'")
-                || number_threshold(&lower)
-        }
-    }
-
-    /// The plain threshold keys of Vitest before version 1.
-    const THRESHOLD_KEYS: [&str; 4] = ["lines", "functions", "branches", "statements"];
-
-    /// True for the plain numeric thresholds of Vitest before version 1.
-    fn number_threshold(lower: &str) -> bool {
-        THRESHOLD_KEYS
-            .iter()
-            .any(|key| key_match(lower, key, false))
-    }
-
-    /// True when `lower` declares `key` as a variable with a value.
-    fn declared_number(lower: &str, key: &str) -> bool {
-        key_match(lower, key, true)
-    }
-
-    /// True when `lower` holds `key` with a value, after a declaration only if `declared`.
-    fn key_match(lower: &str, key: &str, declared: bool) -> bool {
-        lower.match_indices(key).any(|(at, _)| {
-            starts_key(lower, at)
-                && declares_key(lower, at) == declared
-                && numeric_value(&lower[at + key.len()..])
-        })
-    }
-
-    /// True when `at` in `lower` starts a key and not the tail of a longer name.
-    fn starts_key(lower: &str, at: usize) -> bool {
-        !lower[..at]
-            .chars()
-            .next_back()
-            .is_some_and(is_name_character)
-    }
-
-    /// True when the key at `at` is a `const`, `let` or `var` variable name.
-    fn declares_key(lower: &str, at: usize) -> bool {
-        let before = lower[..at].trim_end();
-        ["const", "let", "var"].iter().any(|word| {
-            before
-                .strip_suffix(word)
-                .is_some_and(|prefix| !prefix.chars().next_back().is_some_and(is_name_character))
-        })
-    }
-
-    /// True for a character that can be part of a package or configuration name.
-    fn is_name_character(character: char) -> bool {
-        character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '$' | '@' | '/')
-    }
-
-    /// True when the text after a threshold key holds a number or a named value.
-    fn numeric_value(tail: &str) -> bool {
-        let tail = tail.trim_start();
-        let tail = tail.trim_start_matches(['"', '\'']).trim_start();
-        let tail = tail.strip_prefix(']').map_or(tail, str::trim_start);
-        let Some(tail) = tail.strip_prefix([':', '=']) else {
-            return false;
-        };
-        let value = tail.trim_start();
-        if value.starts_with(|character: char| character.is_ascii_digit()) {
+        let package = path.file_name() == Some(OsStr::new("package.json"));
+        let code = strip_comments(&text);
+        if code.contains("coverageThreshold") || hundred_form(&code) {
             return true;
         }
-        let name_len = value
-            .find(|character: char| {
-                !(character.is_ascii_alphanumeric() || matches!(character, '_' | '$'))
-            })
-            .unwrap_or(value.len());
-        let name = &value[..name_len];
-        name.starts_with(|character: char| {
-            character.is_ascii_alphabetic() || matches!(character, '_' | '$')
-        }) && !matches!(name, "true" | "false" | "undefined" | "null")
+        if package {
+            return false;
+        }
+        code.contains("thresholds")
+            || coverage_section_threshold(&code)
+            || assigned_threshold(&code)
+    }
+
+    /// True for the `100` threshold shortcut forms of Jest and Vitest.
+    fn hundred_form(code: &str) -> bool {
+        code.contains("100:") || code.contains("\"100\"") || code.contains("'100'")
+    }
+
+    fn is_quote(character: char) -> bool {
+        matches!(character, '"' | '\'' | '`')
+    }
+
+    /// Removes line, block and leading-star comments and keeps strings and newlines.
+    fn strip_comments(text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::with_capacity(text.len());
+        let mut line_start = true;
+        let mut i = 0;
+        while i < chars.len() {
+            let c = chars[i];
+            if is_quote(c) {
+                let end = skip_string(&chars, i);
+                out.extend(&chars[i..end]);
+                line_start = false;
+                i = end;
+            } else if c == '/' && chars.get(i + 1) == Some(&'/') {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+                out.push(' ');
+                i = skip_block_comment(&chars, i, &mut out, &mut line_start);
+            } else if line_start && (c == '#' || c == '*') {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            } else {
+                out.push(c);
+                line_start = c == '\n' || (line_start && c.is_whitespace());
+                i += 1;
+            }
+        }
+        out
+    }
+
+    fn skip_block_comment(
+        chars: &[char],
+        start: usize,
+        out: &mut String,
+        line_start: &mut bool,
+    ) -> usize {
+        let mut i = start + 2;
+        while i < chars.len() {
+            if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                return i + 2;
+            }
+            if chars[i] == '\n' {
+                out.push('\n');
+                *line_start = true;
+            }
+            i += 1;
+        }
+        chars.len()
+    }
+
+    fn skip_string(chars: &[char], start: usize) -> usize {
+        let quote = chars[start];
+        let mut i = start + 1;
+        while i < chars.len() {
+            if chars[i] == '\\' {
+                i += 2;
+                continue;
+            }
+            if chars[i] == quote {
+                return i + 1;
+            }
+            i += 1;
+        }
+        chars.len()
+    }
+
+    fn is_ident_start(character: char) -> bool {
+        character.is_ascii_alphabetic() || character == '_' || character == '$'
+    }
+
+    fn is_ident_char(character: char) -> bool {
+        character.is_ascii_alphanumeric() || character == '_' || character == '$'
+    }
+
+    fn ident_end(chars: &[char], mut i: usize) -> usize {
+        while chars.get(i).is_some_and(|c| is_ident_char(*c)) {
+            i += 1;
+        }
+        i
+    }
+
+    fn skip_space(chars: &[char], mut i: usize) -> usize {
+        while chars.get(i).is_some_and(|c| c.is_whitespace()) {
+            i += 1;
+        }
+        i
+    }
+
+    fn trim_slice(mut slice: &[char]) -> &[char] {
+        while slice.first().is_some_and(|c| c.is_whitespace()) {
+            slice = &slice[1..];
+        }
+        while slice.last().is_some_and(|c| c.is_whitespace()) {
+            slice = &slice[..slice.len() - 1];
+        }
+        slice
+    }
+
+    /// True when the comment-free text holds a `coverage` object whose section sets a threshold.
+    fn coverage_section_threshold(code: &str) -> bool {
+        let chars: Vec<char> = code.chars().collect();
+        let mut i = 0;
+        loop {
+            let Some((threshold, next)) = coverage_step(&chars, i) else {
+                return false;
+            };
+            if threshold {
+                return true;
+            }
+            i = next;
+        }
+    }
+
+    /// Checks the token at `i`: a coverage object gives its result, another token is skipped.
+    fn coverage_step(chars: &[char], i: usize) -> Option<(bool, usize)> {
+        let c = *chars.get(i)?;
+        if is_quote(c) {
+            if let Some(found) = coverage_object_at(chars, i) {
+                return Some(found);
+            }
+            return Some((false, skip_string(chars, i)));
+        }
+        if is_ident_start(c) {
+            let end = ident_end(chars, i);
+            if let Some(found) = coverage_object_at(chars, i) {
+                return Some(found);
+            }
+            return Some((false, end));
+        }
+        Some((false, i + 1))
+    }
+
+    fn coverage_object_at(chars: &[char], i: usize) -> Option<(bool, usize)> {
+        let end = coverage_key_end(chars, i)?;
+        let open = coverage_object_open(chars, end)?;
+        let close = matching_brace(chars, open)?;
+        Some((body_has_threshold(&chars[open + 1..close]), close + 1))
+    }
+
+    /// The index after a `coverage` key at `i`, plain or quoted.
+    fn coverage_key_end(chars: &[char], i: usize) -> Option<usize> {
+        let c = *chars.get(i)?;
+        if is_quote(c) {
+            let end = skip_string(chars, i);
+            let closed = end > i + 1 && chars.get(end - 1) == Some(&c);
+            let inside: String = chars.get(i + 1..end - 1)?.iter().collect();
+            return (closed && inside == "coverage").then_some(end);
+        }
+        let end = ident_end(chars, i);
+        let word: String = chars[i..end].iter().collect();
+        (word == "coverage").then_some(end)
+    }
+
+    fn coverage_object_open(chars: &[char], after: usize) -> Option<usize> {
+        let colon = skip_space(chars, after);
+        if !matches!(chars.get(colon), Some(':') | Some('=')) {
+            return None;
+        }
+        let open = skip_space(chars, colon + 1);
+        (chars.get(open) == Some(&'{')).then_some(open)
+    }
+
+    fn matching_brace(chars: &[char], open: usize) -> Option<usize> {
+        let mut depth = 0i32;
+        let mut i = open;
+        while i < chars.len() {
+            match chars[i] {
+                '"' | '\'' | '`' => {
+                    i = skip_string(chars, i);
+                    continue;
+                }
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// True when a top-level property of the coverage body sets a threshold.
+    fn body_has_threshold(body: &[char]) -> bool {
+        let mut start = 0;
+        let mut depth = 0i32;
+        let mut i = 0;
+        while i < body.len() {
+            match body[i] {
+                '"' | '\'' | '`' => {
+                    i = skip_string(body, i);
+                    continue;
+                }
+                '{' | '[' | '(' => depth += 1,
+                '}' | ']' | ')' => depth -= 1,
+                ',' if depth == 0 => {
+                    if segment_has_threshold(&body[start..i]) {
+                        return true;
+                    }
+                    start = i + 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        segment_has_threshold(&body[start..])
+    }
+
+    fn segment_has_threshold(raw: &[char]) -> bool {
+        let segment = trim_slice(raw);
+        if segment.is_empty() {
+            return false;
+        }
+        let Some((key, rest)) = property_key(segment) else {
+            return false;
+        };
+        if !THRESHOLD_KEYS.contains(&key.as_str()) {
+            return false;
+        }
+        let rest = trim_slice(rest);
+        if rest.is_empty() {
+            return true;
+        }
+        if rest.first() != Some(&':') {
+            return false;
+        }
+        !non_threshold_value(trim_slice(&rest[1..]))
+    }
+
+    /// The property key at the start of a segment and the text after it.
+    fn property_key(segment: &[char]) -> Option<(String, &[char])> {
+        let first = *segment.first()?;
+        if first == '[' {
+            return bracket_key(segment);
+        }
+        if is_quote(first) {
+            let end = skip_string(segment, 0);
+            let key: String = segment[1..end - 1].iter().collect();
+            return Some((key, &segment[end..]));
+        }
+        if !is_ident_start(first) {
+            return None;
+        }
+        let end = ident_end(segment, 0);
+        let key: String = segment[..end].iter().collect();
+        Some((key, &segment[end..]))
+    }
+
+    /// A bracketed property key such as `['lines']`, `["lines"]` or `[lines]`.
+    fn bracket_key(segment: &[char]) -> Option<(String, &[char])> {
+        let close = segment.iter().position(|c| *c == ']')?;
+        let inner = trim_slice(&segment[1..close]);
+        let text: String = inner.iter().collect();
+        let key = text.trim_matches(&['"', '\''][..]).to_owned();
+        Some((key, &segment[close + 1..]))
+    }
+
+    /// True for a literal that does not set a numeric threshold.
+    fn non_threshold_value(value: &[char]) -> bool {
+        let first = value.first().copied().unwrap_or('\0');
+        if is_quote(first) {
+            return true;
+        }
+        let end = ident_end(value, 0);
+        let word: String = value[..end].iter().collect();
+        matches!(word.as_str(), "true" | "false" | "undefined" | "null")
+    }
+
+    /// True when an assignment to a property path through `coverage` sets a threshold.
+    fn assigned_threshold(code: &str) -> bool {
+        let chars: Vec<char> = code.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if is_quote(chars[i]) {
+                i = skip_string(&chars, i);
+                continue;
+            }
+            if !is_ident_start(chars[i]) {
+                i += 1;
+                continue;
+            }
+            let (segments, end) = property_chain(&chars, i);
+            if path_assigns(&chars, &segments, end) {
+                return true;
+            }
+            i = end;
+        }
+        false
+    }
+
+    /// The dotted and bracketed property path that starts at the identifier `start`.
+    fn property_chain(chars: &[char], start: usize) -> (Vec<String>, usize) {
+        let end = ident_end(chars, start);
+        let mut segments = vec![chars[start..end].iter().collect::<String>()];
+        let mut i = end;
+        loop {
+            match chars.get(i) {
+                Some('.') => {
+                    let name_end = ident_end(chars, i + 1);
+                    segments.push(chars[i + 1..name_end].iter().collect());
+                    i = name_end;
+                }
+                Some('[') => {
+                    let Some((key, after)) = bracket_key(&chars[i..]) else {
+                        break;
+                    };
+                    segments.push(key);
+                    i = chars.len() - after.len();
+                }
+                _ => break,
+            }
+        }
+        (segments, i)
+    }
+
+    fn path_assigns(chars: &[char], segments: &[String], end: usize) -> bool {
+        let last = segments[segments.len() - 1].as_str();
+        if !segments.iter().any(|segment| segment == "coverage") {
+            return false;
+        }
+        if !THRESHOLD_KEYS.contains(&last) {
+            return false;
+        }
+        let equals = skip_space(chars, end);
+        if chars.get(equals) != Some(&'=') {
+            return false;
+        }
+        if matches!(chars.get(equals + 1), Some('=') | Some('>')) {
+            return false;
+        }
+        let value = skip_space(chars, equals + 1);
+        !non_threshold_value(&chars[value..])
     }
 }
 
@@ -3190,7 +3434,38 @@ mod tests {
                 "vitest.config.ts",
                 "const minimum = 80;\nexport default { test: { coverage: { enabled: true, lines: minimum } } };\n",
             ),
-            ("vitest.config.ts", "someconst lines = 80;\n"),
+            (
+                "vitest.config.ts",
+                "const lines = 80;\nexport default {\n  test: {\n    coverage: {\n      enabled: true,\n      lines,\n    },\n  },\n};\n",
+            ),
+            (
+                "vitest.config.ts",
+                "import { lines } from './limits';\nexport default { test: { coverage: { enabled: true, lines } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const { lines } = limits;\nexport default { test: { coverage: { enabled: true, lines } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { ['lines']: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { [\"functions\"]: 70 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { \"coverage\": { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { [lines]: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { lines: } } };\n",
+            ),
             ("vitest.config.ts", "config.test.coverage['lines'] = 80;\n"),
             (
                 "vitest.config.ts",
@@ -3249,6 +3524,23 @@ mod tests {
             "export default { test: { coverage: { files: [\"lines\"] } } };\n",
             "const covered = config.test.coverage.lines;\n",
             "config.test.coverage.lines = \"80\";\n",
+            "someconst lines = 80;\n",
+            "const lines = 80;\n// coverage: { enabled: true, lines }\nexport default { test: {} };\n",
+            "const lines = 80;\n/* export default { test: { coverage: { lines } } }; */\nexport default { test: {} };\n",
+            "/*\ncoverage: { lines: 80 }\n",
+            "/*\nexport default { test: { coverage: { lines: 80 } } };\n*/\nexport default { test: {} };\n",
+            "export default { test: { coverage: { watermarks: { lines: [80, 90] } } } };\n",
+            "export default { test: { coverage: { enabled: true, } } };\n",
+            "export default { test: { coverage: { ...base } } };\n",
+            "export default { test: { coverage: { lines() { return 1; } } } };\n",
+            "export default { test: { coverage: { provider: \"unclosed } } };\n",
+            "export default { test: { coverage: { exclude: ['it\\'s'] } } };\n",
+            "export default { test: { coverage: { lines: 80\n",
+            "export default { test: { coverage: { [lines: 80 } } };\n",
+            "config.test.coverage[lines = 80;\n",
+            "config.test.coverage.lines == 80;\n",
+            "config.test.coverage.lines => 80;\n",
+            "config.test.coverage. = 80;\n",
             "const functions = loadFunctions();\n",
             "const lines = other;\n",
             "let branches = other;\n",
