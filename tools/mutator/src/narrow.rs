@@ -427,15 +427,18 @@ mod rust {
 
     fn parse_flags(words: &[String]) -> Result<Parsed, String> {
         let mut parsed = Parsed { package: None };
-        let mut index = 0;
-        while index < words.len() {
-            index += parse_flag(&mut parsed, words, index)?;
+        let mut iter = words.iter();
+        while let Some(word) = iter.next() {
+            parse_flag(&mut parsed, word, &mut iter)?;
         }
         Ok(parsed)
     }
 
-    fn parse_flag(parsed: &mut Parsed, words: &[String], index: usize) -> Result<usize, String> {
-        let word = words[index].as_str();
+    fn parse_flag(
+        parsed: &mut Parsed,
+        word: &str,
+        iter: &mut std::slice::Iter<'_, String>,
+    ) -> Result<(), String> {
         if word == "--" {
             return Err("`--` is not allowed".to_owned());
         }
@@ -446,54 +449,55 @@ mod rust {
             return feature_value(value);
         }
         if let Some(value) = word.strip_prefix("-j") {
-            return j_value(words, index, word, value);
+            return j_value(iter, word, value);
         }
         if VALUE_FLAGS.contains(&word) {
-            return next_value(parsed, words, index, word);
+            return next_value(parsed, iter, word);
         }
         flag_only(word)
     }
 
-    fn package_value(parsed: &mut Parsed, value: &str) -> Result<usize, String> {
+    fn package_value(parsed: &mut Parsed, value: &str) -> Result<(), String> {
         if parsed.package.is_some() || value.is_empty() {
             return Err("the command has a bad package flag".to_owned());
         }
         parsed.package = Some(value.to_owned());
-        Ok(1)
+        Ok(())
     }
 
-    fn feature_value(value: &str) -> Result<usize, String> {
+    fn feature_value(value: &str) -> Result<(), String> {
         if value.is_empty() {
             return Err("--features needs a value".to_owned());
         }
-        Ok(1)
+        Ok(())
     }
 
-    fn j_value(words: &[String], index: usize, word: &str, value: &str) -> Result<usize, String> {
+    fn j_value(
+        iter: &mut std::slice::Iter<'_, String>,
+        word: &str,
+        value: &str,
+    ) -> Result<(), String> {
         if !value.is_empty() {
             return value
                 .bytes()
                 .all(|byte| byte.is_ascii_digit())
-                .then_some(1)
+                .then_some(())
                 .ok_or_else(|| format!("the flag {word} is not allowed"));
         }
-        let next = words
-            .get(index + 1)
-            .ok_or_else(|| "-j needs a value".to_owned())?;
+        let next = iter.next().ok_or_else(|| "-j needs a value".to_owned())?;
         if next.starts_with('-') {
             return Err("-j needs a value".to_owned());
         }
-        Ok(2)
+        Ok(())
     }
 
     fn next_value(
         parsed: &mut Parsed,
-        words: &[String],
-        index: usize,
+        iter: &mut std::slice::Iter<'_, String>,
         word: &str,
-    ) -> Result<usize, String> {
-        let value = words
-            .get(index + 1)
+    ) -> Result<(), String> {
+        let value = iter
+            .next()
             .ok_or_else(|| format!("the flag {word} needs a value"))?;
         if value.starts_with('-') {
             return Err(format!("the flag {word} needs a value"));
@@ -504,12 +508,12 @@ mod rust {
             }
             parsed.package = Some(value.clone());
         }
-        Ok(2)
+        Ok(())
     }
 
-    fn flag_only(word: &str) -> Result<usize, String> {
+    fn flag_only(word: &str) -> Result<(), String> {
         if FLAGS.contains(&word) {
-            return Ok(1);
+            return Ok(());
         }
         if word.starts_with('-') {
             return Err(format!("the flag {word} is not allowed"));
