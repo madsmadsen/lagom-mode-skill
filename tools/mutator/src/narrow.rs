@@ -1404,7 +1404,7 @@ mod typescript {
 
     /// True for a character that can be part of a package or configuration name.
     fn is_name_character(character: char) -> bool {
-        character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '$' | '@' | '/' | '.')
+        character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '$' | '@' | '/')
     }
 
     /// True when the text after a threshold key holds a plain number as its value.
@@ -3097,6 +3097,13 @@ mod tests {
                 "vitest.config.ts",
                 "export default { test: { coverage: { \"lines\": 80 } } };\n",
             ),
+            ("vitest.config.ts", "config.test.coverage.lines = 80;\n"),
+            ("vitest.config.js", "config.test.coverage.functions = 70;\n"),
+            ("vitest.config.ts", "config.test.coverage.branches = 60;\n"),
+            (
+                "vitest.config.ts",
+                "config.test.coverage.statements = 50;\n",
+            ),
             (
                 "vitest.config.ts",
                 "export default { test: { coverage: { thresholds: { perFile: true } } } };\n",
@@ -3148,6 +3155,8 @@ mod tests {
             "export default { test: { coverage: { enabled: true, provider: \"v8\" } } };\n",
             "export default { test: { coverage: { exclude: [\"**/lines.js\"] } } };\n",
             "export default { test: { coverage: { files: [\"lines\"] } } };\n",
+            "const covered = config.test.coverage.lines;\n",
+            "config.test.coverage.lines = \"80\";\n",
             "export default { test: { coverage: { maxLines: 80 } } };\n",
             "export default { test: { coverage: { \"my-functions\": 80 } } };\n",
             "export default { test: { coverage: { lines: \"80\" } } };\n",
