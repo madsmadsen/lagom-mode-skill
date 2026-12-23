@@ -1407,15 +1407,19 @@ mod typescript {
         character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '$' | '@' | '/')
     }
 
-    /// True when the text after a threshold key holds a plain number as its value.
+    /// True when the text after a threshold key holds a number or a named constant.
     fn numeric_value(tail: &str) -> bool {
         let tail = tail.trim_start();
         let tail = tail.trim_start_matches(['"', '\'']).trim_start();
+        let tail = tail.strip_prefix(']').map_or(tail, str::trim_start);
         let Some(tail) = tail.strip_prefix([':', '=']) else {
             return false;
         };
-        tail.trim_start()
-            .starts_with(|character: char| character.is_ascii_digit())
+        tail.trim_start().starts_with(|character: char| {
+            character.is_ascii_digit()
+                || character.is_ascii_alphabetic()
+                || matches!(character, '_' | '$')
+        })
     }
 }
 
@@ -3103,6 +3107,15 @@ mod tests {
             (
                 "vitest.config.ts",
                 "config.test.coverage.statements = 50;\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const minimum = 80;\nexport default { test: { coverage: { enabled: true, lines: minimum } } };\n",
+            ),
+            ("vitest.config.ts", "config.test.coverage['lines'] = 80;\n"),
+            (
+                "vitest.config.ts",
+                "config.test.coverage[\"lines\"] = 80;\n",
             ),
             (
                 "vitest.config.ts",
