@@ -366,7 +366,10 @@ if [ "$2" = "--test" ]; then
 fi
 {ORIGINAL}"#
     ));
-    let fast = format!("echo fast >> '{}'; exit 0", fx.log.display());
+    let fast = format!(
+        "echo fast >> '{}'; grep -q 'a < b' src/foo.rs",
+        fx.log.display()
+    );
     let out = fx.run(&base_args(&["--fast-test-command", &fast]));
     assert_eq!(
         out.code, 0,
@@ -385,6 +388,12 @@ fi
     );
     assert_eq!(fx.count("guess"), 0, "runs: {:?}", fx.log_lines());
     assert!(fx.count("fast") > 0, "runs: {:?}", fx.log_lines());
+    assert_eq!(
+        out.stderr.lines().last(),
+        Some("Matching test killed 0 mutants."),
+        "stderr:\n{}",
+        out.stderr
+    );
 }
 
 // R9, R56: two matching files give no guess, and the line names the reason.
@@ -978,17 +987,17 @@ echo "full $*" >> "$MU47_LOG"
 // R58: the last stderr line gives the number of mutants that the guess killed.
 #[test]
 fn mu_47_shared_last_line_counts_guess_kills() {
-    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    let fx = setup(TWO, &[("tests/foo.rs", TEST)]);
     fx.fake_cargo(&format!(
         r#"if [ "$2" = "--test" ]; then
   echo "running 1 test"
-  if {ORIGINAL}; then
+  if grep -q 'a < b' src/foo.rs; then
     exit 0
   fi
   exit 1
 fi
 echo full >> "$MU47_LOG"
-{ORIGINAL}"#
+{ORIGINAL_TWO}"#
     ));
     let out = fx.run(&base_args(&[]));
     assert_eq!(
@@ -996,6 +1005,7 @@ echo full >> "$MU47_LOG"
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
+    assert_eq!(count_phrase(&out.stdout, "KILLED"), 2, "stdout:\n{}", out.stdout);
     let last = out.stderr.lines().last().unwrap_or("");
     assert_eq!(
         last, "Matching test killed 1 mutants.",
