@@ -1195,7 +1195,6 @@ mod typescript {
         test.parent() == source.parent()
             || test
                 .ancestors()
-                .skip(1)
                 .any(|dir| dir.file_name() == Some(OsStr::new("__tests__")))
     }
 
@@ -3255,11 +3254,13 @@ mod tests {
     fn mu_47_typescript_check_output() {
         for (text, wanted) in [
             ("      Tests  2 passed (2)\n", CheckResult::Ran),
+            (" Tests  1 passed (1)\n", CheckResult::Ran),
             (" Tests  1 failed | 1 passed (2)\n", CheckResult::Ran),
             (" Tests  no tests\n", CheckResult::NoTest),
             (" Tests  2 passed\n", CheckResult::Unreadable),
             (" Tests  x (many)\n", CheckResult::Unreadable),
             ("Tests:       2 passed, 2 total\n", CheckResult::Ran),
+            ("Tests:       1 passed, 1 total\n", CheckResult::Ran),
             ("Tests:       0 total\n", CheckResult::NoTest),
             (
                 "Tests:       1 failed, 1 passed, 2 total\n",
@@ -3273,6 +3274,7 @@ mod tests {
             ),
             ("Tests:       total\n", CheckResult::Unreadable),
             ("ℹ tests 2\n", CheckResult::Ran),
+            ("ℹ tests 1\n", CheckResult::Ran),
             ("# tests 2\n", CheckResult::Ran),
             ("ℹ tests 0\n", CheckResult::NoTest),
             ("ℹ tests many\n", CheckResult::Unreadable),
