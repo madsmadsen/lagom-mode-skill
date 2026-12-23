@@ -1318,3 +1318,12 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Tests: `mu_47_typescript_coverage_threshold` covers dependency names that end in a threshold word, quoted values, and keys such as `maxLines` and `"my-functions"`.
 - PRD: AC-45 case 17 states what the TypeScript and JavaScript unit and real cases check.
 - Not run: a real Vitest, Jest or `node --test` run.
+
+## 2026-12-23: TypeScript threshold values and properties (MU-47, W3 rounds 5 and 6)
+
+- `src/narrow.rs`: `is_name_character` no longer holds `.`, so a dotted property such as `config.test.coverage.lines = 80` matches the whole key `lines` and not the tail of a dotted name (R82). The rule now reads a numeric value after `:` or `=` for a whole key, including a dotted or bracketed property.
+- PRD: AC-45 case 17 names the environment words in place of the old flags text, to match the TypeScript unit cases (R78, R82).
+- `numeric_value` also accepts a named constant (`lines: minimum`) and a bracketed key (`config.test.coverage['lines']`, `config.test.coverage["lines"]`), so a threshold set with a defined value or a subscript still refuses a guess (R82).
+- `declares_key` skips `const`, `let` and `var` declarations, and `numeric_value` rejects `true`, `false`, `undefined`, `null` and a call such as `loadFunctions()`, so ordinary variables and boolean settings are not taken for a coverage threshold (R82).
+- Tests: `mu_47_typescript_coverage_threshold` covers `lines: minimum`, bracketed keys, dotted keys, a declaration whose name ends in `const`, ordinary variable declarations with call or plain values, and boolean, `undefined` and `null` values.
+- Not run: a real Vitest, Jest or `node --test` run.

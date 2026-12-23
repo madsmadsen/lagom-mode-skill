@@ -1388,9 +1388,11 @@ mod typescript {
         ["lines", "functions", "branches", "statements"]
             .iter()
             .any(|key| {
-                lower
-                    .match_indices(key)
-                    .any(|(at, _)| starts_key(lower, at) && numeric_value(&lower[at + key.len()..]))
+                lower.match_indices(key).any(|(at, _)| {
+                    starts_key(lower, at)
+                        && !declares_key(lower, at)
+                        && numeric_value(&lower[at + key.len()..])
+                })
             })
     }
 
@@ -1400,6 +1402,16 @@ mod typescript {
             .chars()
             .next_back()
             .is_some_and(is_name_character)
+    }
+
+    /// True when the key at `at` is a `const`, `let` or `var` variable name.
+    fn declares_key(lower: &str, at: usize) -> bool {
+        let before = lower[..at].trim_end();
+        ["const", "let", "var"].iter().any(|word| {
+            before
+                .strip_suffix(word)
+                .is_some_and(|prefix| !prefix.chars().next_back().is_some_and(is_name_character))
+        })
     }
 
     /// True for a character that can be part of a package or configuration name.
@@ -1415,11 +1427,20 @@ mod typescript {
         let Some(tail) = tail.strip_prefix([':', '=']) else {
             return false;
         };
-        tail.trim_start().starts_with(|character: char| {
-            character.is_ascii_digit()
-                || character.is_ascii_alphabetic()
-                || matches!(character, '_' | '$')
-        })
+        let value = tail.trim_start();
+        if value.starts_with(|character: char| character.is_ascii_digit()) {
+            return true;
+        }
+        let name_len = value
+            .find(|character: char| {
+                !(character.is_ascii_alphanumeric() || matches!(character, '_' | '$'))
+            })
+            .unwrap_or(value.len());
+        let name = &value[..name_len];
+        name.starts_with(|character: char| {
+            character.is_ascii_alphabetic() || matches!(character, '_' | '$')
+        }) && !matches!(name, "true" | "false" | "undefined" | "null")
+            && !value[name_len..].trim_start().starts_with('(')
     }
 }
 
@@ -3112,6 +3133,7 @@ mod tests {
                 "vitest.config.ts",
                 "const minimum = 80;\nexport default { test: { coverage: { enabled: true, lines: minimum } } };\n",
             ),
+            ("vitest.config.ts", "someconst lines = 80;\n"),
             ("vitest.config.ts", "config.test.coverage['lines'] = 80;\n"),
             (
                 "vitest.config.ts",
@@ -3170,6 +3192,13 @@ mod tests {
             "export default { test: { coverage: { files: [\"lines\"] } } };\n",
             "const covered = config.test.coverage.lines;\n",
             "config.test.coverage.lines = \"80\";\n",
+            "const functions = loadFunctions();\n",
+            "const lines = other;\n",
+            "let branches = other;\n",
+            "var statements = other;\n",
+            "const functions = 80;\n",
+            "export default { test: { coverage: { functions: false, lines: true, statements: undefined, branches: null } } };\n",
+            "export default { test: { coverage: { functions: loadFunctions() } } };\n",
             "export default { test: { coverage: { maxLines: 80 } } };\n",
             "export default { test: { coverage: { \"my-functions\": 80 } } };\n",
             "export default { test: { coverage: { lines: \"80\" } } };\n",
