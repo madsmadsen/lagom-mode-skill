@@ -1,0 +1,7 @@
+{
+  "name": "mu47-typescript-node-left-out",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

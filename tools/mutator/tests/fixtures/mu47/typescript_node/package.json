@@ -1,0 +1,7 @@
+{
+  "name": "mu47-typescript-node",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

@@ -20,6 +20,8 @@ pub enum TestCheck {
     Pytest,
     /// unittest: a `Ran N tests` line with N above 0.
     Unittest,
+    /// Vitest, Jest or `node --test`: the test count of the summary is above 0.
+    Summary,
 }
 
 /// What mutator saw in the output of a checked run.
@@ -67,6 +69,7 @@ pub fn narrow(
     match language {
         Language::Rust => rust::narrow(root, cwd, source, command),
         Language::Python => python::narrow(root, cwd, source, command),
+        Language::TypeScript => typescript::narrow(root, cwd, source, command),
         _ => Narrowed::NoMatch,
     }
 }
@@ -77,6 +80,7 @@ pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
         TestCheck::RunningTests => running_tests(output),
         TestCheck::Pytest => pytest_passed(output),
         TestCheck::Unittest => unittest_ran(output),
+        TestCheck::Summary => summary_tests(output),
     }
 }
 
@@ -1083,6 +1087,361 @@ mod python {
         let lower = code.to_ascii_lowercase();
         lower.contains("fail_under") || lower.contains("cov-fail-under")
     }
+}
+
+/// The TypeScript and JavaScript rules of MU-47.
+mod typescript {
+    use super::*;
+    use serde_json::Value;
+
+    /// The script extensions that a matching test of Vitest or Jest can have.
+    const EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+
+    /// The extensions that the default patterns of `node --test` find.
+    const NODE_EXTENSIONS: [&str; 3] = ["js", "mjs", "cjs"];
+
+    /// The runner configuration files that can set a coverage threshold.
+    const CONFIGS: [&str; 14] = [
+        "vitest.config.ts",
+        "vitest.config.mts",
+        "vitest.config.cts",
+        "vitest.config.js",
+        "vitest.config.mjs",
+        "vitest.config.cjs",
+        "vite.config.ts",
+        "vite.config.js",
+        "jest.config.js",
+        "jest.config.ts",
+        "jest.config.mjs",
+        "jest.config.cjs",
+        "jest.config.json",
+        "package.json",
+    ];
+
+    /// The test runner that `npm test` uses.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Runner {
+        Vitest,
+        Jest,
+        Node,
+    }
+
+    pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
+        let root = absolute(root);
+        let cwd = absolute(cwd);
+        let source = absolute(source);
+        match guess_for(&root, &cwd, &source, command) {
+            Ok(Some(guess)) => Narrowed::Guess(guess),
+            Ok(None) => Narrowed::NoMatch,
+            Err(reason) => Narrowed::Refused(reason),
+        }
+    }
+
+    fn guess_for(
+        root: &Path,
+        cwd: &Path,
+        source: &Path,
+        command: &Command,
+    ) -> Result<Option<Guess>, String> {
+        let Some(stem) = source.file_stem().and_then(OsStr::to_str) else {
+            return Ok(None);
+        };
+        let all = find_matching_tests(cwd, source, stem);
+        if all.is_empty() {
+            return Ok(None);
+        }
+        let words = parse_command(command)?;
+        let runner = runner_of(&package_script(cwd)?)?;
+        let test = pick_test(all, runner, stem)?;
+        if threshold_in_ancestors(root, cwd, &CONFIGS) {
+            return Err("the configuration sets a coverage threshold".to_owned());
+        }
+        let relative = test
+            .strip_prefix(cwd)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| "the matching test path cannot be used".to_owned())?;
+        let argument = test_argument(runner, relative)?;
+        Ok(Some(Guess {
+            command: guessed_command(command, words, &argument),
+            check: TestCheck::Summary,
+            test_path: PathBuf::from(relative),
+        }))
+    }
+
+    /// The matching test files of the source stem beside the source or in a `__tests__` folder.
+    fn find_matching_tests(cwd: &Path, source: &Path, stem: &str) -> Vec<PathBuf> {
+        matching_files(cwd, |path| {
+            is_matching_name(path, stem) && in_test_place(source, path)
+        })
+    }
+
+    /// True for `<stem>.test.<ext>` or `<stem>.spec.<ext>` with a script extension.
+    fn is_matching_name(path: &Path, stem: &str) -> bool {
+        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+            return false;
+        };
+        let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else {
+            return false;
+        };
+        let Some((kind, ext)) = rest.split_once('.') else {
+            return false;
+        };
+        (kind == "test" || kind == "spec") && EXTENSIONS.contains(&ext)
+    }
+
+    /// True when the test is beside the source or below a folder named `__tests__`.
+    fn in_test_place(source: &Path, test: &Path) -> bool {
+        test.parent() == source.parent()
+            || test
+                .ancestors()
+                .skip(1)
+                .any(|dir| dir.file_name() == Some(OsStr::new("__tests__")))
+    }
+
+    /// True for the `foo.test.js`, `foo.test.mjs` or `foo.test.cjs` name of `node --test`.
+    fn node_name(path: &Path, stem: &str) -> bool {
+        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+            return false;
+        };
+        let Some(rest) = name
+            .strip_prefix(stem)
+            .and_then(|rest| rest.strip_prefix(".test."))
+        else {
+            return false;
+        };
+        NODE_EXTENSIONS.contains(&rest)
+    }
+
+    /// The one matching test, or the reason that no runner runs it or more than one exists.
+    fn pick_test(all: Vec<PathBuf>, runner: Runner, stem: &str) -> Result<PathBuf, String> {
+        let found: Vec<PathBuf> = match runner {
+            Runner::Node => all
+                .into_iter()
+                .filter(|path| node_name(path, stem))
+                .collect(),
+            _ => all,
+        };
+        match found.as_slice() {
+            [one] => Ok(one.clone()),
+            [] => Err("node --test does not run the matching test".to_owned()),
+            many => Err(format!("{} matching test files", many.len())),
+        }
+    }
+
+    /// Parses the full command: optional `NAME=value` words and `npm test`.
+    fn parse_command(command: &Command) -> Result<Vec<String>, String> {
+        let words = match command {
+            Command::Argv(parts) => parts.clone(),
+            Command::Shell(text) => {
+                rust::shell_problem(text)?;
+                text.split_ascii_whitespace().map(str::to_owned).collect()
+            }
+        };
+        let env = words
+            .iter()
+            .take_while(|word| rust::env_name(word).is_some())
+            .count();
+        let rest = &words[env..];
+        if rest.first().map(String::as_str) != Some("npm")
+            || rest.get(1).map(String::as_str) != Some("test")
+        {
+            return Err("the test command is not npm test".to_owned());
+        }
+        match rest.get(2) {
+            None => Ok(words),
+            Some(extra) => Err(extra_problem(extra)),
+        }
+    }
+
+    fn extra_problem(word: &str) -> String {
+        if word == "--" {
+            "`--` is not allowed".to_owned()
+        } else if word.starts_with('-') {
+            format!("the flag {word} is not allowed")
+        } else {
+            format!("the test filter {word} is not allowed")
+        }
+    }
+
+    /// The `test` script of the `package.json` in the folder of the test command.
+    fn package_script(cwd: &Path) -> Result<String, String> {
+        let text = fs::read_to_string(cwd.join("package.json"))
+            .map_err(|_| "the folder of the test command has no package.json".to_owned())?;
+        let value: Value =
+            serde_json::from_str(&text).map_err(|_| "package.json is not valid JSON".to_owned())?;
+        value
+            .get("scripts")
+            .and_then(|scripts| scripts.get("test"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| "package.json has no test script".to_owned())
+    }
+
+    fn runner_of(script: &str) -> Result<Runner, String> {
+        match script {
+            "vitest run" | "vitest --run" => Ok(Runner::Vitest),
+            "jest" => Ok(Runner::Jest),
+            "node --test" => Ok(Runner::Node),
+            _ => Err(
+                "the test script is not vitest run, vitest --run, jest or node --test".to_owned(),
+            ),
+        }
+    }
+
+    /// The path argument for the guessed command, regex-escaped for Jest.
+    fn test_argument(runner: Runner, relative: &str) -> Result<String, String> {
+        if !safe_path(relative) {
+            return Err("the matching test path is not safe in a command".to_owned());
+        }
+        Ok(match runner {
+            Runner::Jest => regex_escaped(relative),
+            _ => relative.to_owned(),
+        })
+    }
+
+    /// True for a relative path of graphic ASCII that a shell word can hold.
+    fn safe_path(path: &str) -> bool {
+        !path.starts_with('-')
+            && path
+                .bytes()
+                .all(|byte| byte.is_ascii_graphic() && byte != b'\'' && byte != b'\\')
+    }
+
+    fn regex_escaped(path: &str) -> String {
+        let mut escaped = String::with_capacity(path.len());
+        for character in path.chars() {
+            if "\\.^$*+?()[]{}|".contains(character) {
+                escaped.push('\\');
+            }
+            escaped.push(character);
+        }
+        escaped
+    }
+
+    /// The full command with `-- <argument>` at its end.
+    fn guessed_command(command: &Command, mut words: Vec<String>, argument: &str) -> Command {
+        match command {
+            Command::Argv(_) => {
+                words.extend(["--".to_owned(), argument.to_owned()]);
+                Command::Argv(words)
+            }
+            Command::Shell(_) => {
+                words.push("--".to_owned());
+                words.push(shell_argument(argument));
+                Command::Shell(words.join(" "))
+            }
+        }
+    }
+
+    /// The argument as one shell word.
+    fn shell_argument(argument: &str) -> String {
+        if argument.chars().all(is_unquoted) {
+            argument.to_owned()
+        } else {
+            format!("'{argument}'")
+        }
+    }
+
+    fn is_unquoted(character: char) -> bool {
+        character.is_ascii_alphanumeric() || "_@%+=:,./-".contains(character)
+    }
+
+    /// True when a runner config at `cwd` up to `root` sets a coverage threshold.
+    fn threshold_in_ancestors(root: &Path, cwd: &Path, names: &[&str]) -> bool {
+        let mut current = Some(cwd);
+        while let Some(dir) = current.take() {
+            if !dir.starts_with(root) {
+                break;
+            }
+            if names.iter().any(|name| mentions_threshold(&dir.join(name))) {
+                return true;
+            }
+            current = dir.parent();
+        }
+        false
+    }
+
+    fn mentions_threshold(path: &Path) -> bool {
+        let Ok(text) = fs::read_to_string(path) else {
+            return false;
+        };
+        text.lines().any(marked_threshold)
+    }
+
+    fn marked_threshold(line: &str) -> bool {
+        let code = line.trim();
+        let comment = code.starts_with('#')
+            || code.starts_with("//")
+            || code.starts_with('*')
+            || code.starts_with("/*");
+        !comment && {
+            let lower = code.to_ascii_lowercase();
+            lower.contains("coveragethreshold") || lower.contains("thresholds")
+        }
+    }
+}
+
+/// Reads the test count from the summary line of Vitest, Jest or `node --test`.
+fn summary_tests(output: &str) -> CheckResult {
+    let mut ran = false;
+    let mut unreadable = false;
+    for line in output.lines() {
+        match count_line(line.trim()) {
+            Some(Ok(count)) if count > 0 => ran = true,
+            Some(Ok(_)) => {}
+            Some(Err(())) => unreadable = true,
+            None => {}
+        }
+    }
+    check_result(ran, unreadable)
+}
+
+fn count_line(line: &str) -> Option<Result<usize, ()>> {
+    if let Some(rest) = line.strip_prefix("Tests:") {
+        return Some(jest_total(rest));
+    }
+    if let Some(rest) = line.strip_prefix("Tests ") {
+        return Some(vitest_total(rest));
+    }
+    node_rest(line).map(node_total)
+}
+
+fn node_rest(line: &str) -> Option<&str> {
+    let rest = line
+        .strip_prefix("ℹ ")
+        .or_else(|| line.strip_prefix("# "))?;
+    rest.strip_prefix("tests ")
+}
+
+fn jest_total(rest: &str) -> Result<usize, ()> {
+    let tokens: Vec<&str> = rest.split_whitespace().collect();
+    let index = tokens
+        .iter()
+        .position(|token| *token == "total")
+        .ok_or(())?;
+    let word = index
+        .checked_sub(1)
+        .and_then(|before| tokens.get(before))
+        .ok_or(())?;
+    word.parse::<usize>().map_err(|_| ())
+}
+
+fn vitest_total(rest: &str) -> Result<usize, ()> {
+    if rest.contains("no tests") {
+        return Ok(0);
+    }
+    let last = rest.split_whitespace().last().ok_or(())?;
+    last.strip_prefix('(')
+        .and_then(|value| value.strip_suffix(')'))
+        .ok_or(())?
+        .parse::<usize>()
+        .map_err(|_| ())
+}
+
+fn node_total(rest: &str) -> Result<usize, ()> {
+    let word = rest.split_whitespace().next().ok_or(())?;
+    word.parse::<usize>().map_err(|_| ())
 }
 
 #[cfg(test)]
@@ -2434,5 +2793,505 @@ mod tests {
         ] {
             assert_eq!(check_output(TestCheck::Unittest, text), wanted, "{text:?}");
         }
+    }
+
+    struct TsSample {
+        root: tempfile::TempDir,
+        source: PathBuf,
+    }
+
+    fn ts_project(package_json: &str, source_rel: &str, tests: &[&str]) -> TsSample {
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "package.json", package_json);
+        write(root.path(), source_rel, "export const source = 1;\n");
+        for test in tests {
+            write(root.path(), test, "export {};\n");
+        }
+        let source = root.path().join(source_rel);
+        TsSample { root, source }
+    }
+
+    fn ts_fixture(script: &str, source_rel: &str, tests: &[&str]) -> TsSample {
+        ts_project(
+            &format!("{{\"scripts\":{{\"test\":\"{script}\"}}}}"),
+            source_rel,
+            tests,
+        )
+    }
+
+    fn ts_narrow(sample: &TsSample, command: &Command) -> Narrowed {
+        narrow(
+            sample.root.path(),
+            sample.root.path(),
+            &sample.source,
+            Language::TypeScript,
+            command,
+        )
+    }
+
+    fn ts_guess(sample: &TsSample, command: &Command) -> Guess {
+        match ts_narrow(sample, command) {
+            Narrowed::Guess(guess) => guess,
+            other => panic!("expected a guess, got {other:?}"),
+        }
+    }
+
+    fn ts_refused(sample: &TsSample, command: &Command) -> String {
+        match ts_narrow(sample, command) {
+            Narrowed::Refused(reason) => reason,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    // R78, R79: both Vitest scripts find foo.test.* or foo.spec.* beside the source or in
+    // __tests__, keep the environment words, and guess `npm test -- <path>`.
+    #[test]
+    fn mu_47_typescript_vitest_command() {
+        for script in ["vitest run", "vitest --run"] {
+            let sample = ts_fixture(script, "pkg/foo.ts", &["pkg/foo.test.ts"]);
+            let found = ts_guess(&sample, &argv(&["npm", "test"]));
+            assert_eq!(
+                found.command,
+                argv(&["npm", "test", "--", "pkg/foo.test.ts"])
+            );
+            assert_eq!(found.check, TestCheck::Summary);
+            assert_eq!(found.test_path, PathBuf::from("pkg/foo.test.ts"));
+            let found = ts_guess(&sample, &Command::Shell("DEV=1 npm test".to_owned()));
+            assert_eq!(
+                found.command,
+                Command::Shell("DEV=1 npm test -- pkg/foo.test.ts".to_owned())
+            );
+        }
+        let spec = ts_fixture("vitest run", "src/foo.ts", &["src/foo.spec.ts"]);
+        let found = ts_guess(&spec, &argv(&["npm", "test"]));
+        assert_eq!(
+            found.command,
+            argv(&["npm", "test", "--", "src/foo.spec.ts"])
+        );
+        let nested = ts_fixture("vitest run", "src/bar.ts", &["src/__tests__/bar.test.ts"]);
+        let found = ts_guess(&nested, &argv(&["npm", "test"]));
+        assert_eq!(
+            found.command,
+            argv(&["npm", "test", "--", "src/__tests__/bar.test.ts"])
+        );
+        assert_eq!(found.test_path, PathBuf::from("src/__tests__/bar.test.ts"));
+    }
+
+    // R78, R80: Jest guesses `npm test -- <path>` with each regex character of the path
+    // escaped, and shell words protect the escapes.
+    #[test]
+    fn mu_47_typescript_jest_command() {
+        let sample = ts_fixture("jest", "pkg/foo.js", &["pkg/foo.test.js"]);
+        let found = ts_guess(&sample, &argv(&["npm", "test"]));
+        assert_eq!(
+            found.command,
+            argv(&["npm", "test", "--", "pkg/foo\\.test\\.js"])
+        );
+        assert_eq!(found.check, TestCheck::Summary);
+        assert_eq!(found.test_path, PathBuf::from("pkg/foo.test.js"));
+        let found = ts_guess(&sample, &Command::Shell("npm test".to_owned()));
+        assert_eq!(
+            found.command,
+            Command::Shell("npm test -- 'pkg/foo\\.test\\.js'".to_owned())
+        );
+        let special = ts_fixture("jest", "pkg/a+b[c].js", &["pkg/a+b[c].test.js"]);
+        let found = ts_guess(&special, &argv(&["npm", "test"]));
+        assert_eq!(
+            found.command,
+            argv(&["npm", "test", "--", "pkg/a\\+b\\[c\\]\\.test\\.js"])
+        );
+        let found = ts_guess(&special, &Command::Shell("npm test".to_owned()));
+        assert_eq!(
+            found.command,
+            Command::Shell("npm test -- 'pkg/a\\+b\\[c\\]\\.test\\.js'".to_owned())
+        );
+    }
+
+    // R78, R81: `node --test` finds foo.test.js, foo.test.mjs and foo.test.cjs only.
+    #[test]
+    fn mu_47_typescript_node_command() {
+        for ext in ["js", "mjs", "cjs"] {
+            let test = format!("pkg/foo.test.{ext}");
+            let sample = ts_fixture("node --test", "pkg/foo.js", &[&test]);
+            let found = ts_guess(&sample, &argv(&["npm", "test"]));
+            assert_eq!(found.command, argv(&["npm", "test", "--", &test]));
+            assert_eq!(found.check, TestCheck::Summary);
+            assert_eq!(found.test_path, PathBuf::from(&test));
+        }
+        let sample = ts_fixture("node --test", "pkg/foo.js", &["pkg/foo.test.js"]);
+        let found = ts_guess(
+            &sample,
+            &Command::Shell("NODE_ENV=test npm test".to_owned()),
+        );
+        assert_eq!(
+            found.command,
+            Command::Shell("NODE_ENV=test npm test -- pkg/foo.test.js".to_owned())
+        );
+    }
+
+    // R78: a script that is not exactly one of the four accepted strings makes no guess, and
+    // a missing or broken package.json gives its own reason.
+    #[test]
+    fn mu_47_typescript_another_script() {
+        for script in [
+            "mocha",
+            "vitest",
+            "vitest run --coverage",
+            "jest --watch",
+            "node --test pkg/foo.test.ts",
+            "echo hi",
+        ] {
+            let sample = ts_fixture(script, "pkg/foo.ts", &["pkg/foo.test.ts"]);
+            assert_eq!(
+                ts_refused(&sample, &argv(&["npm", "test"])),
+                "the test script is not vitest run, vitest --run, jest or node --test",
+                "{script}"
+            );
+        }
+        for package in ["{\"scripts\":{}}", "{}", "{\"scripts\":{\"test\":1}}"] {
+            let sample = ts_project(package, "pkg/foo.ts", &["pkg/foo.test.ts"]);
+            assert_eq!(
+                ts_refused(&sample, &argv(&["npm", "test"])),
+                "package.json has no test script",
+                "{package}"
+            );
+        }
+        let broken = ts_project("not json", "pkg/foo.ts", &["pkg/foo.test.ts"]);
+        assert_eq!(
+            ts_refused(&broken, &argv(&["npm", "test"])),
+            "package.json is not valid JSON"
+        );
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "pkg/foo.ts", "export const source = 1;\n");
+        write(root.path(), "pkg/foo.test.ts", "export {};\n");
+        let source = root.path().join("pkg/foo.ts");
+        assert_eq!(
+            narrow(
+                root.path(),
+                root.path(),
+                &source,
+                Language::TypeScript,
+                &argv(&["npm", "test"])
+            ),
+            Narrowed::Refused("the folder of the test command has no package.json".to_owned())
+        );
+    }
+
+    // R82: a coverage threshold in a runner config or package.json refuses a guess, and a
+    // config without a threshold, also above the project root, keeps it.
+    #[test]
+    fn mu_47_typescript_coverage_threshold() {
+        for (path, text) in [
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vite.config.js",
+                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "jest.config.js",
+                "module.exports = { coverageThreshold: { global: { lines: 80 } } };\n",
+            ),
+            (
+                "jest.config.json",
+                "{\"coverageThreshold\":{\"global\":{\"lines\":80}}}\n",
+            ),
+        ] {
+            let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
+            write(sample.root.path(), path, text);
+            assert_eq!(
+                ts_refused(&sample, &argv(&["npm", "test"])),
+                "the configuration sets a coverage threshold",
+                "{path}"
+            );
+        }
+        let sample = ts_fixture("node --test", "pkg/foo.js", &["pkg/foo.test.js"]);
+        write(
+            sample.root.path(),
+            "package.json",
+            "{\"scripts\":{\"test\":\"node --test\"},\"coverageThreshold\":{\"global\":{\"lines\":80}}}\n",
+        );
+        assert_eq!(
+            ts_refused(&sample, &argv(&["npm", "test"])),
+            "the configuration sets a coverage threshold"
+        );
+        for text in [
+            "export default { test: {} };\n",
+            "// thresholds: { lines: 80 }\n/* coverageThreshold */\n * thresholds\nexport default {};\n",
+            "# thresholds\n",
+        ] {
+            let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
+            write(sample.root.path(), "vitest.config.ts", text);
+            assert!(
+                matches!(
+                    ts_narrow(&sample, &argv(&["npm", "test"])),
+                    Narrowed::Guess(_)
+                ),
+                "{text}"
+            );
+        }
+        let outer = tempdir().expect("tempdir");
+        write(
+            outer.path(),
+            "vitest.config.ts",
+            "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+        );
+        let root = outer.path().join("root");
+        write(
+            &root,
+            "package.json",
+            "{\"scripts\":{\"test\":\"vitest run\"}}",
+        );
+        write(&root, "pkg/foo.ts", "export const source = 1;\n");
+        write(&root, "pkg/foo.test.ts", "export {};\n");
+        let source = root.join("pkg/foo.ts");
+        let found = narrow(
+            &root,
+            &root,
+            &source,
+            Language::TypeScript,
+            &argv(&["npm", "test"]),
+        );
+        assert!(matches!(found, Narrowed::Guess(_)), "{found:?}");
+    }
+
+    // R81: a `.spec.` name, or a TypeScript extension, gives no guess with `node --test`,
+    // and a `.test.js` beside it still gives one.
+    #[test]
+    fn mu_47_typescript_node_spec_name() {
+        for (source, test) in [
+            ("pkg/foo.ts", "pkg/foo.spec.ts"),
+            ("pkg/foo.ts", "pkg/foo.test.ts"),
+            ("pkg/foo.js", "pkg/foo.spec.js"),
+        ] {
+            let sample = ts_fixture("node --test", source, &[test]);
+            assert_eq!(
+                ts_refused(&sample, &argv(&["npm", "test"])),
+                "node --test does not run the matching test",
+                "{test}"
+            );
+        }
+        let sample = ts_fixture(
+            "node --test",
+            "pkg/foo.js",
+            &["pkg/foo.spec.js", "pkg/foo.test.js"],
+        );
+        let found = ts_guess(&sample, &argv(&["npm", "test"]));
+        assert_eq!(
+            found.command,
+            argv(&["npm", "test", "--", "pkg/foo.test.js"])
+        );
+    }
+
+    // R78: refused command forms, extra words, two matching files, unsafe paths and no
+    // matching file all give no guess; NAME=value words stay.
+    #[test]
+    fn mu_47_typescript_refused_form() {
+        let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
+        for text in [
+            "npm test && true",
+            "npm test | cat",
+            "npm test > out",
+            "npm test 'x'",
+            "npm test \"x\"",
+        ] {
+            let reason = ts_refused(&sample, &Command::Shell(text.to_owned()));
+            assert!(
+                reason == "a quote is not allowed" || reason == "a shell operator is not allowed",
+                "{text}: {reason}"
+            );
+        }
+        for command in [
+            argv(&["yarn", "test"]),
+            argv(&["npm", "run", "test"]),
+            argv(&["npm"]),
+            argv(&[]),
+            argv(&["cargo", "test"]),
+            Command::Shell("pnpm test".to_owned()),
+        ] {
+            assert_eq!(
+                ts_refused(&sample, &command),
+                "the test command is not npm test",
+                "{command:?}"
+            );
+        }
+        for (extra, reason) in [
+            ("--", "`--` is not allowed"),
+            ("-w", "the flag -w is not allowed"),
+            (
+                "pkg/foo.test.ts",
+                "the test filter pkg/foo.test.ts is not allowed",
+            ),
+        ] {
+            let command = argv(&["npm", "test", extra]);
+            assert_eq!(ts_refused(&sample, &command), reason, "{extra}");
+        }
+        assert_eq!(
+            ts_refused(
+                &sample,
+                &Command::Shell("npm test pkg/foo.test.ts".to_owned())
+            ),
+            "the test filter pkg/foo.test.ts is not allowed"
+        );
+        let found = ts_guess(&sample, &argv(&["NODE_ENV=test", "npm", "test"]));
+        assert_eq!(
+            found.command,
+            argv(&["NODE_ENV=test", "npm", "test", "--", "pkg/foo.test.ts"])
+        );
+        let ignored = ts_fixture(
+            "vitest run",
+            "pkg/foo.ts",
+            &[
+                "pkg/foo.test.ts",
+                "pkg/foo.testing.ts",
+                "pkg/bar.test.ts",
+                "pkg/foo.test",
+                "pkg/foo.spec.json",
+            ],
+        );
+        let found = ts_guess(&ignored, &argv(&["npm", "test"]));
+        assert_eq!(
+            found.command,
+            argv(&["npm", "test", "--", "pkg/foo.test.ts"])
+        );
+        let empty = ts_fixture("vitest run", "pkg/foo.ts", &[]);
+        assert_eq!(
+            ts_narrow(&empty, &argv(&["npm", "test"])),
+            Narrowed::NoMatch
+        );
+        let many = ts_fixture(
+            "vitest run",
+            "pkg/foo.ts",
+            &["pkg/foo.test.ts", "pkg/foo.spec.ts"],
+        );
+        assert_eq!(
+            ts_refused(&many, &argv(&["npm", "test"])),
+            "2 matching test files"
+        );
+        for (source, test) in [
+            ("pkg/my dir/foo.ts", "pkg/my dir/foo.test.ts"),
+            ("-foo.ts", "-foo.test.ts"),
+            ("pkg/a'b.ts", "pkg/a'b.test.ts"),
+            ("pkg/a\\b.ts", "pkg/a\\b.test.ts"),
+        ] {
+            let sample = ts_fixture("vitest run", source, &[test]);
+            assert_eq!(
+                ts_refused(&sample, &argv(&["npm", "test"])),
+                "the matching test path is not safe in a command",
+                "{test}"
+            );
+        }
+        let parens = ts_fixture("vitest run", "pkg/a(b).ts", &["pkg/a(b).test.ts"]);
+        let found = ts_guess(&parens, &Command::Shell("npm test".to_owned()));
+        assert_eq!(
+            found.command,
+            Command::Shell("npm test -- 'pkg/a(b).test.ts'".to_owned())
+        );
+    }
+
+    // R79: a test in a subfolder is relative to the command folder, skipped folders and a
+    // `tests` folder that is not `__tests__` give no guess.
+    #[test]
+    fn mu_47_typescript_subfolder() {
+        let sample = ts_fixture("vitest run", "pkg/sub/foo.ts", &["pkg/sub/foo.test.ts"]);
+        let found = ts_guess(&sample, &argv(&["npm", "test"]));
+        assert_eq!(
+            found.command,
+            argv(&["npm", "test", "--", "pkg/sub/foo.test.ts"])
+        );
+        assert_eq!(found.test_path, PathBuf::from("pkg/sub/foo.test.ts"));
+        let root = tempdir().expect("tempdir");
+        write(
+            root.path(),
+            "pkg/sub/package.json",
+            "{\"scripts\":{\"test\":\"vitest run\"}}",
+        );
+        write(root.path(), "pkg/sub/foo.ts", "export const source = 1;\n");
+        write(root.path(), "pkg/sub/foo.test.ts", "export {};\n");
+        let cwd = root.path().join("pkg/sub");
+        let source = cwd.join("foo.ts");
+        let found = match narrow(
+            root.path(),
+            &cwd,
+            &source,
+            Language::TypeScript,
+            &argv(&["npm", "test"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(found.command, argv(&["npm", "test", "--", "foo.test.ts"]));
+        assert_eq!(found.test_path, PathBuf::from("foo.test.ts"));
+        for folder in [
+            ".hidden",
+            "node_modules",
+            "venv",
+            "env",
+            "target",
+            "dist",
+            "build",
+            "out",
+            "coverage",
+            "tests",
+        ] {
+            let sample = ts_fixture(
+                "vitest run",
+                "pkg/foo.ts",
+                &[&format!("{folder}/foo.test.ts")],
+            );
+            assert_eq!(
+                ts_narrow(&sample, &argv(&["npm", "test"])),
+                Narrowed::NoMatch,
+                "{folder}"
+            );
+        }
+    }
+
+    // R83: the Vitest, Jest and node --test summaries show a test count above 0, and an
+    // unreadable summary fails unless another line shows a test.
+    #[test]
+    fn mu_47_typescript_check_output() {
+        for (text, wanted) in [
+            ("      Tests  2 passed (2)\n", CheckResult::Ran),
+            (" Tests  1 failed | 1 passed (2)\n", CheckResult::Ran),
+            (" Tests  no tests\n", CheckResult::NoTest),
+            (" Tests  2 passed\n", CheckResult::Unreadable),
+            (" Tests  x (many)\n", CheckResult::Unreadable),
+            ("Tests:       2 passed, 2 total\n", CheckResult::Ran),
+            ("Tests:       0 total\n", CheckResult::NoTest),
+            (
+                "Tests:       1 failed, 1 passed, 2 total\n",
+                CheckResult::Ran,
+            ),
+            ("Tests:       0 passed, 0 total\n", CheckResult::NoTest),
+            ("Tests:       2 passed\n", CheckResult::Unreadable),
+            (
+                "Tests:       many passed, many total\n",
+                CheckResult::Unreadable,
+            ),
+            ("Tests:       total\n", CheckResult::Unreadable),
+            ("ℹ tests 2\n", CheckResult::Ran),
+            ("# tests 2\n", CheckResult::Ran),
+            ("ℹ tests 0\n", CheckResult::NoTest),
+            ("ℹ tests many\n", CheckResult::Unreadable),
+            ("ℹ pass 2\n", CheckResult::NoTest),
+            ("nothing\n", CheckResult::NoTest),
+            (
+                "Tests: 2 passed, 2 total\nTests: many total\n",
+                CheckResult::Ran,
+            ),
+            ("Tests: 0 total\nℹ tests 2\n", CheckResult::Ran),
+            (
+                "Tests: 0 total\nTests: many total\n",
+                CheckResult::Unreadable,
+            ),
+        ] {
+            assert_eq!(check_output(TestCheck::Summary, text), wanted, "{text:?}");
+        }
+        assert_eq!(super::node_total(""), Err(()));
+        assert_eq!(super::vitest_total(""), Err(()));
+        assert_eq!(super::jest_total(""), Err(()));
     }
 }

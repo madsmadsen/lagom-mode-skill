@@ -1,0 +1,10 @@
+{
+  "name": "mu47-typescript-jest-left-out",
+  "private": true,
+  "scripts": {
+    "test": "jest tests/other.test.js"
+  },
+  "devDependencies": {
+    "jest": "^30.5.2"
+  }
+}

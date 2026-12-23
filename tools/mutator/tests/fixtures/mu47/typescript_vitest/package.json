@@ -1,0 +1,10 @@
+{
+  "name": "mu47-typescript-vitest",
+  "private": true,
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}

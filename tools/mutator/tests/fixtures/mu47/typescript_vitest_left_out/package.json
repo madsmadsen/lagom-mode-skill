@@ -1,0 +1,10 @@
+{
+  "name": "mu47-typescript-vitest-left-out",
+  "private": true,
+  "scripts": {
+    "test": "vitest run tests/other.test.ts"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
+  }
+}
