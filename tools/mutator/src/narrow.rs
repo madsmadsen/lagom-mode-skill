@@ -1388,73 +1388,128 @@ mod typescript {
         matches!(character, '"' | '\'' | '`')
     }
 
+    #[derive(Clone, Copy)]
+    enum Scan {
+        Code,
+        Line,
+        Block { star: bool },
+        String { quote: char, escape: bool },
+    }
+
     /// Removes line, block and leading-star comments and keeps strings and newlines.
     fn strip_comments(text: &str) -> String {
-        let chars: Vec<char> = text.chars().collect();
+        let mut chars = text.chars().peekable();
         let mut out = String::with_capacity(text.len());
-        let mut i = 0;
-        while i < chars.len() {
-            let c = chars[i];
-            if is_quote(c) {
-                let end = skip_string(&chars, i);
-                out.extend(&chars[i..end]);
-                i = end;
-            } else if let Some(end) = line_comment_end(&chars, i, &out) {
-                i = end;
-            } else if let Some((end, newlines)) = block_comment_end(&chars, i) {
-                out.push(' ');
-                out.extend(std::iter::repeat_n('\n', newlines));
-                i = end;
-            } else {
-                out.push(c);
-                i += 1;
-            }
+        let mut state = Scan::Code;
+        let mut line_start = true;
+        while let Some(c) = chars.next() {
+            state = scan_step(&mut chars, c, state, &mut out, &mut line_start);
         }
         out
     }
 
-    fn line_start(out: &str) -> bool {
-        out.rsplit('\n')
-            .next()
-            .is_none_or(|line| line.trim().is_empty())
+    fn scan_step(
+        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+        c: char,
+        state: Scan,
+        out: &mut String,
+        line_start: &mut bool,
+    ) -> Scan {
+        match state {
+            Scan::Code => scan_code(chars, c, out, line_start),
+            Scan::Line => scan_line(c, out, line_start),
+            Scan::Block { star } => scan_block(c, star),
+            Scan::String { quote, escape } => scan_string(c, quote, escape, out),
+        }
     }
 
-    fn line_comment_end(chars: &[char], i: usize, out: &str) -> Option<usize> {
-        let c = chars[i];
-        if c == '/' && chars.get(i + 1) == Some(&'/') {
-            return Some(skip_line(chars, i));
+    fn scan_code(
+        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+        c: char,
+        out: &mut String,
+        line_start: &mut bool,
+    ) -> Scan {
+        if c == '/' {
+            return scan_slash(chars, out, line_start);
         }
-        if line_start(out) && (c == '#' || c == '*') {
-            return Some(skip_line(chars, i));
+        if *line_start && (c == '#' || c == '*') {
+            return Scan::Line;
         }
-        None
+        if is_quote(c) {
+            out.push(c);
+            *line_start = false;
+            return Scan::String {
+                quote: c,
+                escape: false,
+            };
+        }
+        out.push(c);
+        *line_start = c == '\n' || (*line_start && c.is_whitespace());
+        Scan::Code
     }
 
-    fn skip_line(chars: &[char], start: usize) -> usize {
-        let mut i = start;
-        while i < chars.len() && chars[i] != '\n' {
-            i += 1;
-        }
-        i
-    }
-
-    /// The end of a block comment at `start` and the number of newlines inside it.
-    fn block_comment_end(chars: &[char], start: usize) -> Option<(usize, usize)> {
-        if chars[start] != '/' || chars.get(start + 1) != Some(&'*') {
-            return None;
-        }
-        let mut i = start + 2;
-        let mut newlines = 0;
-        while i < chars.len() {
-            if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
-                return Some((i + 2, newlines));
+    fn scan_slash(
+        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+        out: &mut String,
+        line_start: &mut bool,
+    ) -> Scan {
+        match chars.peek() {
+            Some(&'/') => {
+                chars.next();
+                Scan::Line
             }
-            if chars[i] == '\n' {
-                newlines += 1;
+            Some(&'*') => {
+                chars.next();
+                out.push(' ');
+                Scan::Block { star: false }
             }
-            i += 1;
+            _ => {
+                out.push('/');
+                *line_start = false;
+                Scan::Code
+            }
         }
-        Some((chars.len(), newlines))
+    }
+
+    fn scan_line(c: char, out: &mut String, line_start: &mut bool) -> Scan {
+        if c == '\n' {
+            out.push('\n');
+            *line_start = true;
+            Scan::Code
+        } else {
+            Scan::Line
+        }
+    }
+
+    fn scan_block(c: char, star: bool) -> Scan {
+        if star && c == '/' {
+            Scan::Code
+        } else {
+            Scan::Block { star: c == '*' }
+        }
+    }
+
+    fn scan_string(c: char, quote: char, escape: bool, out: &mut String) -> Scan {
+        out.push(c);
+        if escape {
+            return Scan::String {
+                quote,
+                escape: false,
+            };
+        }
+        if c == '\\' {
+            return Scan::String {
+                quote,
+                escape: true,
+            };
+        }
+        if c == quote {
+            return Scan::Code;
+        }
+        Scan::String {
+            quote,
+            escape: false,
+        }
     }
 
     fn skip_string(chars: &[char], start: usize) -> usize {
@@ -1474,11 +1529,11 @@ mod typescript {
     }
 
     fn is_ident_start(character: char) -> bool {
-        character.is_ascii_alphabetic() || character == '_' || character == '$'
+        character.is_ascii_alphabetic() || matches!(character, '_' | '$')
     }
 
     fn is_ident_char(character: char) -> bool {
-        character.is_ascii_alphanumeric() || character == '_' || character == '$'
+        character.is_ascii_alphanumeric() || matches!(character, '_' | '$')
     }
 
     fn ident_end(chars: &[char], mut i: usize) -> usize {
@@ -1551,9 +1606,8 @@ mod typescript {
         let c = *chars.get(i)?;
         if is_quote(c) {
             let end = skip_string(chars, i);
-            let closed = end > i + 1 && chars.get(end - 1) == Some(&c);
             let inside: String = chars.get(i + 1..end - 1)?.iter().collect();
-            return (closed && inside == "coverage").then_some(end);
+            return (inside == "coverage").then_some(end);
         }
         let end = ident_end(chars, i);
         let word: String = chars[i..end].iter().collect();
@@ -3482,6 +3536,44 @@ mod tests {
                 "vitest.config.ts",
                 "export default { test: { coverage: { lines: } } };\n",
             ),
+            ("vitest.config.ts", "coverage: { lines: 80 }\n"),
+            ("vitest.config.ts", "coverage.lines = 80;\n"),
+            (
+                "vitest.config.ts",
+                "export default {test:{coverage:{lines:80}}};\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default {test:{coverage:{\"a}b\": true, lines: 80}}};\n",
+            ),
+            (
+                "vitest.config.ts",
+                "/* note */\nexport default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "// note\nexport default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const ratio = 1 / 2;\nexport default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { provider: \"v8x\", lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { nested: { x: 1 }, lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const x = 1; # coverage: { lines: 80 }\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { provider: \"http://x\", lines: 80 } } };\n",
+            ),
             ("vitest.config.ts", "config.test.coverage['lines'] = 80;\n"),
             (
                 "vitest.config.ts",
@@ -3546,6 +3638,15 @@ mod tests {
             "/*\ncoverage: { lines: 80 }\n",
             "/*\nexport default { test: { coverage: { lines: 80 } } };\n*/\nexport default { test: {} };\n",
             "export default { test: { coverage: { watermarks: { lines: [80, 90] } } } };\n",
+            "export default { test: { coverage: { nested: { x: 1, lines: 80 } } } };\n",
+            "// thresholds",
+            "const x = 1;\n * thresholds\n",
+            "export default { test: {} };\n/* a/ thresholds */\n",
+            "export default { test: {} };\n/* a * thresholds */\n",
+            "export default { test: { coverage: { reporter: 'a, lines: 80' } } };\n",
+            "export default { test: { coverage: { provider: \"v8x\" } } }; // thresholds\n",
+            "// comment\n * thresholds\n",
+            "$coverage.test.lines = 80;\n",
             "export default { test: { coverage: { enabled: true, } } };\n",
             "export default { test: { coverage: { ...base } } };\n",
             "export default { test: { coverage: { lines() { return 1; } } } };\n",
