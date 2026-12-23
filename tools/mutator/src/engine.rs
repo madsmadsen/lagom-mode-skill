@@ -13,6 +13,7 @@ use crate::discover;
 use crate::memory::{self, MemoryBudget, MemoryPool, MemoryReader};
 use crate::metrics;
 use crate::model::{FormResult, History, Language, LineSet, RunResult, Site, Status};
+use crate::narrow::{self, Narrowed};
 use crate::report;
 use crate::runner::{self, Command, CommandRunner};
 use crate::workers::{self, Halt, WorkerFailure};
@@ -133,9 +134,20 @@ pub fn mutate_file(
     if let Some(message) = many_warning(&file_key, selected.len(), opts.mutation_warning) {
         eprintln!("{message}");
     }
-    if let Some(failure) =
-        apply_selected(&target, &selected, runner, opts, baselines, &mut outcomes)
-    {
+    let mut guess_selected = false;
+    let mut guess_killed = 0;
+    if let Some(mut failure) = apply_selected(
+        &target,
+        &selected,
+        runner,
+        opts,
+        baselines,
+        &mut outcomes,
+        &mut guess_selected,
+        &mut guess_killed,
+    ) {
+        failure.guess_selected = guess_selected;
+        failure.guess_killed = guess_killed;
         return failure;
     }
     let forms = form_results(&target, &digests, &found, &covered, &outcomes);
@@ -150,6 +162,8 @@ pub fn mutate_file(
         sites: found,
         forms,
         path: file_key,
+        guess_selected,
+        guess_killed,
         ..RunResult::default()
     }
 }
@@ -442,6 +456,7 @@ fn take_notice(noticed: &mut bool, notice: Option<String>) -> Option<String> {
 /// with one worker measures the timeout in that worker and runs no baseline in the project root
 /// (MU-38 rule 3). A run with more workers keeps the cached root baseline of MU-14 (MU-38
 /// rule 2). A failed baseline aborts the file.
+#[allow(clippy::too_many_arguments)]
 fn apply_selected(
     target: &Target,
     selected: &[Site],
@@ -449,6 +464,8 @@ fn apply_selected(
     opts: &MutateOptions,
     baselines: &mut Baselines,
     outcomes: &mut Outcomes,
+    guess_selected: &mut bool,
+    guess_killed: &mut usize,
 ) -> Option<RunResult> {
     if selected.is_empty() {
         return None;
@@ -458,9 +475,37 @@ fn apply_selected(
     }
     let (command, cwd) =
         runner::test_plan(target.root, target.path, target.language, opts.test_command);
-    let fast = opts
+    let user_fast = opts
         .fast_test_command
         .map(|text| Command::Shell(text.to_string()));
+    let guess = if user_fast.is_some() {
+        None
+    } else {
+        match narrow::narrow(target.root, &cwd, target.path, target.language, &command) {
+            Narrowed::Guess(guess) => {
+                eprintln!(
+                    "Matching test first: {}",
+                    runner::display_command(&guess.command)
+                );
+                Some(guess)
+            }
+            Narrowed::Refused(reason) => {
+                eprintln!("No matching test first: {reason}");
+                None
+            }
+            Narrowed::NoMatch => None,
+        }
+    };
+    *guess_selected = guess.is_some();
+    let fast = user_fast
+        .as_ref()
+        .map(workers::FastCommand::User)
+        .or_else(|| {
+            guess.as_ref().map(|guess| workers::FastCommand::Guess {
+                command: &guess.command,
+                check: guess.check,
+            })
+        });
     let count = workers::worker_count(selected.len(), opts.max_workers);
     let baseline = if count == 1 {
         workers::Baseline::Worker(opts.timeout_factor)
@@ -488,13 +533,13 @@ fn apply_selected(
     };
     let spec = workers::RunSpec {
         command: &command,
-        fast: fast.as_ref(),
+        fast,
         cwd: &cwd,
         baseline,
         memory: opts.memory,
         read_memory: opts.read_memory,
     };
-    workers::run_mutants(
+    let outcome = workers::run_mutants_counted(
         target.root,
         target.path,
         target.source.as_bytes(),
@@ -504,8 +549,12 @@ fn apply_selected(
         &spec,
         target.file_key,
         outcomes,
-    )
-    .map(|halt| match halt {
+    );
+    if let Some(reason) = &outcome.dropped {
+        eprintln!("Matching test dropped: {reason}");
+    }
+    *guess_killed = outcome.guess_killed;
+    outcome.halt.map(|halt| match halt {
         Halt::Failure(failure) => worker_baseline_failure(target.file_key, &failure, opts.memory),
         Halt::Unreadable(error) => unreadable_run(target.file_key, error),
     })

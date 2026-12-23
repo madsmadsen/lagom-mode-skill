@@ -18,6 +18,7 @@ pub mod functions;
 pub mod memory;
 pub mod metrics;
 pub mod model;
+pub mod narrow;
 pub mod report;
 pub mod runner;
 pub mod sites;

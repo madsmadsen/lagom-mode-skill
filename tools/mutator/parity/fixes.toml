@@ -421,3 +421,22 @@ fixture = "tests/mu46_memory_cap.rs (project built inline)"
 test = "tests/mu46_memory_cap.rs::mu_46_a_value_above_the_cap_prints_the_notice"
 changes_snapshot_keys_or_shape = false
 approved = false
+
+[[fix]]
+id = "matching-test-first"
+requirement = "MU-47"
+description = """The original runs the full test command for every mutant. The port looks for the test file
+that matches each source file and runs that test first for each mutant. The guessed command is the
+full command with narrowing arguments. Each worker proves the guess on the unchanged code in the
+order guess, guess, full, guess before any mutant runs. A guessed run that fails, times out, goes
+over the memory limit, shows no test, or prints output that mutator cannot read drops the guess for
+that file. A full run that fails after the guess drops the guess and makes new worker folders, and a
+second failing baseline exits 2. A guessed run of a mutant that goes over the memory limit goes on to
+the full command. With one worker the mutant timeout is the time of the first guessed run plus the
+full run. stderr names the guess, a refusal, a drop, and the number of mutants that the guess
+killed. The help text describes the guess."""
+changed_behavior = "A source file with one matching test file gets a guessed command that runs that test first, after proof runs in each worker. A failed, timed-out, memory-killed, testless or unreadable guess is dropped with one notice and the full command decides. `--fast-test-command` replaces the guess. stdout, exit codes and snapshots stay unchanged."
+fixture = "tests/mu47_shared.rs (project built inline)"
+test = "tests/mu47_shared.rs::mu_47_shared_no_fast_command_makes_a_guess"
+changes_snapshot_keys_or_shape = false
+approved = false

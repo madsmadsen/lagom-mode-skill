@@ -24,7 +24,7 @@ name = "flag-help-short"
 fixture = "fixtures/python"
 args = ["-h"]
 expect_exit = 0
-fix = ["worker-cap-half-the-cores", "max-memory-limit", "memory-cap", "coverage-command-exit-code", "coverage-only", "coverage-report", "sole-worker-baseline", "fast-test-command", "help-short-names-csharp"]
+fix = ["worker-cap-half-the-cores", "max-memory-limit", "memory-cap", "coverage-command-exit-code", "coverage-only", "coverage-report", "sole-worker-baseline", "fast-test-command", "help-short-names-csharp", "matching-test-first"]
 # Fix worker-cap-half-the-cores (parity/fixes.toml): worker_count and cap_for in src/workers.rs cap workers at half the cores, as tests/worker_cap.rs checks, so the help text differs from the original on purpose. Fix max-memory-limit adds the --max-memory-mb lines. Fix memory-cap changes the --max-memory-mb lines, the sentence about the root baseline, and the worker paragraph. Fix coverage-command-exit-code adds the exit code 4 line. Fix coverage-only adds the --coverage-only lines. Fix coverage-report adds the --coverage-report lines. Fix sole-worker-baseline changes the baseline text of --max-memory-mb and the worker paragraph. Fix fast-test-command adds the --fast-test-command lines. Fix help-short-names-csharp adds the C# language lines and the C# coverage row.
 covers = ["-h", "exit 0"]
 
@@ -33,7 +33,7 @@ name = "flag-help-long"
 fixture = "fixtures/python"
 args = ["--help"]
 expect_exit = 0
-fix = ["worker-cap-half-the-cores", "max-memory-limit", "memory-cap", "coverage-command-exit-code", "coverage-only", "coverage-report", "sole-worker-baseline", "fast-test-command", "help-long-names-csharp"]
+fix = ["worker-cap-half-the-cores", "max-memory-limit", "memory-cap", "coverage-command-exit-code", "coverage-only", "coverage-report", "sole-worker-baseline", "fast-test-command", "help-long-names-csharp", "matching-test-first"]
 # Fix worker-cap-half-the-cores (parity/fixes.toml): worker_count and cap_for in src/workers.rs cap workers at half the cores, as tests/worker_cap.rs checks, so the help text differs from the original on purpose. Fix max-memory-limit adds the --max-memory-mb lines. Fix memory-cap changes the --max-memory-mb lines, the sentence about the root baseline, and the worker paragraph. Fix coverage-command-exit-code adds the exit code 4 line. Fix coverage-only adds the --coverage-only lines. Fix coverage-report adds the --coverage-report lines. Fix sole-worker-baseline changes the baseline text of --max-memory-mb and the worker paragraph. Fix fast-test-command adds the --fast-test-command lines. Fix help-long-names-csharp adds the C# language lines and the C# coverage row.
 covers = ["--help", "exit 0"]
 

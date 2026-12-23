@@ -28,6 +28,7 @@ use crate::engine::timeout_for;
 use crate::fs_util::holds_extension;
 use crate::memory::{self, MemoryBudget, MemoryPool, MemoryReader, MemoryShare};
 use crate::model::{Site, Status};
+use crate::narrow::{self, CheckResult, TestCheck};
 use crate::runner::{Command, CommandResult, CommandRunner};
 use crate::sites::apply_site;
 
@@ -114,13 +115,26 @@ static SPECIFIER: LazyLock<Regex> = LazyLock::new(|| {
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The mutants of one file, shared by the worker threads of one run.
+/// The two kinds of fast command: the user command of MU-39, or the matching-test guess of
+/// MU-47.
+#[derive(Clone, Copy, Debug)]
+pub enum FastCommand<'a> {
+    /// The command of `--fast-test-command` (MU-39).
+    User(&'a Command),
+    /// The guessed matching test of MU-47.
+    Guess {
+        command: &'a Command,
+        check: TestCheck,
+    },
+}
+
 struct Plan<'a> {
     root: &'a Path,
     relative: &'a str,
     text: &'a str,
     runner: &'a CommandRunner,
     command: &'a Command,
-    fast: Option<&'a Command>,
+    fast: Option<FastCommand<'a>>,
     cwd: &'a Path,
     timeout: Duration,
     pool: &'a MemoryPool,
@@ -131,6 +145,7 @@ struct Shared<'a> {
     plan: Plan<'a>,
     queue: Mutex<VecDeque<&'a Site>>,
     results: Mutex<BTreeMap<String, Status>>,
+    guess_kills: Mutex<usize>,
 }
 
 /// Deletes the run directory when dropped, also when a worker thread panics.
@@ -800,11 +815,11 @@ fn run_until_it_stays(
     runner: &CommandRunner,
     command: &Command,
     cwd: &Path,
-    timeout: Duration,
+    timeout: Option<Duration>,
     share: MemoryShare<'_>,
 ) -> CommandResult {
     loop {
-        let result = runner.run_limited(command, cwd, Some(timeout), share);
+        let result = runner.run_limited(command, cwd, timeout, share);
         match result.gave_way {
             Some(seen) => share.wait_after(seen),
             None => return result,
@@ -822,13 +837,13 @@ fn run_checked(
     slot: usize,
 ) -> (CommandResult, Duration) {
     let share = limits.pool.share(slot);
-    let first = run_until_it_stays(runner, command, cwd, limits.timeout, share);
+    let first = run_until_it_stays(runner, command, cwd, Some(limits.timeout), share);
     if !needs_second_run(&first, limits.timeout) {
         return (first, limits.timeout);
     }
     let timeout = limits.timeout * 2;
     (
-        run_until_it_stays(runner, command, cwd, timeout, share),
+        run_until_it_stays(runner, command, cwd, Some(timeout), share),
         timeout,
     )
 }
@@ -836,12 +851,18 @@ fn run_checked(
 /// Writes one mutant into the worker, runs the fast command and then the full command, and
 /// restores the original text. MU-39 rule 3: a kill by the fast command ends the mutant, and a
 /// pass hands it to the full command.
+/// One mutant run and whether the guessed matching test killed it.
+struct MutantRun {
+    result: CommandResult,
+    by_guess: bool,
+}
+
 fn run_mutant(
     directory: &Path,
     plan: &Plan<'_>,
     mutated: &str,
     slot: usize,
-) -> io::Result<CommandResult> {
+) -> io::Result<MutantRun> {
     let destination = directory.join(plan.relative);
     fs::write(&destination, mutated)?;
     let cwd = mapped_cwd(directory, plan.root, plan.cwd);
@@ -855,19 +876,43 @@ fn run_mutant(
 }
 
 /// The result of one mutant: the fast command first, and the full command only when the fast
-/// command killed nothing. A memory kill of the fast command ends the mutant too, because the full
-/// command would need at least as much memory (MU-46 rule 12).
-fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> CommandResult {
-    if let Some(fast) = plan.fast {
-        let (fast_result, _) = run_checked(plan.runner, fast, cwd, limits, slot);
-        if fast_result.memory_killed || outcome_of(&fast_result) == Status::Killed {
-            return fast_result;
+/// command killed nothing. A memory kill of the user fast command ends the mutant too (MU-46
+/// rule 12). A memory kill of the guessed command goes on to the full command (MU-47 rule 6).
+fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> MutantRun {
+    match plan.fast {
+        Some(FastCommand::User(fast)) => {
+            let (fast_result, _) = run_checked(plan.runner, fast, cwd, limits, slot);
+            if fast_result.memory_killed || outcome_of(&fast_result) == Status::Killed {
+                return MutantRun {
+                    result: fast_result,
+                    by_guess: false,
+                };
+            }
         }
+        Some(FastCommand::Guess { command, .. }) => {
+            let (fast_result, _) = run_checked(plan.runner, command, cwd, limits, slot);
+            if outcome_of(&fast_result) == Status::Killed {
+                return MutantRun {
+                    result: fast_result,
+                    by_guess: true,
+                };
+            }
+        }
+        None => {}
     }
-    run_checked(plan.runner, plan.command, cwd, limits, slot).0
+    let (result, _) = run_checked(plan.runner, plan.command, cwd, limits, slot);
+    MutantRun {
+        result,
+        by_guess: false,
+    }
 }
 
-fn execute(directory: &Path, site: &Site, plan: &Plan<'_>, slot: usize) -> io::Result<Status> {
+fn execute(
+    directory: &Path,
+    site: &Site,
+    plan: &Plan<'_>,
+    slot: usize,
+) -> io::Result<(Status, bool)> {
     if plan.text.get(site.start..site.end) != Some(site.original.as_str()) {
         eprintln!(
             "Skipped {}:{} {}; source bytes moved",
@@ -875,11 +920,12 @@ fn execute(directory: &Path, site: &Site, plan: &Plan<'_>, slot: usize) -> io::R
             site.line,
             site.description()
         );
-        return Ok(Status::Survived);
+        return Ok((Status::Survived, false));
     }
     let mutated = apply_site(plan.text, site.start, site.end, &site.mutant);
-    let result = run_mutant(directory, plan, &mutated, slot)?;
-    Ok(outcome_of(&result))
+    let run = run_mutant(directory, plan, &mutated, slot)?;
+    let status = outcome_of(&run.result);
+    Ok((status, run.by_guess && status == Status::Killed))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -901,8 +947,11 @@ fn drain(directory: &Path, shared: &Shared<'_>, slot: usize) {
         if shared.plan.runner.verbose {
             report(shared.plan.file_key, site);
         }
-        let status = execute(directory, site, &shared.plan, slot)
+        let (status, by_guess) = execute(directory, site, &shared.plan, slot)
             .unwrap_or_else(|error| panic!("mutant {} failed: {error}", site.mutation_id));
+        if by_guess {
+            *lock(&shared.guess_kills) += 1;
+        }
         lock(&shared.results).insert(site.mutation_id.clone(), status);
     }
 }
@@ -937,8 +986,8 @@ pub enum Baseline {
 pub struct RunSpec<'a> {
     /// The full test command.
     pub command: &'a Command,
-    /// The fast test command of MU-39, when the caller gave one.
-    pub fast: Option<&'a Command>,
+    /// The user fast test command of MU-39 or the guessed command of MU-47.
+    pub fast: Option<FastCommand<'a>>,
     /// The directory where the commands run, mapped into each worker.
     pub cwd: &'a Path,
     pub baseline: Baseline,
@@ -1143,6 +1192,15 @@ fn drop_output_links(worker: &Path, root: &Path, cwd: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The result of one file's mutants: a halt, the mutants the guess killed, and the reason a
+/// guess was dropped (MU-47 rule 4 or rule 5).
+#[derive(Debug)]
+pub struct RunOutcome {
+    pub halt: Option<Halt>,
+    pub guess_killed: usize,
+    pub dropped: Option<String>,
+}
+
 /// Mutates `sites` in parallel overlays of `root`. The source stays put. First the unmutated
 /// command runs in every worker, or in the sole worker (MU-27, MU-38). If one of those runs
 /// fails, no mutant runs and the failure is returned.
@@ -1160,31 +1218,104 @@ pub fn run_mutants(
     file_key: &str,
     outcomes: &mut BTreeMap<String, Status>,
 ) -> Option<Halt> {
+    run_mutants_counted(
+        root, source, original, sites, count, runner, spec, file_key, outcomes,
+    )
+    .halt
+}
+
+/// Runs the mutants of one file and keeps the MU-47 count of mutants that the guess killed.
+#[allow(clippy::too_many_arguments)]
+pub fn run_mutants_counted(
+    root: &Path,
+    source: &Path,
+    original: &[u8],
+    sites: &[Site],
+    count: usize,
+    runner: &CommandRunner,
+    spec: &RunSpec<'_>,
+    file_key: &str,
+    outcomes: &mut BTreeMap<String, Status>,
+) -> RunOutcome {
     if sites.is_empty() {
-        return None;
+        return RunOutcome {
+            halt: None,
+            guess_killed: 0,
+            dropped: None,
+        };
     }
     let text =
         str::from_utf8(original).unwrap_or_else(|error| panic!("{file_key} is not UTF-8: {error}"));
     let relative = or_fail(relative_key(root, source), "source path");
-    let run = RunDir(or_fail(
+    let mut run = RunDir(or_fail(
         new_run_dir(&run_dir_parent(root, &relative)),
         "run directory",
     ));
-    let directories = or_fail(
-        create_workers(&run.0, root, &relative, original, count, spec.cwd),
+    let mut directories = or_fail(
+        prepare_workers(root, &run, &relative, original, count, spec.cwd),
         "worker overlays",
     );
-    for directory in &directories {
-        or_fail(drop_output_links(directory, root, spec.cwd), "output links");
-        or_fail(
-            copy_command_modules(directory, root, spec.cwd),
-            "command modules",
-        );
-    }
     let pool = MemoryPool::new(spec.memory.budget, count, spec.read_memory);
-    let timeout = match baseline_timeout(&directories, root, runner, spec, &pool) {
-        Ok(timeout) => timeout,
-        Err(halt) => return Some(halt),
+    let mut active_fast = spec.fast;
+    let mut dropped = None;
+    let timeout = match spec.fast {
+        Some(FastCommand::Guess { command, check }) => {
+            let proofs = match prove_guess(&directories, root, runner, spec, &pool, command, check)
+            {
+                Ok(proofs) => proofs,
+                Err(halt) => {
+                    return RunOutcome {
+                        halt: Some(halt),
+                        guess_killed: 0,
+                        dropped: None,
+                    };
+                }
+            };
+            if let Some(proof) = proofs.iter().find(|proof| proof.full_failed) {
+                dropped = Some("the full command failed after the guess".to_owned());
+                run = RunDir(or_fail(
+                    new_run_dir(&run_dir_parent(root, &relative)),
+                    "run directory",
+                ));
+                directories = or_fail(
+                    prepare_workers(root, &run, &relative, original, count, spec.cwd),
+                    "worker overlays",
+                );
+                active_fast = None;
+                match second_baseline(&directories, root, runner, spec, &pool, proof.guess_seconds)
+                {
+                    Ok(timeout) => timeout,
+                    Err(halt) => {
+                        return RunOutcome {
+                            halt: Some(halt),
+                            guess_killed: 0,
+                            dropped,
+                        };
+                    }
+                }
+            } else {
+                if let Some(reason) = proofs.iter().find_map(|proof| proof.drop.clone()) {
+                    dropped = Some(reason);
+                    active_fast = None;
+                }
+                match spec.baseline {
+                    Baseline::Root(timeout) => timeout,
+                    Baseline::Worker(factor) => {
+                        timeout_for(proofs[0].guess_seconds + proofs[0].full_seconds, factor)
+                    }
+                }
+            }
+        }
+        _ => match baseline_timeout(&directories, root, runner, spec, &pool) {
+            Ok(timeout) => timeout,
+            Err(halt) => {
+                return RunOutcome {
+                    halt: Some(halt),
+                    guess_killed: 0,
+                    dropped: None,
+                };
+            }
+        },
     };
     let shared = Shared {
         plan: Plan {
@@ -1193,7 +1324,7 @@ pub fn run_mutants(
             text,
             runner,
             command: spec.command,
-            fast: spec.fast,
+            fast: active_fast,
             cwd: spec.cwd,
             timeout,
             pool: &pool,
@@ -1201,6 +1332,7 @@ pub fn run_mutants(
         },
         queue: Mutex::new(sites.iter().collect()),
         results: Mutex::new(BTreeMap::new()),
+        guess_kills: Mutex::new(0),
     };
     thread::scope(|scope| {
         for (slot, directory) in directories.iter().enumerate() {
@@ -1208,11 +1340,223 @@ pub fn run_mutants(
             scope.spawn(move || drain(directory, shared, slot));
         }
     });
+    let guess_killed = shared
+        .guess_kills
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
     let results = shared
         .results
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
-    collect_results(&pool, results, outcomes)
+    let halt = collect_results(&pool, results, outcomes);
+    RunOutcome {
+        halt,
+        guess_killed,
+        dropped,
+    }
+}
+
+/// Creates the worker folders of `run` and prepares each one for the mutants.
+fn prepare_workers(
+    root: &Path,
+    run: &RunDir,
+    relative: &str,
+    original: &[u8],
+    count: usize,
+    cwd: &Path,
+) -> io::Result<Vec<PathBuf>> {
+    let directories = create_workers(&run.0, root, relative, original, count, cwd)?;
+    for directory in &directories {
+        drop_output_links(directory, root, cwd)?;
+        copy_command_modules(directory, root, cwd)?;
+    }
+    Ok(directories)
+}
+
+/// What the proof runs of one worker found (MU-47 rule 3).
+struct Proof {
+    drop: Option<String>,
+    full_failed: bool,
+    guess_seconds: f64,
+    full_seconds: f64,
+}
+
+/// Runs the four proof commands of MU-47 rule 3 in every worker at the same time.
+fn prove_guess(
+    directories: &[PathBuf],
+    root: &Path,
+    runner: &CommandRunner,
+    spec: &RunSpec<'_>,
+    pool: &MemoryPool,
+    guess: &Command,
+    check: TestCheck,
+) -> Result<Vec<Proof>, Halt> {
+    let timeout = match spec.baseline {
+        Baseline::Root(timeout) => Some(timeout),
+        Baseline::Worker(_) => None,
+    };
+    let worker_dirs: Vec<PathBuf> = directories
+        .iter()
+        .map(|directory| mapped_cwd(directory, root, spec.cwd))
+        .collect();
+    let proofs = thread::scope(|scope| {
+        let handles: Vec<_> = worker_dirs
+            .iter()
+            .enumerate()
+            .map(|(slot, worker_dir)| {
+                scope.spawn(move || {
+                    prove_worker(
+                        worker_dir,
+                        runner,
+                        spec.command,
+                        guess,
+                        check,
+                        timeout,
+                        pool,
+                        slot,
+                    )
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_else(|panic| resume_unwind(panic)))
+            .collect::<Vec<_>>()
+    });
+    let mut found = Vec::new();
+    for proof in proofs {
+        found.push(proof?);
+    }
+    if let Some(error) = pool.stopped() {
+        return Err(Halt::Unreadable(error));
+    }
+    Ok(found)
+}
+
+/// Runs the proof commands of one worker in order: guess, guess, full, guess.
+#[allow(clippy::too_many_arguments)]
+fn prove_worker(
+    cwd: &Path,
+    runner: &CommandRunner,
+    command: &Command,
+    guess: &Command,
+    check: TestCheck,
+    timeout: Option<Duration>,
+    pool: &MemoryPool,
+    slot: usize,
+) -> Result<Proof, Halt> {
+    let first = proof_guess(runner, guess, cwd, timeout, pool, slot)?;
+    let guess_seconds = first.seconds;
+    let mut drop = guess_problem(&first, check, pool.budget());
+    if drop.is_none() {
+        let second = proof_guess(runner, guess, cwd, timeout, pool, slot)?;
+        drop = guess_problem(&second, check, pool.budget());
+    }
+    let full = proof_full(runner, command, cwd, timeout, pool, slot)?;
+    let full_seconds = full.seconds;
+    if failed(&full) {
+        return Ok(Proof {
+            drop: None,
+            full_failed: true,
+            guess_seconds,
+            full_seconds,
+        });
+    }
+    if drop.is_none() {
+        let third = proof_guess(runner, guess, cwd, timeout, pool, slot)?;
+        drop = guess_problem(&third, check, pool.budget());
+    }
+    Ok(Proof {
+        drop,
+        full_failed: false,
+        guess_seconds,
+        full_seconds,
+    })
+}
+
+/// Runs one guessed proof run, once, with the proof timeout. MU-21 does not apply to it.
+fn proof_guess(
+    runner: &CommandRunner,
+    guess: &Command,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    pool: &MemoryPool,
+    slot: usize,
+) -> Result<CommandResult, Halt> {
+    let result = run_until_it_stays(runner, guess, cwd, timeout, pool.share(slot));
+    if let Some(error) = result.unreadable {
+        return Err(Halt::Unreadable(error));
+    }
+    Ok(result)
+}
+
+/// Runs the full command of the proof. With more than one worker it is the worker baseline of
+/// MU-27 and gets the second run of MU-21. With one worker it has no timeout and no second run.
+fn proof_full(
+    runner: &CommandRunner,
+    command: &Command,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    pool: &MemoryPool,
+    slot: usize,
+) -> Result<CommandResult, Halt> {
+    let result = match timeout {
+        Some(timeout) => {
+            let limits = Limits { timeout, pool };
+            run_checked(runner, command, cwd, limits, slot).0
+        }
+        None => run_until_it_stays(runner, command, cwd, None, pool.share(slot)),
+    };
+    if let Some(error) = result.unreadable {
+        return Err(Halt::Unreadable(error));
+    }
+    Ok(result)
+}
+
+/// The reason a guessed proof run drops the guess (MU-47 rule 4), or None when it passed.
+fn guess_problem(result: &CommandResult, check: TestCheck, budget: u64) -> Option<String> {
+    if result.timed_out {
+        return Some("the guessed command timed out".to_owned());
+    }
+    if result.memory_killed {
+        return Some(memory::limit_reason(budget));
+    }
+    if result.code != 0 {
+        return Some(format!("exit code {}", result.code));
+    }
+    match narrow::check_output(check, &result.output) {
+        CheckResult::Ran => None,
+        CheckResult::NoTest => Some("the guessed command ran no test".to_owned()),
+        CheckResult::Unreadable => {
+            Some("the output of the guessed command could not be read".to_owned())
+        }
+    }
+}
+
+/// Runs the baseline of MU-27 again in new worker folders after the full run of rule 3 failed
+/// (MU-47 rule 5). Returns the mutant timeout.
+fn second_baseline(
+    directories: &[PathBuf],
+    root: &Path,
+    runner: &CommandRunner,
+    spec: &RunSpec<'_>,
+    pool: &MemoryPool,
+    first_guess_seconds: f64,
+) -> Result<Duration, Halt> {
+    let commands = [spec.command];
+    match spec.baseline {
+        Baseline::Root(timeout) => {
+            let limits = Limits { timeout, pool };
+            match check_workers(directories, root, spec.cwd, runner, &commands, limits) {
+                Some(halt) => Err(halt),
+                None => Ok(timeout),
+            }
+        }
+        Baseline::Worker(factor) => {
+            sole_baseline(&directories[0], root, spec.cwd, runner, &commands, pool)
+                .map(|seconds| timeout_for(first_guess_seconds + seconds, factor))
+        }
+    }
 }
 
 /// Adds the results of the workers to `outcomes`. A stop wins over them, because the children of
@@ -1238,9 +1582,12 @@ fn baseline_timeout(
     spec: &RunSpec<'_>,
     pool: &MemoryPool,
 ) -> Result<Duration, Halt> {
-    let commands: Vec<&Command> = spec
-        .fast
-        .map_or_else(|| vec![spec.command], |fast| vec![spec.command, fast]);
+    let user_fast = match spec.fast {
+        Some(FastCommand::User(command)) => Some(command),
+        _ => None,
+    };
+    let commands: Vec<&Command> =
+        user_fast.map_or_else(|| vec![spec.command], |fast| vec![spec.command, fast]);
     match spec.baseline {
         Baseline::Root(timeout) => {
             let limits = Limits { timeout, pool };
@@ -1835,6 +2182,7 @@ mod tests {
             },
             queue: Mutex::new(VecDeque::from([&site])),
             results: Mutex::new(BTreeMap::new()),
+            guess_kills: Mutex::new(0),
         };
         drain(root, &shared, 0);
         assert_eq!(lock(&shared.queue).len(), 1);
@@ -2044,7 +2392,7 @@ mod tests {
             &CommandRunner::default(),
             &RunSpec {
                 command,
-                fast,
+                fast: fast.map(FastCommand::User),
                 cwd: &root,
                 baseline: Baseline::Root(Duration::from_secs(60)),
                 memory: MemoryBudget::fixed(u64::MAX, 1),
@@ -2938,5 +3286,50 @@ mod tests {
             );
             assert!(!seen.is_empty(), "{relative}");
         }
+    }
+
+    // R50: a memory reading that fails in a guessed proof run ends the run (MU-46 rule 15). It is
+    // not only a dropped guess.
+    #[test]
+    fn mu_47_shared_unreadable_memory_in_proof_ends_the_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "src/x.txt", "a > b\n");
+        let source = root.join("src/x.txt");
+        let original = fs::read(&source).unwrap();
+        let sites = [site(2, 3, ">", "<", "one")];
+        let command = Command::Shell("exit 0".to_owned());
+        let guess = Command::Shell("sleep 30".to_owned());
+        let mut outcomes = BTreeMap::new();
+        let spec = RunSpec {
+            command: &command,
+            fast: Some(FastCommand::Guess {
+                command: &guess,
+                check: TestCheck::RunningTests,
+            }),
+            cwd: root,
+            baseline: Baseline::Root(Duration::from_secs(20)),
+            memory: roomy(),
+            read_memory: refusing,
+        };
+        let outcome = run_mutants_counted(
+            root,
+            &source,
+            &original,
+            &sites,
+            1,
+            &CommandRunner::default(),
+            &spec,
+            "src/x.txt",
+            &mut outcomes,
+        );
+        assert!(
+            matches!(&outcome.halt, Some(Halt::Unreadable(error)) if error == "permission denied"),
+            "{:?}",
+            outcome.halt
+        );
+        assert!(outcome.dropped.is_none(), "{:?}", outcome.dropped);
+        assert_eq!(outcome.guess_killed, 0);
+        assert!(outcomes.is_empty());
     }
 }

@@ -1,0 +1,1042 @@
+// Copyright (C) 2026 Mads Madsen <mads@onmadsen.com>
+// SPDX-License-Identifier: MIT
+//! MU-47 shared rules 1 to 11: the guessed matching test, without a toolchain.
+//!
+//! A fake `cargo` in `PATH` logs each command and decides its exit code. The sample project
+//! holds one Rust source file with a matching test file below `tests/`.
+
+mod common;
+
+use common::{Out, logged, project, run_env, snapshots, write};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::time::Instant;
+
+const CARGO: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+const ONE: &str = "pub fn lt(a: i32, b: i32) -> bool {\n    a < b\n}\n";
+const TWO: &str = "pub fn lt(a: i32, b: i32) -> bool {\n    a < b\n}\n\npub fn eq(a: i32, b: i32) -> bool {\n    a == b\n}\n";
+const TEST: &str = "#[test]\nfn t() {}\n";
+const ORIGINAL: &str = "grep -q 'a < b' src/foo.rs";
+const ORIGINAL_TWO: &str = "grep -q 'a < b' src/foo.rs && grep -q 'a == b' src/foo.rs";
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    bin: tempfile::TempDir,
+    scratch: tempfile::TempDir,
+    log: PathBuf,
+}
+
+fn setup(source: &str, tests: &[(&str, &str)]) -> Fixture {
+    let dir = project();
+    write(dir.path(), "Cargo.toml", CARGO);
+    write(dir.path(), "src/foo.rs", source);
+    for (path, text) in tests {
+        write(dir.path(), path, text);
+    }
+    let bin = tempfile::tempdir().expect("bin tempdir");
+    let scratch = tempfile::tempdir().expect("scratch tempdir");
+    let log = scratch.path().join("runs.log");
+    Fixture {
+        dir,
+        bin,
+        scratch,
+        log,
+    }
+}
+
+impl Fixture {
+    fn fake_cargo(&self, body: &str) {
+        let path = self.bin.path().join("cargo");
+        let script = format!("#!/bin/sh\n{body}\n");
+        fs::write(&path, script).expect("write fake cargo");
+        let mut permissions = fs::metadata(&path).expect("meta").permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&path, permissions).expect("chmod fake cargo");
+    }
+
+    fn run(&self, args: &[&str]) -> Out {
+        let path = format!(
+            "{}:{}",
+            self.bin.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let log = self.log.display().to_string();
+        let root = self.dir.path().display().to_string();
+        let scratch = self.scratch.path().display().to_string();
+        run_env(
+            self.dir.path(),
+            args,
+            &[
+                ("PATH", &path),
+                ("MU47_LOG", &log),
+                ("MU47_ROOT", &root),
+                ("MU47_SCRATCH", &scratch),
+            ],
+        )
+    }
+
+    fn log_lines(&self) -> Vec<String> {
+        logged(&self.log)
+    }
+
+    fn count(&self, text: &str) -> usize {
+        self.log_lines().iter().filter(|line| line == &text).count()
+    }
+}
+
+fn base_args<'a>(extra: &'a [&'a str]) -> Vec<&'a str> {
+    let mut args: Vec<&'a str> = vec!["--no-coverage", "--max-workers", "1"];
+    args.extend_from_slice(extra);
+    args
+}
+
+fn count_phrase(haystack: &str, needle: &str) -> usize {
+    haystack.matches(needle).count()
+}
+
+// R3: a guess that fails on the unchanged code is dropped, and the run passes with the
+// outcomes of the full command.
+#[test]
+fn mu_47_shared_failing_guess_is_dropped() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    let body = r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  exit 1
+fi
+echo full >> "$MU47_LOG"
+grep -q 'a < b' src/foo.rs"#;
+    fx.fake_cargo(body);
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stdout
+            .lines()
+            .any(|line| line.starts_with("KILLED") && line.contains("src/foo.rs:2 < -> <=")),
+        "stdout:\n{}",
+        out.stdout
+    );
+    assert_eq!(
+        count_phrase(&out.stderr, "Matching test dropped:"),
+        1,
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line.starts_with("Matching test dropped: exit code 1")),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert_eq!(fx.count("guess"), 1, "runs: {:?}", fx.log_lines());
+    assert_eq!(fx.count("full"), 2, "runs: {:?}", fx.log_lines());
+}
+
+struct RunOutput {
+    code: i32,
+    stdout: String,
+    snapshots: std::collections::BTreeMap<String, String>,
+}
+
+// R4: a guess that runs no test is dropped.
+#[test]
+fn mu_47_shared_guess_with_no_test_is_dropped() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  echo "nothing here"
+  exit 0
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert_eq!(
+        count_phrase(&out.stderr, "Matching test dropped:"),
+        1,
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line.starts_with("Matching test dropped:") && line.contains("no test")),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert_eq!(fx.count("guess"), 1);
+    assert_eq!(fx.count("full"), 2);
+}
+
+// R5: a guess that passes once and fails the second time is dropped.
+#[test]
+fn mu_47_shared_second_guess_fails_is_dropped() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  if [ -e "$MU47_SCRATCH/second" ]; then
+    exit 3
+  fi
+  : > "$MU47_SCRATCH/second"
+  echo "running 1 test"
+  exit 0
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert_eq!(count_phrase(&out.stderr, "Matching test dropped:"), 1);
+    assert!(
+        out.stderr.contains("Matching test dropped: exit code 3"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert_eq!(fx.count("guess"), 2, "runs: {:?}", fx.log_lines());
+    assert_eq!(fx.count("full"), 2, "runs: {:?}", fx.log_lines());
+}
+
+// R6, R51: a guess that breaks the full command is dropped by rule 5. New worker folders are
+// made, the second baseline passes, and the outcomes are those of the full command.
+#[test]
+fn mu_47_shared_guess_that_breaks_full_is_dropped() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  : > "$PWD/break"
+  echo "running 1 test"
+  exit 0
+fi
+echo "full $PWD" >> "$MU47_LOG"
+if [ -e "$PWD/break" ]; then
+  exit 1
+fi
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stdout
+            .lines()
+            .any(|line| line.starts_with("KILLED") && line.contains("src/foo.rs:2 < -> <=")),
+        "stdout:\n{}",
+        out.stdout
+    );
+    assert_eq!(
+        count_phrase(&out.stderr, "Matching test dropped:"),
+        1,
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line.starts_with("Matching test dropped:")
+                && line.contains("full command failed")),
+        "stderr:\n{}",
+        out.stderr
+    );
+    let dirs: Vec<String> = fx
+        .log_lines()
+        .iter()
+        .filter_map(|line| line.strip_prefix("full "))
+        .map(str::to_owned)
+        .collect();
+    assert!(dirs.len() >= 3, "full runs: {:?}", fx.log_lines());
+    assert_ne!(dirs[0], dirs[1], "new worker folders: {:?}", fx.log_lines());
+    assert_eq!(
+        dirs[1],
+        dirs[2],
+        "the mutants use the new folders: {:?}",
+        fx.log_lines()
+    );
+    assert_eq!(fx.count("guess"), 2, "runs: {:?}", fx.log_lines());
+}
+
+// R7: a guessed run of a mutant that goes over the memory limit goes on to the full command.
+#[test]
+fn mu_47_shared_memory_kill_of_mutant_guess_goes_to_full() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    let grow = "s=$(head -c 10485760 /dev/zero | tr '\\0' a); i=0; while [ $i -lt 5 ]; do s=$s$s; i=$((i+1)); done";
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  if {ORIGINAL}; then
+    echo "running 1 test"
+    exit 0
+  fi
+  {grow}
+  sleep 30
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#,
+    ));
+    let out = fx.run(&base_args(&["--max-memory-mb", "32"]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stdout
+            .lines()
+            .any(|line| line.starts_with("KILLED") && line.contains("src/foo.rs:2 < -> <=")),
+        "stdout:\n{}",
+        out.stdout
+    );
+    assert_eq!(fx.count("full"), 2, "runs: {:?}", fx.log_lines());
+    assert_eq!(fx.count("guess"), 4, "runs: {:?}", fx.log_lines());
+}
+
+// R8, R43: `--fast-test-command` replaces the guess, and no guess line appears on stderr.
+#[test]
+fn mu_47_shared_user_fast_command_replaces_guess() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"echo full >> "$MU47_LOG"
+if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  exit 1
+fi
+{ORIGINAL}"#
+    ));
+    let fast = format!("echo fast >> '{}'; exit 0", fx.log.display());
+    let out = fx.run(&base_args(&["--fast-test-command", &fast]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        !out.stderr.contains("Matching test first"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        !out.stderr.contains("Matching test dropped"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert_eq!(fx.count("guess"), 0, "runs: {:?}", fx.log_lines());
+    assert!(fx.count("fast") > 0, "runs: {:?}", fx.log_lines());
+}
+
+// R9, R56: two matching files give no guess, and the line names the reason.
+#[test]
+fn mu_47_shared_two_matching_files_give_no_guess() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST), ("other/tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  exit 1
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert_eq!(
+        out.stderr
+            .lines()
+            .find(|line| line.starts_with("No matching test first:"))
+            .map(str::to_owned),
+        Some("No matching test first: 2 matching test files".to_owned()),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert_eq!(fx.count("guess"), 0);
+    assert_eq!(fx.count("full"), 2);
+}
+
+// R43, R58: without `--fast-test-command` mutator makes a guess, and the first stderr line names
+// it.
+#[test]
+fn mu_47_shared_no_fast_command_makes_a_guess() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  echo "running 1 test"
+  exit 0
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line == "Matching test first: cargo test --test foo"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        !out.stderr.contains("Matching test dropped"),
+        "stderr:\n{}",
+        out.stderr
+    );
+}
+
+// R58: a refused command form prints `No matching test first:` with its reason.
+#[test]
+fn mu_47_shared_refused_command_prints_no_matching_reason() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"echo "full $*" >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&["--test-command", "cargo test --lib"]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    let line = out
+        .stderr
+        .lines()
+        .find(|line| line.starts_with("No matching test first:"))
+        .unwrap_or_else(|| panic!("stderr:\n{}", out.stderr));
+    assert!(
+        line.contains("--lib") || line.contains("test command"),
+        "line: {line}"
+    );
+    assert!(
+        !out.stderr.contains("Matching test first:"),
+        "stderr:\n{}",
+        out.stderr
+    );
+}
+
+// R45, R48: the proof of one worker runs guess, guess, full, guess in that order.
+#[test]
+fn mu_47_shared_proof_order_one_worker() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo "guess $PWD" >> "$MU47_LOG"
+  echo "running 1 test"
+  exit 0
+fi
+echo "full $PWD" >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    let runs = fx.log_lines();
+    let kinds: Vec<&str> = runs
+        .iter()
+        .take(4)
+        .map(|line| line.split_whitespace().next().unwrap_or(""))
+        .collect();
+    assert_eq!(kinds, ["guess", "guess", "full", "guess"], "runs: {runs:?}");
+    let dirs: Vec<&str> = runs
+        .iter()
+        .take(4)
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .collect();
+    assert!(dirs.iter().all(|dir| *dir == dirs[0]), "runs: {runs:?}");
+}
+
+// R45, R48: with several workers each worker runs the proof at the same time, in the same order.
+#[test]
+fn mu_47_shared_proof_runs_at_the_same_time_in_several_workers() {
+    let fx = setup(TWO, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  if {ORIGINAL_TWO}; then
+    worker=$(basename "$PWD")
+    echo "guess proof-$worker" >> "$MU47_LOG"
+    : > "$MU47_SCRATCH/entered-$worker"
+    n=0
+    while [ "$(ls "$MU47_SCRATCH"/entered-* 2>/dev/null | wc -l)" -lt 2 ] && [ "$n" -lt 100 ]; do
+      sleep 0.05
+      n=$((n+1))
+    done
+    [ "$(ls "$MU47_SCRATCH"/entered-* 2>/dev/null | wc -l)" -ge 2 ] || exit 1
+    echo "running 1 test"
+    exit 0
+  fi
+  echo "guess mutant" >> "$MU47_LOG"
+  echo "running 1 test"
+  exit 0
+fi
+if {ORIGINAL_TWO}; then
+  echo "full proof-$PWD" >> "$MU47_LOG"
+else
+  echo "full mutant-$PWD" >> "$MU47_LOG"
+fi
+{ORIGINAL_TWO}"#
+    ));
+    let out = fx.run(&base_args(&["--max-workers", "2"]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        !out.stderr.contains("Matching test dropped"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    let runs = fx.log_lines();
+    let workers: Vec<&str> = runs
+        .iter()
+        .filter_map(|line| line.strip_prefix("guess proof-"))
+        .collect();
+    assert!(!workers.is_empty(), "runs: {runs:?}");
+    let first = workers[0];
+    let proof_guess = runs
+        .iter()
+        .filter(|line| line.as_str() == format!("guess proof-{first}"))
+        .count();
+    let proof_full = runs
+        .iter()
+        .filter(|line| line.starts_with("full proof-") && line.ends_with(first))
+        .count();
+    assert_eq!(proof_guess, 3, "one worker proof guesses: {runs:?}");
+    assert_eq!(proof_full, 1, "one worker proof full: {runs:?}");
+    assert_eq!(
+        workers.iter().filter(|w| **w == first).count(),
+        3,
+        "runs: {runs:?}"
+    );
+}
+
+// R52: with several workers the guessed proof runs use the timeout of the root baseline.
+#[test]
+fn mu_47_shared_several_workers_proof_uses_root_timeout() {
+    let fx = setup(TWO, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo "guess $PWD" >> "$MU47_LOG"
+  sleep 30
+fi
+echo "full $PWD" >> "$MU47_LOG"
+if [ "$PWD" = "$MU47_ROOT" ]; then
+  sleep 1
+  exit 0
+fi
+{ORIGINAL_TWO}"#
+    ));
+    let started = Instant::now();
+    let out = fx.run(&base_args(&["--max-workers", "2", "--timeout-factor", "1"]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert_eq!(
+        count_phrase(&out.stderr, "Matching test dropped:"),
+        1,
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("timed out"), "stderr:\n{}", out.stderr);
+    assert!(
+        started.elapsed().as_secs() < 15,
+        "the proof timeout did not kill the guess"
+    );
+}
+
+// R49: a guessed proof run that goes over the memory limit drops the guess with one notice.
+#[test]
+fn mu_47_shared_guess_over_memory_limit_is_dropped() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    let grow = "s=$(head -c 10485760 /dev/zero | tr '\\0' a); i=0; while [ $i -lt 5 ]; do s=$s$s; i=$((i+1)); done";
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  {grow}
+  sleep 30
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&["--max-memory-mb", "32"]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert_eq!(
+        count_phrase(&out.stderr, "Matching test dropped:"),
+        1,
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line.starts_with("Matching test dropped:") && line.contains("memory limit")),
+        "stderr:\n{}",
+        out.stderr
+    );
+}
+
+// R49: a guessed proof run whose output cannot be read drops the guess with one notice.
+#[test]
+fn mu_47_shared_guess_output_unreadable_is_dropped() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  echo "running many tests"
+  exit 0
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert_eq!(count_phrase(&out.stderr, "Matching test dropped:"), 1);
+    assert!(
+        out.stderr.contains("could not be read"),
+        "stderr:\n{}",
+        out.stderr
+    );
+}
+
+// R51: when the second baseline fails too, the run exits 2.
+#[test]
+fn mu_47_shared_guess_breaks_second_baseline_exits_two() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  : > "$MU47_SCRATCH/break"
+  echo "running 1 test"
+  exit 0
+fi
+echo full >> "$MU47_LOG"
+if [ -e "$MU47_SCRATCH/break" ]; then
+  exit 1
+fi
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 2,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr
+            .contains("Baseline failed for src/foo.rs in worker 0: cargo test"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line.starts_with("Matching test dropped:")
+                && line.contains("full command failed")),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(!out.stdout.contains("KILLED"), "stdout:\n{}", out.stdout);
+}
+
+// R53: with one worker the proof runs have no timeout, so a slow guessed run is not killed.
+#[test]
+fn mu_47_shared_one_worker_proof_has_no_timeout() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  if {ORIGINAL}; then
+    if [ ! -e "$MU47_SCRATCH/slow" ]; then
+      : > "$MU47_SCRATCH/slow"
+      sleep 2.5
+    fi
+  fi
+  echo "running 1 test"
+  exit 0
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&["--timeout-factor", "1"]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        !out.stderr.contains("Matching test dropped"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stdout.lines().any(|line| line.starts_with("KILLED")),
+        "stdout:\n{}",
+        out.stdout
+    );
+}
+
+// R54: a guessed mutant run that times out gets the second run of MU-21.
+#[test]
+fn mu_47_shared_timed_out_guessed_mutant_gets_second_run() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  if {ORIGINAL}; then
+    echo "running 1 test"
+    exit 0
+  fi
+  echo mutant-guess >> "$MU47_LOG"
+  if [ ! -e "$MU47_SCRATCH/count" ]; then
+    : > "$MU47_SCRATCH/count"
+    sleep 30
+  fi
+  echo "running 1 test"
+  exit 1
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&["--timeout-factor", "1"]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stdout
+            .lines()
+            .any(|line| line.starts_with("KILLED") && line.contains("src/foo.rs:2 < -> <=")),
+        "stdout:\n{}",
+        out.stdout
+    );
+    assert_eq!(fx.count("mutant-guess"), 2, "runs: {:?}", fx.log_lines());
+    assert_eq!(fx.count("full"), 1, "runs: {:?}", fx.log_lines());
+}
+
+// R10: with one worker the mutant timeout is not shorter than the first guessed run plus the
+// full run, multiplied by the timeout factor. This case keeps the guess.
+#[test]
+fn mu_47_shared_one_worker_timeout_kept() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  if {ORIGINAL}; then
+    if [ ! -e "$MU47_SCRATCH/first" ]; then
+      : > "$MU47_SCRATCH/first"
+      echo "running 1 test"
+      sleep 1
+      exit 0
+    fi
+    echo "running 1 test"
+    exit 0
+  fi
+  echo slow-guess-start >> "$MU47_LOG"
+  sleep 2.5
+  echo slow-guess-end >> "$MU47_LOG"
+  echo "running 1 test"
+  exit 0
+fi
+if {ORIGINAL}; then
+  if [ ! -e "$MU47_SCRATCH/full" ]; then
+    : > "$MU47_SCRATCH/full"
+    sleep 0.5
+  fi
+  exit 0
+fi
+exit 0"#
+    ));
+    let out = fx.run(&base_args(&["--timeout-factor", "2"]));
+    assert_eq!(
+        out.code, 3,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert_eq!(fx.count("slow-guess-end"), 1, "runs: {:?}", fx.log_lines());
+}
+
+// R10: the same timeout holds when rule 4 drops the guess.
+#[test]
+fn mu_47_shared_one_worker_timeout_dropped() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  if [ ! -e "$MU47_SCRATCH/first" ]; then
+    : > "$MU47_SCRATCH/first"
+    echo "running 1 test"
+    sleep 1
+    exit 1
+  fi
+  echo "running 1 test"
+  exit 0
+fi
+if {ORIGINAL}; then
+  if [ ! -e "$MU47_SCRATCH/full" ]; then
+    : > "$MU47_SCRATCH/full"
+    sleep 0.5
+  fi
+  exit 0
+fi
+echo slow-full-start >> "$MU47_LOG"
+sleep 2.5
+echo slow-full-end >> "$MU47_LOG"
+exit 0"#
+    ));
+    let out = fx.run(&base_args(&["--timeout-factor", "2"]));
+    assert_eq!(
+        out.code, 3,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert_eq!(
+        count_phrase(&out.stderr, "Matching test dropped:"),
+        1,
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert_eq!(fx.count("slow-full-end"), 1, "runs: {:?}", fx.log_lines());
+}
+
+// R11: stdout, exit code and snapshot are the same with and without the guess.
+struct Compare {
+    with: RunOutput,
+    without: RunOutput,
+}
+
+fn compare_guess_off() -> Compare {
+    let script = r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  echo "running 1 test"
+  if grep -q 'a <= b' src/foo.rs; then
+    exit 1
+  fi
+  exit 0
+fi
+echo full >> "$MU47_LOG"
+grep -q 'a < b' src/foo.rs && grep -q 'a == b' src/foo.rs"#;
+    let with_fx = setup(TWO, &[("tests/foo.rs", TEST)]);
+    with_fx.fake_cargo(script);
+    let with = with_fx.run(&base_args(&[]));
+    let without_fx = setup(TWO, &[("tests/foo.rs", TEST)]);
+    without_fx.fake_cargo(script);
+    let without = without_fx.run(&base_args(&["--fast-test-command", "true"]));
+    assert_eq!(
+        with.code, 0,
+        "with stdout:\n{}\nstderr:\n{}",
+        with.stdout, with.stderr
+    );
+    assert_eq!(
+        without.code, 0,
+        "without stdout:\n{}\nstderr:\n{}",
+        without.stdout, without.stderr
+    );
+    let with_tex = RunOutput {
+        code: with.code,
+        stdout: with.stdout,
+        snapshots: snapshots(with_fx.dir.path()),
+    };
+    let without_tex = RunOutput {
+        code: without.code,
+        stdout: without.stdout,
+        snapshots: snapshots(without_fx.dir.path()),
+    };
+    Compare {
+        with: with_tex,
+        without: without_tex,
+    }
+}
+
+#[test]
+fn mu_47_shared_same_stdout() {
+    let compare = compare_guess_off();
+    assert_eq!(compare.with.stdout, compare.without.stdout);
+}
+
+#[test]
+fn mu_47_shared_same_exit_code() {
+    let compare = compare_guess_off();
+    assert_eq!(compare.with.code, compare.without.code);
+}
+
+#[test]
+fn mu_47_shared_same_snapshot() {
+    let compare = compare_guess_off();
+    assert_eq!(compare.with.snapshots, compare.without.snapshots);
+}
+
+// R56: a sample with no matching test file makes no guess and runs the full command.
+#[test]
+fn mu_47_shared_no_matching_file_gives_no_guess() {
+    let fx = setup(ONE, &[]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  exit 1
+fi
+echo "full $*" >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        !out.stderr.contains("Matching test first"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        !out.stderr.contains("No matching test first"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert_eq!(fx.log_lines().len(), 2, "runs: {:?}", fx.log_lines());
+}
+
+// R58: the last stderr line gives the number of mutants that the guess killed.
+#[test]
+fn mu_47_shared_last_line_counts_guess_kills() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo "running 1 test"
+  if {ORIGINAL}; then
+    exit 0
+  fi
+  exit 1
+fi
+echo full >> "$MU47_LOG"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    let last = out.stderr.lines().last().unwrap_or("");
+    assert_eq!(
+        last, "Matching test killed 1 mutants.",
+        "stderr:\n{}",
+        out.stderr
+    );
+}
+
+// R41: a command that is not `cargo test` gives no guess when a matching test exists.
+#[test]
+fn mu_47_shared_foreign_command_prints_no_matching_reason() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    write(
+        fx.dir.path(),
+        "check.sh",
+        "#!/bin/sh\ngrep -q 'a < b' src/foo.rs\n",
+    );
+    let out = fx.run(&base_args(&["--test-command", "sh check.sh"]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stderr
+            .lines()
+            .any(|line| line == "No matching test first: the test command is not cargo test"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stdout.lines().any(|line| line.starts_with("KILLED")),
+        "stdout:\n{}",
+        out.stdout
+    );
+}
+
+// R47: the guessed command runs in the same folder as the full command. The source is in a
+// package below the project root.
+#[test]
+fn mu_47_shared_guess_runs_in_the_command_folder() {
+    let dir = project();
+    write(dir.path(), "pkg/Cargo.toml", CARGO);
+    write(dir.path(), "pkg/src/foo.rs", ONE);
+    write(dir.path(), "pkg/tests/foo.rs", TEST);
+    let bin = tempfile::tempdir().expect("bin");
+    let scratch = tempfile::tempdir().expect("scratch");
+    let log = scratch.path().join("runs.log");
+    let path = bin.path().join("cargo");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$2\" = \"--test\" ]; then\n  echo \"guess $PWD\" >> '{}'\n  echo \"running 1 test\"\n  exit 0\nfi\necho \"full $PWD\" >> '{}'\n{}\n",
+        log.display(),
+        log.display(),
+        ORIGINAL
+    );
+    fs::write(&path, script).expect("write");
+    let mut permissions = fs::metadata(&path).expect("meta").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&path, permissions).expect("chmod");
+    let env_path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = run_env(
+        dir.path(),
+        &["--no-coverage", "--max-workers", "1"],
+        &[("PATH", &env_path)],
+    );
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    let runs = logged(&log);
+    assert!(!runs.is_empty(), "runs: {runs:?}");
+    let folders: Vec<&str> = runs
+        .iter()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .collect();
+    assert!(
+        folders.iter().all(|folder| folder.ends_with("/pkg")),
+        "runs: {runs:?}"
+    );
+    assert!(
+        folders.windows(2).all(|pair| pair[0] == pair[1]),
+        "runs: {runs:?}"
+    );
+}

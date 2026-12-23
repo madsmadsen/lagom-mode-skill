@@ -70,6 +70,10 @@ Options:
                                 for each mutant, and as a second baseline.
                                 An exit code that is not 0 kills the mutant.
                                 The mutant timeout comes from the full baseline.
+                                When omitted, mutator looks for the test file
+                                that matches each source file and runs it
+                                first after proving it on the unchanged code.
+                                The value true turns the guess off.
   --timeout-factor <number>     Mutant timeout, as a multiple of the baseline
                                 duration. Default: 10. The timeout is at least
                                 2 seconds.
@@ -970,6 +974,10 @@ struct Tally {
     survived: bool,
     /// The memory of a group could not be read (MU-46 rule 15).
     unreadable: bool,
+    /// A matching test was guessed for a file (MU-47).
+    guess_selected: bool,
+    /// The mutants that a matching-test guess killed (MU-47).
+    guess_killed: usize,
 }
 
 impl Tally {
@@ -988,6 +996,8 @@ impl Tally {
             self.baseline_failed = true;
             return;
         }
+        self.guess_selected |= result.guess_selected;
+        self.guess_killed += result.guess_killed;
         print!("{}", format_site_log(&result.sites, &result.statuses));
         self.survived |= result.forms.iter().any(|form| form.survived > 0);
         self.forms.extend(result.forms);
@@ -1000,6 +1010,9 @@ impl Tally {
         }
         for path in &self.written {
             eprintln!("Wrote {path}");
+        }
+        if self.guess_selected {
+            eprintln!("Matching test killed {} mutants.", self.guess_killed);
         }
     }
 }

@@ -185,6 +185,10 @@ pub struct RunResult {
     /// The error text when the memory of a test group could not be read, which ends the run
     /// (MU-46 rule 15).
     pub unreadable: Option<String>,
+    /// A guessed matching test (MU-47) was chosen for the file.
+    pub guess_selected: bool,
+    /// The number of mutants that the guessed matching test killed (MU-47).
+    pub guess_killed: usize,
 }
 
 #[cfg(test)]
