@@ -1301,3 +1301,12 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Wrote `plans/mutator-matching-test-first.md`: a draft for review. Reason: one mutant can cost minutes when the full test command is slow.
 - Opus and Fable reviewed the plan five times, and each round of findings went into it. The last edits after the fifth round have no review.
 - `plan-check` of the plan reports no finding. No code changed, and no narrow command was run for Python, TypeScript, Go, Java, C#, or Clojure.
+
+## 2026-12-23: TypeScript narrow fixes (MU-47, W3 round 2)
+
+- `src/narrow.rs`: the config list now holds every default Vitest, Vite and Jest config extension (`vite.config.mts`, `.cts`, `.mjs`, `.cjs`; `jest.config.mts`, `.cts`), so a threshold in any default config file refuses a guess (R82).
+- `marked_threshold` also reads the plain numeric thresholds of Vitest before version 1 (`lines`, `functions`, `branches`, `statements` and the `100` shortcut), and a number key only matches when a value follows (R82).
+- `count_line` strips ANSI color sequences before it reads the Vitest, Jest and `node --test` summaries, so a CI or forced-color run still sees its test count (R83).
+- `is_matching_name` and `node_name` use one `file_name` helper with `Option` chains, which removes two uncovered early-return branches.
+- Tests: `mu_47_typescript_coverage_threshold` covers the new config names, the old numeric thresholds and non-threshold coverage settings. `mu_47_typescript_check_output` covers colored summaries of all three runners.
+- Not run: a real Vitest 0.x project, and a real run with `CI=1`.

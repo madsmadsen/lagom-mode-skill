@@ -1101,7 +1101,7 @@ mod typescript {
     const NODE_EXTENSIONS: [&str; 3] = ["js", "mjs", "cjs"];
 
     /// The runner configuration files that can set a coverage threshold.
-    const CONFIGS: [&str; 14] = [
+    const CONFIGS: [&str; 20] = [
         "vitest.config.ts",
         "vitest.config.mts",
         "vitest.config.cts",
@@ -1109,11 +1109,17 @@ mod typescript {
         "vitest.config.mjs",
         "vitest.config.cjs",
         "vite.config.ts",
+        "vite.config.mts",
+        "vite.config.cts",
         "vite.config.js",
+        "vite.config.mjs",
+        "vite.config.cjs",
         "jest.config.js",
         "jest.config.ts",
         "jest.config.mjs",
         "jest.config.cjs",
+        "jest.config.mts",
+        "jest.config.cts",
         "jest.config.json",
         "package.json",
     ];
@@ -1172,18 +1178,20 @@ mod typescript {
         })
     }
 
+    /// The file name of `path` as text, if it has one.
+    fn file_name(path: &Path) -> Option<&str> {
+        path.file_name().and_then(OsStr::to_str)
+    }
+
     /// True for `<stem>.test.<ext>` or `<stem>.spec.<ext>` with a script extension.
     fn is_matching_name(path: &Path, stem: &str) -> bool {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
-            return false;
-        };
-        let Some(rest) = name.strip_prefix(stem).and_then(|r| r.strip_prefix('.')) else {
-            return false;
-        };
-        let Some((kind, ext)) = rest.split_once('.') else {
-            return false;
-        };
-        (kind == "test" || kind == "spec") && EXTENSIONS.contains(&ext)
+        file_name(path)
+            .and_then(|name| name.strip_prefix(stem))
+            .and_then(|rest| rest.strip_prefix('.'))
+            .and_then(|rest| rest.split_once('.'))
+            .is_some_and(|(kind, ext)| {
+                (kind == "test" || kind == "spec") && EXTENSIONS.contains(&ext)
+            })
     }
 
     /// True when the test is beside the source or below a folder named `__tests__`.
@@ -1196,16 +1204,10 @@ mod typescript {
 
     /// True for the `foo.test.js`, `foo.test.mjs` or `foo.test.cjs` name of `node --test`.
     fn node_name(path: &Path, stem: &str) -> bool {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
-            return false;
-        };
-        let Some(rest) = name
-            .strip_prefix(stem)
+        file_name(path)
+            .and_then(|name| name.strip_prefix(stem))
             .and_then(|rest| rest.strip_prefix(".test."))
-        else {
-            return false;
-        };
-        NODE_EXTENSIONS.contains(&rest)
+            .is_some_and(|ext| NODE_EXTENSIONS.contains(&ext))
     }
 
     /// The one matching test, or the reason that no runner runs it or more than one exists.
@@ -1372,8 +1374,29 @@ mod typescript {
             || code.starts_with("/*");
         !comment && {
             let lower = code.to_ascii_lowercase();
-            lower.contains("coveragethreshold") || lower.contains("thresholds")
+            lower.contains("coveragethreshold")
+                || lower.contains("thresholds")
+                || lower.contains("100:")
+                || lower.contains("\"100\"")
+                || lower.contains("'100'")
+                || number_threshold(&lower)
         }
+    }
+
+    /// True for the plain numeric thresholds of Vitest before version 1.
+    fn number_threshold(lower: &str) -> bool {
+        ["lines", "functions", "branches", "statements"]
+            .iter()
+            .any(|key| {
+                lower.split(key).skip(1).any(|tail| {
+                    let value = tail
+                        .trim_start_matches(['"', '\'', ' '])
+                        .trim_start_matches(':')
+                        .trim_start_matches('=')
+                        .trim_start_matches(['"', '\'', ' ']);
+                    value.starts_with(|character: char| character.is_ascii_digit())
+                })
+            })
     }
 }
 
@@ -1382,7 +1405,7 @@ fn summary_tests(output: &str) -> CheckResult {
     let mut ran = false;
     let mut unreadable = false;
     for line in output.lines() {
-        match count_line(line.trim()) {
+        match count_line(line) {
             Some(Ok(count)) if count > 0 => ran = true,
             Some(Ok(_)) => {}
             Some(Err(())) => unreadable = true,
@@ -1393,6 +1416,8 @@ fn summary_tests(output: &str) -> CheckResult {
 }
 
 fn count_line(line: &str) -> Option<Result<usize, ()>> {
+    let plain = strip_color(line);
+    let line = plain.trim();
     if let Some(rest) = line.strip_prefix("Tests:") {
         return Some(jest_total(rest));
     }
@@ -1400,6 +1425,22 @@ fn count_line(line: &str) -> Option<Result<usize, ()>> {
         return Some(vitest_total(rest));
     }
     node_rest(line).map(node_total)
+}
+
+/// Removes the ANSI color sequences from a line of runner output.
+fn strip_color(line: &str) -> String {
+    let mut plain = String::with_capacity(line.len());
+    let mut escape = false;
+    for character in line.chars() {
+        if escape {
+            escape = !character.is_ascii_alphabetic();
+        } else if character == '\u{1b}' {
+            escape = true;
+        } else {
+            plain.push(character);
+        }
+    }
+    plain
 }
 
 fn node_rest(line: &str) -> Option<&str> {
@@ -2993,6 +3034,50 @@ mod tests {
                 "jest.config.json",
                 "{\"coverageThreshold\":{\"global\":{\"lines\":80}}}\n",
             ),
+            (
+                "vite.config.mts",
+                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vite.config.cts",
+                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vite.config.mjs",
+                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vite.config.cjs",
+                "module.exports = { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "jest.config.mts",
+                "export default { coverageThreshold: { global: { lines: 80 } } };\n",
+            ),
+            (
+                "jest.config.cts",
+                "module.exports = { coverageThreshold: { global: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { enabled: true, lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.js",
+                "export default { test: { coverage: { enabled: true, functions: 70 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { branches: 60, statements: 50 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { 100: true } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { \"lines\": 80 } } };\n",
+            ),
         ] {
             let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
             write(sample.root.path(), path, text);
@@ -3014,6 +3099,8 @@ mod tests {
         );
         for text in [
             "export default { test: {} };\n",
+            "export default { test: { coverage: { enabled: true, provider: \"v8\" } } };\n",
+            "export default { test: { coverage: { exclude: [\"**/lines.js\"] } } };\n",
             "// thresholds: { lines: 80 }\n/* coverageThreshold */\n * thresholds\nexport default {};\n",
             "# thresholds\n",
         ] {
@@ -3281,6 +3368,19 @@ mod tests {
                 CheckResult::Ran,
             ),
             ("Tests: 0 total\nℹ tests 2\n", CheckResult::Ran),
+            (
+                "\u{1b}[2m Tests  \u{1b}[22m\u{1b}[32m2 passed\u{1b}[39m \u{1b}[90m(2)\u{1b}[39m\n",
+                CheckResult::Ran,
+            ),
+            (
+                "\u{1b}[2mTests:       \u{1b}[22m2 passed, 2 total\n",
+                CheckResult::Ran,
+            ),
+            (
+                "\u{1b}[2m Tests  \u{1b}[90mno tests\u{1b}[39m\n",
+                CheckResult::NoTest,
+            ),
+            ("\u{1b}[32mℹ tests 2\u{1b}[39m\n", CheckResult::Ran),
             (
                 "Tests: 0 total\nTests: many total\n",
                 CheckResult::Unreadable,
