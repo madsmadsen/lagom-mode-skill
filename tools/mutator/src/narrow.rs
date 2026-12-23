@@ -1388,7 +1388,8 @@ mod typescript {
         ["lines", "functions", "branches", "statements"]
             .iter()
             .any(|key| {
-                lower.split(key).skip(1).any(|tail| {
+                lower.match_indices(key).any(|(at, _)| {
+                    let tail = &lower[at + key.len()..];
                     let value = tail
                         .trim_start_matches(['"', '\'', ' '])
                         .trim_start_matches(':')
@@ -3077,6 +3078,18 @@ mod tests {
             (
                 "vitest.config.ts",
                 "export default { test: { coverage: { \"lines\": 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { thresholds: { perFile: true } } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { \"100\": true } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { '100': true } } };\n",
             ),
         ] {
             let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
