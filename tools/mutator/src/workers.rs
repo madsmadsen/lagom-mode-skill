@@ -879,13 +879,14 @@ fn run_mutant(
 /// command killed nothing. A memory kill of the user fast command ends the mutant too (MU-46
 /// rule 12). A memory kill of the guessed command goes on to the full command (MU-47 rule 6).
 fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> MutantRun {
+    let guessed = matches!(plan.fast, Some(FastCommand::Guess { .. }));
     match plan.fast {
         Some(FastCommand::User(fast)) => {
             let (fast_result, _) = run_checked(plan.runner, fast, cwd, limits, slot);
             if fast_result.memory_killed || outcome_of(&fast_result) == Status::Killed {
                 return MutantRun {
                     result: fast_result,
-                    by_guess: false,
+                    by_guess: guessed,
                 };
             }
         }
@@ -894,7 +895,7 @@ fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> Mu
             if outcome_of(&fast_result) == Status::Killed {
                 return MutantRun {
                     result: fast_result,
-                    by_guess: true,
+                    by_guess: guessed,
                 };
             }
         }
@@ -903,7 +904,7 @@ fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> Mu
     let (result, _) = run_checked(plan.runner, plan.command, cwd, limits, slot);
     MutantRun {
         result,
-        by_guess: false,
+        by_guess: guessed,
     }
 }
 
@@ -925,7 +926,10 @@ fn execute(
     let mutated = apply_site(plan.text, site.start, site.end, &site.mutant);
     let run = run_mutant(directory, plan, &mutated, slot)?;
     let status = outcome_of(&run.result);
-    Ok((status, run.by_guess && status == Status::Killed))
+    let by_guess = matches!(status, Status::Killed)
+        .then_some(run.by_guess)
+        .unwrap_or_default();
+    Ok((status, by_guess))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1194,7 +1198,7 @@ fn drop_output_links(worker: &Path, root: &Path, cwd: &Path) -> io::Result<()> {
 
 /// The result of one file's mutants: a halt, the mutants the guess killed, and the reason a
 /// guess was dropped (MU-47 rule 4 or rule 5).
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct RunOutcome {
     pub halt: Option<Halt>,
     pub guess_killed: usize,
@@ -1238,11 +1242,7 @@ pub fn run_mutants_counted(
     outcomes: &mut BTreeMap<String, Status>,
 ) -> RunOutcome {
     if sites.is_empty() {
-        return RunOutcome {
-            halt: None,
-            guess_killed: 0,
-            dropped: None,
-        };
+        return RunOutcome::default();
     }
     let text =
         str::from_utf8(original).unwrap_or_else(|error| panic!("{file_key} is not UTF-8: {error}"));
@@ -1386,7 +1386,7 @@ fn setup_guess<'a>(
     Ok(match spec.baseline {
         Baseline::Root(timeout) => timeout,
         Baseline::Worker(factor) => {
-            timeout_for(proofs[0].guess_seconds + proofs[0].full_seconds, factor)
+            timeout_for_sum(proofs[0].guess_seconds, proofs[0].full_seconds, factor)
         }
     })
 }
@@ -1589,9 +1589,14 @@ fn second_baseline(
         }
         Baseline::Worker(factor) => {
             sole_baseline(&directories[0], root, spec.cwd, runner, &commands, pool)
-                .map(|seconds| timeout_for(first_guess_seconds + seconds, factor))
+                .map(|seconds| timeout_for_sum(first_guess_seconds, seconds, factor))
         }
     }
+}
+
+/// The timeout after the first guessed run and the full run, times the timeout factor.
+fn timeout_for_sum(first: f64, second: f64, factor: f64) -> Duration {
+    timeout_for(first + second, factor)
 }
 
 /// Adds the results of the workers to `outcomes`. A stop wins over them, because the children of
@@ -2006,6 +2011,45 @@ mod tests {
 
         assert_eq!(outcomes.get("moved-id"), Some(&Status::Survived));
         assert_eq!(fs::read(&source).unwrap(), original);
+    }
+
+    // R10: the mutant timeout adds the first guessed run and the full run before the factor.
+    #[test]
+    fn mu_47_shared_timeout_adds_first_and_full_runs() {
+        assert_eq!(timeout_for_sum(2.0, 3.0, 1.0), Duration::from_secs(5));
+    }
+
+    // R41: execute reports no guess kill when a moved site survives the check.
+    #[test]
+    fn mu_47_shared_moved_site_reports_no_guess_kill() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "src/x.txt", "a > b\n");
+        let source = root.join("src/x.txt");
+        let original = fs::read(&source).unwrap();
+        let sites = [site(2, 3, "zzz", "<", "moved-id")];
+        let command = Command::Shell("true".to_owned());
+        let mut outcomes = BTreeMap::new();
+        let outcome = run_mutants_counted(
+            root,
+            &source,
+            &original,
+            &sites,
+            1,
+            &CommandRunner::default(),
+            &RunSpec {
+                command: &command,
+                fast: None,
+                cwd: root,
+                baseline: Baseline::Worker(10.0),
+                memory: roomy(),
+                read_memory: memory::group_memory_bytes,
+            },
+            "src/x.txt",
+            &mut outcomes,
+        );
+        assert_eq!(outcomes.get("moved-id"), Some(&Status::Survived));
+        assert_eq!(outcome.guess_killed, 0);
     }
 
     // MU-21: a timed-out mutant gets a second run, whatever its seconds say.
