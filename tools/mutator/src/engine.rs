@@ -477,10 +477,10 @@ fn apply_selected(
         runner::test_plan(target.root, target.path, target.language, opts.test_command);
     let chosen = choose_fast(target, &cwd, &command, opts);
     *guess_selected = chosen.selected();
-    let baseline = match choose_baseline(target, selected, &command, &cwd, runner, opts, baselines)
-    {
+    let count = workers::worker_count(selected.len(), opts.max_workers);
+    let baseline = match choose_baseline(target, count, &command, &cwd, runner, opts, baselines) {
         Ok(baseline) => baseline,
-        Err(result) => return Some(result),
+        Err(result) => return Some(*result),
     };
     let spec = workers::RunSpec {
         command: &command,
@@ -559,14 +559,13 @@ fn choose_fast(target: &Target, cwd: &Path, command: &Command, opts: &MutateOpti
 /// Gives the root baseline or the one-worker baseline, or the run result that ends the file.
 fn choose_baseline(
     target: &Target,
-    selected: &[Site],
+    count: usize,
     command: &Command,
     cwd: &Path,
     runner: &CommandRunner,
     opts: &MutateOptions,
     baselines: &mut Baselines,
-) -> Result<workers::Baseline, RunResult> {
-    let count = workers::worker_count(selected.len(), opts.max_workers);
+) -> Result<workers::Baseline, Box<RunResult>> {
     if count == 1 {
         return Ok(workers::Baseline::Worker(opts.timeout_factor));
     }
@@ -578,14 +577,14 @@ fn choose_baseline(
         let pool = MemoryPool::new(opts.memory.budget, 1, opts.read_memory);
         measure_baseline(runner, command, cwd, &pool)
     })
-    .map_err(|error| unreadable_run(target.file_key, error))?;
+    .map_err(|error| Box::new(unreadable_run(target.file_key, error)))?;
     if !measured.passed {
-        return Err(baseline_failure(
+        return Err(Box::new(baseline_failure(
             target.file_key,
             command,
             measured,
             opts.memory,
-        ));
+        )));
     }
     Ok(workers::Baseline::Root(timeout_for(
         measured.seconds,
