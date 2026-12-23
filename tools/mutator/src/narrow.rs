@@ -104,7 +104,13 @@ fn running_tests(output: &str) -> CheckResult {
             Err(_) => unreadable = true,
         }
     }
-    check_result(ran, unreadable)
+    if ran {
+        CheckResult::Ran
+    } else if unreadable {
+        CheckResult::Unreadable
+    } else {
+        CheckResult::NoTest
+    }
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -739,14 +745,21 @@ mod python {
         ".coveragerc",
     ];
 
+    /// Whether a unittest command holds `discover` directly after `unittest`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Discover {
+        Pytest,
+        Unittest { present: bool },
+    }
+
     /// A parsed Python test command and its runner.
     struct Parsed {
         runner: Runner,
         words: Vec<String>,
         /// The index in `words` of the first flag word after the runner.
         flags: usize,
-        /// True when `discover` comes directly after `unittest`.
-        discover: bool,
+        /// The `discover` state of the command.
+        discover: Discover,
     }
 
     impl Parsed {
@@ -854,9 +867,7 @@ mod python {
     /// The files below `cwd` that match the pytest or unittest test name of the source file.
     fn find_matching_tests(cwd: &Path, names: &TestNames) -> Vec<PathBuf> {
         matching_files(cwd, |path| {
-            let Some(name) = path.file_name() else {
-                return false;
-            };
+            let name = path.file_name().unwrap_or_default();
             name == OsStr::new(&names.test) || name == OsStr::new(&names.other)
         })
     }
@@ -927,15 +938,15 @@ mod python {
     }
 
     /// The flags of a runner; unittest returns whether it holds `discover`.
-    fn parse_flags(runner: Runner, flags: &[String]) -> Result<bool, String> {
+    fn parse_flags(runner: Runner, flags: &[String]) -> Result<Discover, String> {
         match runner {
             Runner::Pytest => {
                 for word in flags {
                     pytest_flag(word)?;
                 }
-                Ok(false)
+                Ok(Discover::Pytest)
             }
-            Runner::Unittest => unittest_flags(flags),
+            Runner::Unittest => unittest_flags(flags).map(|present| Discover::Unittest { present }),
         }
     }
 
@@ -991,10 +1002,10 @@ mod python {
     /// The full command with the narrowing arguments of the runner.
     fn guessed_command(command: &Command, parsed: &Parsed, argument: &str) -> Command {
         let mut words = parsed.words.clone();
-        match parsed.runner {
-            Runner::Pytest => words.extend(["-x".to_owned(), argument.to_owned()]),
-            Runner::Unittest => {
-                if !parsed.discover {
+        match parsed.discover {
+            Discover::Pytest => words.extend(["-x".to_owned(), argument.to_owned()]),
+            Discover::Unittest { present } => {
+                if !present {
                     words.insert(parsed.flags, "discover".to_owned());
                 }
                 words.extend(["-p".to_owned(), argument.to_owned()]);
@@ -2006,6 +2017,18 @@ mod tests {
                 "{command:?}"
             );
         }
+        assert_eq!(
+            py_refused(&sample, &argv(&["python3", "-m", "unittest", "--"])),
+            "`--` is not allowed"
+        );
+        assert_eq!(
+            py_refused(&sample, &argv(&["python3", "-m", "unittest", "foo"])),
+            "the test filter foo is not allowed"
+        );
+        assert_eq!(
+            py_refused(&sample, &argv(&["python3", "-m", "unittest", "-v"])),
+            "the flag -v is not allowed"
+        );
     }
 
     // R72: a refused command form, an unknown runner, or a test filter gives no guess.
