@@ -1295,3 +1295,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - PRD (rules 14 and 15, the U5 words of rule 9, MU-20, MU-25, MU-35, MU-36 rule 3, AC-44 cases 15 and 16, the risk row), README and `parity/fixes.toml` carry the texts. The entry `memory-cap` is still `approved = false`.
 - Hand check: the real read of the footprint ran inside the sandbox of the agent and worked. The test `mu_46_the_memory_of_a_live_group_is_above_zero` and the real memory limit tests pass, so `proc_pid_rusage` is not refused there.
 - Not run: the timing of one read in the real guest of `ci/linux-vm` (step 4), and the scratch run with a 6 GiB host reading (step 5). `cargo check` for a Linux target is not possible here: the installed Linux targets have no C compiler and no sysroot for the tree-sitter build scripts.
+
+## 2026-12-23: plan to run the matching test first (MU-47)
+
+- Wrote `plans/mutator-matching-test-first.md`: a draft for review. Reason: one mutant can cost minutes when the full test command is slow.
+- Opus and Fable reviewed the plan five times, and each round of findings went into it. The last edits after the fifth round have no review.
+- `plan-check` of the plan reports no finding. No code changed, and no narrow command was run for Python, TypeScript, Go, Java, C#, or Clojure.
