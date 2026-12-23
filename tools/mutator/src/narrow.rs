@@ -749,68 +749,115 @@ mod python {
         discover: bool,
     }
 
+    impl Parsed {
+        fn check(&self) -> TestCheck {
+            match self.runner {
+                Runner::Pytest => TestCheck::Pytest,
+                Runner::Unittest => TestCheck::Unittest,
+            }
+        }
+    }
+
+    /// The two test file names that can match a Python source stem.
+    struct TestNames {
+        test: String,
+        other: String,
+    }
+
+    fn test_names(stem: &str) -> TestNames {
+        TestNames {
+            test: format!("test_{stem}.py"),
+            other: format!("{stem}_test.py"),
+        }
+    }
+
     pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
         let root = absolute(root);
         let cwd = absolute(cwd);
         let source = absolute(source);
-        let Some(stem) = source.file_stem().and_then(OsStr::to_str) else {
-            return Narrowed::NoMatch;
-        };
-        let test_name = format!("test_{stem}.py");
-        let other_name = format!("{stem}_test.py");
-        let all = find_matching_tests(&cwd, &test_name, &other_name);
-        if all.is_empty() {
-            return Narrowed::NoMatch;
+        match guess_for(&root, &cwd, &source, command) {
+            Ok(Some(guess)) => Narrowed::Guess(guess),
+            Ok(None) => Narrowed::NoMatch,
+            Err(reason) => Narrowed::Refused(reason),
         }
-        let parsed = match parse_command(command) {
-            Ok(parsed) => parsed,
-            Err(reason) => return Narrowed::Refused(reason),
+    }
+
+    fn guess_for(
+        root: &Path,
+        cwd: &Path,
+        source: &Path,
+        command: &Command,
+    ) -> Result<Option<Guess>, String> {
+        let Some(stem) = source.file_stem().and_then(OsStr::to_str) else {
+            return Ok(None);
         };
-        let found: Vec<PathBuf> = match parsed.runner {
+        let names = test_names(stem);
+        let all = find_matching_tests(cwd, &names);
+        if all.is_empty() {
+            return Ok(None);
+        }
+        let parsed = parse_command(command)?;
+        let Some(test) = pick_test(all, parsed.runner, &names.test)? else {
+            return Ok(None);
+        };
+        let test_path = relative_test_path(&test, cwd)?;
+        let argument = test_argument(parsed.runner, test_path, &names.test)?;
+        if parsed.runner == Runner::Pytest && coverage_threshold(root, cwd) {
+            return Err("the pytest configuration sets a coverage threshold".to_owned());
+        }
+        Ok(Some(Guess {
+            command: guessed_command(command, &parsed, &argument),
+            check: parsed.check(),
+            test_path: PathBuf::from(test_path),
+        }))
+    }
+
+    /// The one matching test of the runner, none, or the reason that more than one exists.
+    fn pick_test(
+        all: Vec<PathBuf>,
+        runner: Runner,
+        test_name: &str,
+    ) -> Result<Option<PathBuf>, String> {
+        let found: Vec<PathBuf> = match runner {
             Runner::Pytest => all,
             Runner::Unittest => all
                 .into_iter()
-                .filter(|path| path.file_name().and_then(OsStr::to_str) == Some(test_name.as_str()))
+                .filter(|path| path.file_name() == Some(OsStr::new(test_name)))
                 .collect(),
         };
-        let test = match found.len() {
-            0 => return Narrowed::NoMatch,
-            1 => found[0].clone(),
-            count => return Narrowed::Refused(format!("{count} matching test files")),
-        };
-        let Some(test_path) = test.strip_prefix(&cwd).ok().and_then(Path::to_str) else {
-            return Narrowed::Refused("the matching test path cannot be used".to_owned());
-        };
-        let argument = match parsed.runner {
+        match found.len() {
+            0 => Ok(None),
+            1 => Ok(found.into_iter().next()),
+            count => Err(format!("{count} matching test files")),
+        }
+    }
+
+    fn relative_test_path<'a>(test: &'a Path, cwd: &Path) -> Result<&'a str, String> {
+        test.strip_prefix(cwd)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| "the matching test path cannot be used".to_owned())
+    }
+
+    fn test_argument(runner: Runner, test_path: &str, test_name: &str) -> Result<String, String> {
+        let argument = match runner {
             Runner::Pytest => test_path.to_owned(),
-            Runner::Unittest => test_name,
+            Runner::Unittest => test_name.to_owned(),
         };
-        if !safe_argument(&argument) {
-            return Narrowed::Refused("the matching test name is not safe in a command".to_owned());
+        if safe_argument(&argument) {
+            Ok(argument)
+        } else {
+            Err("the matching test name is not safe in a command".to_owned())
         }
-        if parsed.runner == Runner::Pytest && coverage_threshold(&root, &cwd) {
-            return Narrowed::Refused(
-                "the pytest configuration sets a coverage threshold".to_owned(),
-            );
-        }
-        let check = match parsed.runner {
-            Runner::Pytest => TestCheck::Pytest,
-            Runner::Unittest => TestCheck::Unittest,
-        };
-        Narrowed::Guess(Guess {
-            command: guessed_command(command, &parsed, &argument),
-            check,
-            test_path: PathBuf::from(test_path),
-        })
     }
 
     /// The files below `cwd` that match the pytest or unittest test name of the source file.
-    fn find_matching_tests(cwd: &Path, test_name: &str, other_name: &str) -> Vec<PathBuf> {
+    fn find_matching_tests(cwd: &Path, names: &TestNames) -> Vec<PathBuf> {
         matching_files(cwd, |path| {
             let Some(name) = path.file_name() else {
                 return false;
             };
-            name == OsStr::new(test_name) || name == OsStr::new(other_name)
+            name == OsStr::new(&names.test) || name == OsStr::new(&names.other)
         })
     }
 
@@ -908,21 +955,32 @@ mod python {
     fn unittest_flags(flags: &[String]) -> Result<bool, String> {
         let mut discover = false;
         for (index, word) in flags.iter().enumerate() {
-            match word.as_str() {
-                "discover" if index == 0 => discover = true,
-                "discover" => return Err("discover is not directly after unittest".to_owned()),
-                "-q" => {}
-                word if pattern_filter(word) => {
-                    return Err("the command has -p or -k".to_owned());
+            if word == "discover" {
+                if index != 0 {
+                    return Err("discover is not directly after unittest".to_owned());
                 }
-                "--" => return Err("`--` is not allowed".to_owned()),
-                word if word.starts_with('-') => {
-                    return Err(format!("the flag {word} is not allowed"));
-                }
-                word => return Err(format!("the test filter {word} is not allowed")),
+                discover = true;
+            } else {
+                unittest_flag(word)?;
             }
         }
         Ok(discover)
+    }
+
+    fn unittest_flag(word: &str) -> Result<(), String> {
+        if word == "-q" {
+            return Ok(());
+        }
+        if pattern_filter(word) {
+            return Err("the command has -p or -k".to_owned());
+        }
+        if word == "--" {
+            return Err("`--` is not allowed".to_owned());
+        }
+        if word.starts_with('-') {
+            return Err(format!("the flag {word} is not allowed"));
+        }
+        Err(format!("the test filter {word} is not allowed"))
     }
 
     /// True for the unittest `-p` pattern or `-k` filter options.
