@@ -2059,6 +2059,42 @@ mod tests {
         assert_eq!(outcome.guess_killed, 0);
     }
 
+    // MU-39, MU-47: the user fast command is not the matching-test guess, so its kills do not
+    // count as guess kills.
+    #[test]
+    fn mu_47_shared_user_fast_command_kills_do_not_count_as_guess_kills() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "src/x.txt", "a > b\n");
+        let source = root.join("src/x.txt");
+        let original = fs::read(&source).unwrap();
+        let sites = [site(2, 3, ">", "<", "user-kill")];
+        let command = Command::Shell("exit 0".to_owned());
+        let fast = Command::Shell("grep -q 'a > b' src/x.txt".to_owned());
+        let mut outcomes = BTreeMap::new();
+        let outcome = run_mutants_counted(
+            root,
+            &source,
+            &original,
+            &sites,
+            1,
+            &CommandRunner::default(),
+            &RunSpec {
+                command: &command,
+                fast: Some(FastCommand::User(&fast)),
+                cwd: root,
+                baseline: Baseline::Worker(10.0),
+                memory: roomy(),
+                read_memory: memory::group_memory_bytes,
+            },
+            "src/x.txt",
+            &mut outcomes,
+        );
+        assert!(outcome.halt.is_none(), "{:?}", outcome.halt);
+        assert_eq!(outcomes.get("user-kill"), Some(&Status::Killed));
+        assert_eq!(outcome.guess_killed, 0);
+    }
+
     // MU-21: a timed-out mutant gets a second run, whatever its seconds say.
     #[test]
     fn mu_21_a_timed_out_run_needs_a_second_run() {
