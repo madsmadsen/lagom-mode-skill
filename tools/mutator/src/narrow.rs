@@ -1598,7 +1598,7 @@ mod typescript {
         let end = coverage_key_end(chars, i)?;
         let open = coverage_object_open(chars, end)?;
         let close = matching_brace(chars, open)?;
-        Some((body_has_threshold(&chars[open + 1..close]), close + 1))
+        Some((body_has_threshold(&chars[open + 1..close]), close))
     }
 
     /// The index after a `coverage` key at `i`, plain or quoted.
@@ -1707,7 +1707,10 @@ mod typescript {
         if !is_ident_start(first) {
             return None;
         }
-        let end = ident_end(segment, 0);
+        let end = segment
+            .iter()
+            .take_while(|character| is_ident_char(**character))
+            .count();
         let key: String = segment[..end].iter().collect();
         Some((key, &segment[end..]))
     }
@@ -3574,6 +3577,14 @@ mod tests {
                 "vitest.config.ts",
                 "export default { test: { coverage: { provider: \"http://x\", lines: 80 } } };\n",
             ),
+            (
+                "vitest.config.ts",
+                "export const name = \"x\" # coverage: { lines: 80 }\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const ratio = 1 / # coverage: { lines: 80 }\n",
+            ),
             ("vitest.config.ts", "config.test.coverage['lines'] = 80;\n"),
             (
                 "vitest.config.ts",
@@ -3645,6 +3656,9 @@ mod tests {
             "export default { test: {} };\n/* a * thresholds */\n",
             "export default { test: { coverage: { reporter: 'a, lines: 80' } } };\n",
             "export default { test: { coverage: { provider: \"v8x\" } } }; // thresholds\n",
+            "export default { test: { coverage: { provider: \"\" } } }; // thresholds\n",
+            "export default { test: { coverage: { exclude: ['it\\'s'] } } }; // thresholds\n",
+            "export default { test: {} };\n/*/ thresholds */\n",
             "// comment\n * thresholds\n",
             "$coverage.test.lines = 80;\n",
             "export default { test: { coverage: { enabled: true, } } };\n",
