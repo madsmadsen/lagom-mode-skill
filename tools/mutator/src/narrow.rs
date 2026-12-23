@@ -1392,53 +1392,69 @@ mod typescript {
     fn strip_comments(text: &str) -> String {
         let chars: Vec<char> = text.chars().collect();
         let mut out = String::with_capacity(text.len());
-        let mut line_start = true;
         let mut i = 0;
         while i < chars.len() {
             let c = chars[i];
             if is_quote(c) {
                 let end = skip_string(&chars, i);
                 out.extend(&chars[i..end]);
-                line_start = false;
                 i = end;
-            } else if c == '/' && chars.get(i + 1) == Some(&'/') {
-                while i < chars.len() && chars[i] != '\n' {
-                    i += 1;
-                }
-            } else if c == '/' && chars.get(i + 1) == Some(&'*') {
+            } else if let Some(end) = line_comment_end(&chars, i, &out) {
+                i = end;
+            } else if let Some((end, newlines)) = block_comment_end(&chars, i) {
                 out.push(' ');
-                i = skip_block_comment(&chars, i, &mut out, &mut line_start);
-            } else if line_start && (c == '#' || c == '*') {
-                while i < chars.len() && chars[i] != '\n' {
-                    i += 1;
-                }
+                out.extend(std::iter::repeat_n('\n', newlines));
+                i = end;
             } else {
                 out.push(c);
-                line_start = c == '\n' || (line_start && c.is_whitespace());
                 i += 1;
             }
         }
         out
     }
 
-    fn skip_block_comment(
-        chars: &[char],
-        start: usize,
-        out: &mut String,
-        line_start: &mut bool,
-    ) -> usize {
+    fn line_start(out: &str) -> bool {
+        out.rsplit('\n')
+            .next()
+            .is_none_or(|line| line.trim().is_empty())
+    }
+
+    fn line_comment_end(chars: &[char], i: usize, out: &str) -> Option<usize> {
+        let c = chars[i];
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            return Some(skip_line(chars, i));
+        }
+        if line_start(out) && (c == '#' || c == '*') {
+            return Some(skip_line(chars, i));
+        }
+        None
+    }
+
+    fn skip_line(chars: &[char], start: usize) -> usize {
+        let mut i = start;
+        while i < chars.len() && chars[i] != '\n' {
+            i += 1;
+        }
+        i
+    }
+
+    /// The end of a block comment at `start` and the number of newlines inside it.
+    fn block_comment_end(chars: &[char], start: usize) -> Option<(usize, usize)> {
+        if chars[start] != '/' || chars.get(start + 1) != Some(&'*') {
+            return None;
+        }
         let mut i = start + 2;
+        let mut newlines = 0;
         while i < chars.len() {
             if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
-                return i + 2;
+                return Some((i + 2, newlines));
             }
             if chars[i] == '\n' {
-                out.push('\n');
-                *line_start = true;
+                newlines += 1;
             }
             i += 1;
         }
-        chars.len()
+        Some((chars.len(), newlines))
     }
 
     fn skip_string(chars: &[char], start: usize) -> usize {
