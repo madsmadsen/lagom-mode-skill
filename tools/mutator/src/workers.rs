@@ -1351,6 +1351,20 @@ fn setup_guess<'a>(
     command: &Command,
     check: TestCheck,
 ) -> Result<Duration, Halt> {
+    if matches!(check, TestCheck::Pytest) {
+        let timeout = match spec.baseline {
+            Baseline::Root(timeout) => Some(timeout),
+            Baseline::Worker(_) => None,
+        };
+        let worker = mapped_cwd(&setup.directories[0], root, spec.cwd);
+        if let Some(reason) =
+            collection_drop(&worker, runner, spec.command, command, timeout, pool)?
+        {
+            setup.drop_guess(&reason);
+            setup.fast = None;
+            return baseline_timeout(&setup.directories, root, runner, spec, pool);
+        }
+    }
     let proofs = prove_guess(&setup.directories, root, runner, spec, pool, command, check)?;
     if let Some(proof) = proofs.iter().find(|proof| proof.full_failed) {
         setup.drop_guess("the full command failed after the guess");
@@ -1382,6 +1396,46 @@ fn setup_guess<'a>(
             timeout_for_sum(proofs[0].guess_seconds, proofs[0].full_seconds, factor)
         }
     })
+}
+
+/// Runs the pytest collection check of MU-47 in the first worker folder, once for the file. It
+/// drops the guess when a command fails, or when the guessed list holds a test that the full
+/// list leaves out.
+fn collection_drop(
+    cwd: &Path,
+    runner: &CommandRunner,
+    command: &Command,
+    guess: &Command,
+    timeout: Option<Duration>,
+    pool: &MemoryPool,
+) -> Result<Option<String>, Halt> {
+    let full = proof_guess(
+        runner,
+        &narrow::collect_command(command),
+        cwd,
+        timeout,
+        pool,
+        0,
+    )?;
+    if failed(&full) {
+        return Ok(Some(
+            "the full command failed the collection check".to_owned(),
+        ));
+    }
+    let guessed = proof_guess(
+        runner,
+        &narrow::collect_command(guess),
+        cwd,
+        timeout,
+        pool,
+        0,
+    )?;
+    if failed(&guessed) {
+        return Ok(Some(
+            "the guessed command failed the collection check".to_owned(),
+        ));
+    }
+    Ok(narrow::collection_problem(&full.output, &guessed.output))
 }
 
 /// Creates the worker folders of `run` and prepares each one for the mutants.
@@ -3438,5 +3492,47 @@ mod tests {
         );
         assert_eq!(outcome.guess_killed, 0);
         assert!(outcomes.is_empty());
+    }
+
+    // R44, R75: the collection check in the worker drops the guess when a command fails, or when
+    // the guessed list holds a test that the full list leaves out.
+    #[test]
+    fn mu_47_python_collection_check_worker_cases() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = roomy_pool();
+        let runner = CommandRunner::default();
+        let run = |full: &str, guess: &str| {
+            collection_drop(
+                dir.path(),
+                &runner,
+                &Command::Shell(full.to_owned()),
+                &Command::Shell(guess.to_owned()),
+                None,
+                &pool,
+            )
+            .expect("no halt")
+        };
+        assert_eq!(
+            run("false", "echo pkg/test_foo.py::test_lt"),
+            Some("the full command failed the collection check".to_owned())
+        );
+        assert_eq!(
+            run("echo pkg/test_foo.py::test_lt", "false"),
+            Some("the guessed command failed the collection check".to_owned())
+        );
+        assert_eq!(
+            run(
+                "echo pkg/test_foo.py::test_lt",
+                "echo pkg/test_foo.py::test_lt"
+            ),
+            None
+        );
+        assert_eq!(
+            run(
+                "echo tests/test_other.py::test_other",
+                "echo pkg/test_foo.py::test_lt"
+            ),
+            Some("the guessed command collects a test that the full command leaves out".to_owned())
+        );
     }
 }

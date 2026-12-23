@@ -16,6 +16,10 @@ use crate::runner::Command;
 pub enum TestCheck {
     /// Cargo: a `running N tests` line with N above 0.
     RunningTests,
+    /// pytest: a `passed` count above 0.
+    Pytest,
+    /// unittest: a `Ran N tests` line with N above 0.
+    Unittest,
 }
 
 /// What mutator saw in the output of a checked run.
@@ -62,6 +66,7 @@ pub fn narrow(
 ) -> Narrowed {
     match language {
         Language::Rust => rust::narrow(root, cwd, source, command),
+        Language::Python => python::narrow(root, cwd, source, command),
         _ => Narrowed::NoMatch,
     }
 }
@@ -70,6 +75,8 @@ pub fn narrow(
 pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
     match check {
         TestCheck::RunningTests => running_tests(output),
+        TestCheck::Pytest => pytest_passed(output),
+        TestCheck::Unittest => unittest_ran(output),
     }
 }
 
@@ -97,6 +104,81 @@ fn running_tests(output: &str) -> CheckResult {
             Err(_) => unreadable = true,
         }
     }
+    check_result(ran, unreadable)
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Files below `cwd` that `accept` takes, in sorted order. The walk does not enter skipped
+/// folders or links.
+fn matching_files(cwd: &Path, accept: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![cwd.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                pending.extend(rust::dir_to_visit(&path));
+            } else if kind.is_file() && accept(&path) {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The command with the pytest collection check words at its end.
+pub fn collect_command(command: &Command) -> Command {
+    const WORDS: [&str; 2] = ["--collect-only", "--verbosity=-1"];
+    match command {
+        Command::Shell(text) => Command::Shell(format!("{} {}", text.trim(), WORDS.join(" "))),
+        Command::Argv(parts) => {
+            let mut words = parts.clone();
+            words.extend(WORDS.map(str::to_owned));
+            Command::Argv(words)
+        }
+    }
+}
+
+/// Why the collection check drops the guess, or None when every collected guess test is in the
+/// full list.
+pub fn collection_problem(full_output: &str, guessed_output: &str) -> Option<String> {
+    let guessed = collected_tests(guessed_output);
+    if guessed.is_empty() {
+        return Some("the collection check collected no tests".to_owned());
+    }
+    let full = collected_tests(full_output);
+    if guessed.iter().any(|test| !full.contains(test)) {
+        return Some(
+            "the guessed command collects a test that the full command leaves out".to_owned(),
+        );
+    }
+    None
+}
+
+/// The pytest node ids that a collection run printed: unindented lines with `::`.
+fn collected_tests(output: &str) -> Vec<String> {
+    let mut tests = Vec::new();
+    for line in output.lines() {
+        let line = line.trim_end();
+        if line == line.trim_start() && line.contains("::") {
+            tests.push(line.to_owned());
+        }
+    }
+    tests
+}
+
+/// The result of a check when a valid line showed a test, or another line was unreadable.
+fn check_result(ran: bool, unreadable: bool) -> CheckResult {
     if ran {
         CheckResult::Ran
     } else if unreadable {
@@ -106,8 +188,54 @@ fn running_tests(output: &str) -> CheckResult {
     }
 }
 
-fn absolute(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+/// Reads pytest's `passed` count. A summary token `passed` after a number above 0 shows that a
+/// test ran. A `passed` token without a number before it makes the output unreadable, unless
+/// another line shows that a test ran.
+fn pytest_passed(output: &str) -> CheckResult {
+    let mut ran = false;
+    let mut unreadable = false;
+    for line in output.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        for (index, token) in tokens.iter().enumerate() {
+            if token.trim_end_matches(',') != "passed" {
+                continue;
+            }
+            match index
+                .checked_sub(1)
+                .and_then(|before| tokens[before].parse::<usize>().ok())
+            {
+                Some(count) if count > 0 => ran = true,
+                Some(_) => {}
+                None => unreadable = true,
+            }
+        }
+    }
+    check_result(ran, unreadable)
+}
+
+/// Reads unittest's `Ran N tests` line. A valid line with N above 0 shows that a test ran. A
+/// line that starts with `Ran ` but does not hold a number and a test word makes the output
+/// unreadable, unless another line shows that a test ran.
+fn unittest_ran(output: &str) -> CheckResult {
+    let mut ran = false;
+    let mut unreadable = false;
+    for line in output.lines() {
+        let Some(rest) = line.trim().strip_prefix("Ran ") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let count = parts.next().and_then(|word| word.parse::<usize>().ok());
+        let word = parts.next();
+        match (count, word) {
+            (Some(number), Some("tests" | "test")) => {
+                if number > 0 {
+                    ran = true;
+                }
+            }
+            _ => unreadable = true,
+        }
+    }
+    check_result(ran, unreadable)
 }
 
 /// The Rust rules of MU-47.
@@ -196,9 +324,7 @@ mod rust {
     /// The source shape and target conditions of the Rust table.
     fn source_problem(source: &Path, package: &Path, stem: &str) -> Option<String> {
         if !safe_test_name(stem) {
-            return Some(
-                "the test name is not made of ASCII letters, digits, _ and -".to_owned(),
-            );
+            return Some("the test name is not made of ASCII letters, digits, _ and -".to_owned());
         }
         if let Err(reason) = check_source(source, package) {
             return Some(reason);
@@ -306,33 +432,13 @@ mod rust {
     /// build output are not entered.
     fn matching_tests(root: &Path, cwd: &Path, stem: &str, package: Option<&Path>) -> Vec<PathBuf> {
         let wanted = format!("{stem}.rs");
-        let mut found = Vec::new();
-        let mut pending = vec![cwd.to_path_buf()];
-        while let Some(current) = pending.pop() {
-            let Ok(entries) = fs::read_dir(&current) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                if kind.is_dir() {
-                    pending.extend(dir_to_visit(&path));
-                } else if kind.is_file()
-                    && entry.file_name() == wanted.as_str()
-                    && is_package_test(root, &path, package)
-                {
-                    found.push(path);
-                }
-            }
-        }
-        found.sort();
-        found
+        matching_files(cwd, |path| {
+            path.file_name() == Some(OsStr::new(&wanted)) && is_package_test(root, path, package)
+        })
     }
 
     /// The folder to search next: a directory that the search enters.
-    fn dir_to_visit(path: &Path) -> Option<PathBuf> {
+    pub(super) fn dir_to_visit(path: &Path) -> Option<PathBuf> {
         let name = path.file_name()?.to_str()?;
         (!skipped_dir(name)).then(|| path.to_path_buf())
     }
@@ -589,7 +695,7 @@ mod rust {
     }
 
     /// True for `NAME=value` with a shell name before the first '='.
-    fn env_name(word: &str) -> Option<&str> {
+    pub(super) fn env_name(word: &str) -> Option<&str> {
         let (name, _) = word.split_once('=')?;
         let mut chars = name.chars();
         let first = chars.next()?;
@@ -610,6 +716,262 @@ mod rust {
             return Err("a shell operator is not allowed".to_owned());
         }
         Ok(())
+    }
+}
+
+/// The Python rules of MU-47.
+mod python {
+    use super::*;
+
+    /// The Python test runners that MU-47 knows.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Runner {
+        Pytest,
+        Unittest,
+    }
+
+    /// The files that can set a pytest or coverage threshold.
+    const CONFIGS: [&str; 5] = [
+        "pytest.ini",
+        "pyproject.toml",
+        "setup.cfg",
+        "tox.ini",
+        ".coveragerc",
+    ];
+
+    /// A parsed Python test command and its runner.
+    struct Parsed {
+        runner: Runner,
+        words: Vec<String>,
+        /// The index in `words` of the first flag word after the runner.
+        flags: usize,
+        /// True when `discover` comes directly after `unittest`.
+        discover: bool,
+    }
+
+    pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
+        let root = absolute(root);
+        let cwd = absolute(cwd);
+        let source = absolute(source);
+        let Some(stem) = source.file_stem().and_then(OsStr::to_str) else {
+            return Narrowed::NoMatch;
+        };
+        let test_name = format!("test_{stem}.py");
+        let other_name = format!("{stem}_test.py");
+        let all = find_matching_tests(&cwd, &test_name, &other_name);
+        if all.is_empty() {
+            return Narrowed::NoMatch;
+        }
+        let parsed = match parse_command(command) {
+            Ok(parsed) => parsed,
+            Err(reason) => return Narrowed::Refused(reason),
+        };
+        let found: Vec<PathBuf> = match parsed.runner {
+            Runner::Pytest => all,
+            Runner::Unittest => all
+                .into_iter()
+                .filter(|path| path.file_name().and_then(OsStr::to_str) == Some(test_name.as_str()))
+                .collect(),
+        };
+        let test = match found.len() {
+            0 => return Narrowed::NoMatch,
+            1 => found[0].clone(),
+            count => return Narrowed::Refused(format!("{count} matching test files")),
+        };
+        let Some(test_path) = test.strip_prefix(&cwd).ok().and_then(Path::to_str) else {
+            return Narrowed::Refused("the matching test path cannot be used".to_owned());
+        };
+        let argument = match parsed.runner {
+            Runner::Pytest => test_path.to_owned(),
+            Runner::Unittest => test_name,
+        };
+        if !safe_argument(&argument) {
+            return Narrowed::Refused("the matching test name is not safe in a command".to_owned());
+        }
+        if parsed.runner == Runner::Pytest && coverage_threshold(&root, &cwd) {
+            return Narrowed::Refused(
+                "the pytest configuration sets a coverage threshold".to_owned(),
+            );
+        }
+        let check = match parsed.runner {
+            Runner::Pytest => TestCheck::Pytest,
+            Runner::Unittest => TestCheck::Unittest,
+        };
+        Narrowed::Guess(Guess {
+            command: guessed_command(command, &parsed, &argument),
+            check,
+            test_path: PathBuf::from(test_path),
+        })
+    }
+
+    /// The files below `cwd` that match the pytest or unittest test name of the source file.
+    fn find_matching_tests(cwd: &Path, test_name: &str, other_name: &str) -> Vec<PathBuf> {
+        matching_files(cwd, |path| {
+            let Some(name) = path.file_name() else {
+                return false;
+            };
+            name == OsStr::new(test_name) || name == OsStr::new(other_name)
+        })
+    }
+
+    /// True when `argument` is a plain relative path or test name that a shell keeps as one word,
+    /// and does not start like a flag.
+    fn safe_argument(argument: &str) -> bool {
+        !argument.starts_with('-')
+            && argument.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'/')
+            })
+    }
+
+    /// Parses the command words and flags against the Python table of MU-47.
+    fn parse_command(command: &Command) -> Result<Parsed, String> {
+        let words = command_words(command)?;
+        let env = words
+            .iter()
+            .take_while(|word| rust::env_name(word).is_some())
+            .count();
+        let (runner, after) = runner_at(&words[env..])?;
+        let flags = env + after;
+        let discover = parse_flags(runner, &words[flags..])?;
+        Ok(Parsed {
+            runner,
+            words,
+            flags,
+            discover,
+        })
+    }
+
+    fn command_words(command: &Command) -> Result<Vec<String>, String> {
+        match command {
+            Command::Shell(text) => {
+                rust::shell_problem(text)?;
+                Ok(text.split_whitespace().map(str::to_owned).collect())
+            }
+            Command::Argv(parts) => Ok(parts.clone()),
+        }
+    }
+
+    /// The runner at `rest[0]` and the index of its first flag word.
+    fn runner_at(rest: &[String]) -> Result<(Runner, usize), String> {
+        match rest.first().map(String::as_str) {
+            Some("pytest") => return Ok((Runner::Pytest, 1)),
+            Some(word) if is_python(word) => {}
+            _ => return Err("the test command is not pytest or unittest".to_owned()),
+        }
+        if rest.get(1).map(String::as_str) != Some("-m") {
+            return Err("the test command is not pytest or unittest".to_owned());
+        }
+        match rest.get(2).map(String::as_str) {
+            Some("pytest") => Ok((Runner::Pytest, 3)),
+            Some("unittest") => Ok((Runner::Unittest, 3)),
+            _ => Err("the test command is not pytest or unittest".to_owned()),
+        }
+    }
+
+    /// True for a Python interpreter word: `python`, `python3`, `python3.12` or a path to one.
+    fn is_python(word: &str) -> bool {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        let Some(rest) = name.strip_prefix("python") else {
+            return false;
+        };
+        rest.is_empty()
+            || (rest.starts_with(|c: char| c.is_ascii_digit())
+                && rest.chars().all(|c| c.is_ascii_digit() || c == '.'))
+    }
+
+    /// The flags of a runner; unittest returns whether it holds `discover`.
+    fn parse_flags(runner: Runner, flags: &[String]) -> Result<bool, String> {
+        match runner {
+            Runner::Pytest => {
+                for word in flags {
+                    pytest_flag(word)?;
+                }
+                Ok(false)
+            }
+            Runner::Unittest => unittest_flags(flags),
+        }
+    }
+
+    fn pytest_flag(word: &str) -> Result<(), String> {
+        if word == "--" {
+            return Err("`--` is not allowed".to_owned());
+        }
+        if word == "-q" || word == "-x" {
+            return Ok(());
+        }
+        if word.starts_with('-') {
+            return Err(format!("the flag {word} is not allowed"));
+        }
+        Err(format!("the test filter {word} is not allowed"))
+    }
+
+    fn unittest_flags(flags: &[String]) -> Result<bool, String> {
+        let mut discover = false;
+        for (index, word) in flags.iter().enumerate() {
+            match word.as_str() {
+                "discover" if index == 0 => discover = true,
+                "discover" => return Err("discover is not directly after unittest".to_owned()),
+                "-q" => {}
+                word if pattern_filter(word) => {
+                    return Err("the command has -p or -k".to_owned());
+                }
+                "--" => return Err("`--` is not allowed".to_owned()),
+                word if word.starts_with('-') => {
+                    return Err(format!("the flag {word} is not allowed"));
+                }
+                word => return Err(format!("the test filter {word} is not allowed")),
+            }
+        }
+        Ok(discover)
+    }
+
+    /// True for the unittest `-p` pattern or `-k` filter options.
+    fn pattern_filter(word: &str) -> bool {
+        word.starts_with("-p") || word.starts_with("-k")
+    }
+
+    /// The full command with the narrowing arguments of the runner.
+    fn guessed_command(command: &Command, parsed: &Parsed, argument: &str) -> Command {
+        let mut words = parsed.words.clone();
+        match parsed.runner {
+            Runner::Pytest => words.extend(["-x".to_owned(), argument.to_owned()]),
+            Runner::Unittest => {
+                if !parsed.discover {
+                    words.insert(parsed.flags, "discover".to_owned());
+                }
+                words.extend(["-p".to_owned(), argument.to_owned()]);
+            }
+        }
+        match command {
+            Command::Shell(_) => Command::Shell(words.join(" ")),
+            Command::Argv(_) => Command::Argv(words),
+        }
+    }
+
+    /// True when a pytest or coverage config at `cwd` up to `root` sets a coverage threshold.
+    fn coverage_threshold(root: &Path, cwd: &Path) -> bool {
+        cwd.ancestors()
+            .take_while(|dir| dir.starts_with(root))
+            .any(dir_sets_threshold)
+    }
+
+    fn dir_sets_threshold(dir: &Path) -> bool {
+        CONFIGS
+            .iter()
+            .any(|name| config_sets_threshold(&dir.join(name)))
+    }
+
+    fn config_sets_threshold(path: &Path) -> bool {
+        fs::read_to_string(path).is_ok_and(|text| text.lines().any(line_sets_threshold))
+    }
+
+    fn line_sets_threshold(line: &str) -> bool {
+        let code = line.trim();
+        if code.starts_with('#') || code.starts_with(';') {
+            return false;
+        }
+        let lower = code.to_ascii_lowercase();
+        lower.contains("fail_under") || lower.contains("cov-fail-under")
     }
 }
 
@@ -810,13 +1172,7 @@ mod tests {
                 Command::Shell("cargo test".to_owned()),
                 argv(&["cargo", "test"]),
             ] {
-                let result = narrow(
-                    root.path(),
-                    root.path(),
-                    &source,
-                    Language::Rust,
-                    &command,
-                );
+                let result = narrow(root.path(), root.path(), &source, Language::Rust, &command);
                 assert!(
                     matches!(result, Narrowed::Refused(_)),
                     "{name}: {command:?}: {result:?}"
@@ -1281,5 +1637,635 @@ mod tests {
             ),
             CheckResult::Ran
         );
+    }
+
+    struct PySample {
+        root: tempfile::TempDir,
+        source: PathBuf,
+    }
+
+    fn py_sample() -> PySample {
+        let root = tempdir().expect("tempdir");
+        write(
+            root.path(),
+            "pkg/foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        write(root.path(), "pkg/test_foo.py", "import unittest\n");
+        let source = root.path().join("pkg/foo.py");
+        PySample { root, source }
+    }
+
+    fn py_narrow(sample: &PySample, command: &Command) -> Narrowed {
+        narrow(
+            sample.root.path(),
+            sample.root.path(),
+            &sample.source,
+            Language::Python,
+            command,
+        )
+    }
+
+    fn py_guess(sample: &PySample, command: &Command) -> Guess {
+        match py_narrow(sample, command) {
+            Narrowed::Guess(guess) => guess,
+            other => panic!("expected a guess, got {other:?}"),
+        }
+    }
+
+    fn py_refused(sample: &PySample, command: &Command) -> String {
+        match py_narrow(sample, command) {
+            Narrowed::Refused(reason) => reason,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    fn py_fixture(relative: &str) -> PySample {
+        let root = tempdir().expect("tempdir");
+        write(
+            root.path(),
+            "pkg/foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        write(root.path(), relative, "def test_lt():\n    pass\n");
+        let source = root.path().join("pkg/foo.py");
+        PySample { root, source }
+    }
+
+    // R69, R70, R71, R72: a pytest command finds test_foo.py or foo_test.py, keeps the
+    // interpreter, and the guess adds `-x <path>`.
+    #[test]
+    fn mu_47_python_pytest_command() {
+        let sample = py_sample();
+        let found = py_guess(&sample, &argv(&["pytest"]));
+        assert_eq!(found.command, argv(&["pytest", "-x", "pkg/test_foo.py"]));
+        assert_eq!(found.check, TestCheck::Pytest);
+        assert_eq!(found.test_path, PathBuf::from("pkg/test_foo.py"));
+        let found = py_guess(&sample, &argv(&["python3", "-m", "pytest"]));
+        assert_eq!(
+            found.command,
+            argv(&["python3", "-m", "pytest", "-x", "pkg/test_foo.py"])
+        );
+        let found = py_guess(
+            &sample,
+            &argv(&["/venv/bin/python3.12", "-m", "pytest", "-q", "-x"]),
+        );
+        assert_eq!(
+            found.command,
+            argv(&[
+                "/venv/bin/python3.12",
+                "-m",
+                "pytest",
+                "-q",
+                "-x",
+                "-x",
+                "pkg/test_foo.py"
+            ])
+        );
+        let command = Command::Shell("PYTHONPATH=x python3 -m pytest -q".to_owned());
+        let found = py_guess(&sample, &command);
+        assert_eq!(
+            found.command,
+            Command::Shell("PYTHONPATH=x python3 -m pytest -q -x pkg/test_foo.py".to_owned())
+        );
+        let other = py_fixture("pkg/foo_test.py");
+        let found = py_guess(&other, &argv(&["pytest"]));
+        assert_eq!(found.command, argv(&["pytest", "-x", "pkg/foo_test.py"]));
+        assert_eq!(found.test_path, PathBuf::from("pkg/foo_test.py"));
+    }
+
+    // R70, R71, R72, R74: a unittest command finds test_foo.py only, puts `discover` directly
+    // after `unittest`, and adds `-p test_foo.py`.
+    #[test]
+    fn mu_47_python_unittest_command() {
+        let sample = py_sample();
+        let found = py_guess(&sample, &argv(&["python3", "-m", "unittest"]));
+        assert_eq!(
+            found.command,
+            argv(&["python3", "-m", "unittest", "discover", "-p", "test_foo.py"])
+        );
+        assert_eq!(found.check, TestCheck::Unittest);
+        assert_eq!(found.test_path, PathBuf::from("pkg/test_foo.py"));
+        let found = py_guess(&sample, &argv(&["python3", "-m", "unittest", "-q"]));
+        assert_eq!(
+            found.command,
+            argv(&[
+                "python3",
+                "-m",
+                "unittest",
+                "discover",
+                "-q",
+                "-p",
+                "test_foo.py"
+            ])
+        );
+        let found = py_guess(
+            &sample,
+            &argv(&["python3", "-m", "unittest", "discover", "-q"]),
+        );
+        assert_eq!(
+            found.command,
+            argv(&[
+                "python3",
+                "-m",
+                "unittest",
+                "discover",
+                "-q",
+                "-p",
+                "test_foo.py"
+            ])
+        );
+        let found = py_guess(
+            &sample,
+            &Command::Shell("python3 -m unittest -q".to_owned()),
+        );
+        assert_eq!(
+            found.command,
+            Command::Shell("python3 -m unittest discover -q -p test_foo.py".to_owned())
+        );
+        for command in [
+            argv(&["python3", "-m", "unittest", "-q", "discover"]),
+            argv(&["python3", "-m", "unittest", "discover", "discover"]),
+            argv(&["python3", "-m", "unittest", "discover", "-q", "discover"]),
+        ] {
+            assert_eq!(
+                py_refused(&sample, &command),
+                "discover is not directly after unittest"
+            );
+        }
+        let other = py_fixture("pkg/foo_test.py");
+        assert_eq!(
+            py_narrow(&other, &argv(&["python3", "-m", "unittest"])),
+            Narrowed::NoMatch
+        );
+        let both = py_fixture("pkg/foo_test.py");
+        write(both.root.path(), "pkg/test_foo.py", "import unittest\n");
+        let found = py_guess(&both, &argv(&["python3", "-m", "unittest"]));
+        assert_eq!(found.test_path, PathBuf::from("pkg/test_foo.py"));
+        write(both.root.path(), "other/test_foo.py", "import unittest\n");
+        assert_eq!(
+            py_refused(&both, &argv(&["python3", "-m", "unittest"])),
+            "2 matching test files"
+        );
+    }
+
+    // R75: the collection check appends `--collect-only --verbosity=-1` to both commands, and
+    // drops the guess when a guessed test is not in the full list.
+    #[test]
+    fn mu_47_python_collection_check() {
+        assert_eq!(
+            collect_command(&argv(&["pytest", "-x", "pkg/test_foo.py"])),
+            argv(&[
+                "pytest",
+                "-x",
+                "pkg/test_foo.py",
+                "--collect-only",
+                "--verbosity=-1"
+            ])
+        );
+        assert_eq!(
+            collect_command(&Command::Shell("python3 -m pytest -q".to_owned())),
+            Command::Shell("python3 -m pytest -q --collect-only --verbosity=-1".to_owned())
+        );
+        let full = "tests/test_other.py::test_other\npkg/test_foo.py::Foo::test_lt\n  indented::line\n\n2 tests collected in 0.01s\n";
+        let some = "pkg/test_foo.py::Foo::test_lt\n\n1 test collected in 0.00s\n";
+        assert_eq!(collection_problem(full, some), None);
+        let extra = "pkg/test_foo.py::Foo::test_lt\npkg/test_foo.py::test_b\n";
+        assert_eq!(
+            collection_problem(full, extra),
+            Some("the guessed command collects a test that the full command leaves out".to_owned())
+        );
+        let none = "3 tests collected in 0.00s\n  indented::line\n";
+        assert_eq!(
+            collection_problem(full, none),
+            Some("the collection check collected no tests".to_owned())
+        );
+        assert_eq!(
+            collection_problem("", some),
+            Some("the guessed command collects a test that the full command leaves out".to_owned())
+        );
+        assert_eq!(
+            collection_problem(
+                "pkg/test_foo.py::test_lt\r\n",
+                "pkg/test_foo.py::test_lt\r\n"
+            ),
+            None
+        );
+    }
+
+    // R73: a pytest or coverage configuration that sets a coverage threshold refuses a guess.
+    #[test]
+    fn mu_47_python_coverage_threshold() {
+        for (path, text) in [
+            ("pytest.ini", "[pytest]\naddopts = --cov-fail-under=80\n"),
+            (
+                "pyproject.toml",
+                "[tool.coverage.report]\nfail_under = 90\n",
+            ),
+            ("setup.cfg", "[coverage:report]\nfail_under = 90\n"),
+            ("tox.ini", "[pytest]\naddopts = --cov-fail-under=80\n"),
+            (".coveragerc", "[report]\nFAIL_UNDER = 80\n"),
+        ] {
+            let sample = py_sample();
+            write(sample.root.path(), path, text);
+            assert!(
+                py_refused(&sample, &argv(&["pytest"])).contains("coverage threshold"),
+                "{path}"
+            );
+        }
+        for (path, text) in [
+            ("pytest.ini", "[pytest]\n# fail_under = 80\n"),
+            ("pytest.ini", "[pytest]\n# --cov-fail-under=80\n"),
+            ("setup.cfg", "[coverage:report]\n; fail_under = 80\n"),
+            ("pytest.ini", "[pytest]\naddopts = -q\n"),
+        ] {
+            let sample = py_sample();
+            write(sample.root.path(), path, text);
+            assert!(
+                matches!(py_narrow(&sample, &argv(&["pytest"])), Narrowed::Guess(_)),
+                "{path}: {text}"
+            );
+        }
+        let sample = py_sample();
+        write(
+            sample.root.path(),
+            "pytest.ini",
+            "[pytest]\naddopts = --cov-fail-under=80\n",
+        );
+        let sub = sample.root.path().join("pkg");
+        let result = narrow(
+            sample.root.path(),
+            &sub,
+            &sample.source,
+            Language::Python,
+            &argv(&["pytest"]),
+        );
+        assert!(matches!(result, Narrowed::Refused(_)), "{result:?}");
+        let found = py_guess(&sample, &argv(&["python3", "-m", "unittest"]));
+        assert_eq!(
+            found.command,
+            argv(&["python3", "-m", "unittest", "discover", "-p", "test_foo.py"])
+        );
+        let outer = tempdir().expect("tempdir");
+        fs::create_dir_all(outer.path().join("root")).expect("mkdir");
+        write(
+            outer.path(),
+            "pkg/foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        write(outer.path(), "pkg/test_foo.py", "import unittest\n");
+        write(
+            outer.path(),
+            "pytest.ini",
+            "[pytest]\naddopts = --cov-fail-under=80\n",
+        );
+        let source = outer.path().join("pkg/foo.py");
+        let found = narrow(
+            &outer.path().join("root"),
+            outer.path(),
+            &source,
+            Language::Python,
+            &argv(&["pytest"]),
+        );
+        assert!(matches!(found, Narrowed::Guess(_)), "{found:?}");
+    }
+
+    // R73: a unittest command with `-p` or `-k` gives no guess.
+    #[test]
+    fn mu_47_python_unittest_filter_or_pattern() {
+        let sample = py_sample();
+        for command in [
+            argv(&["python3", "-m", "unittest", "-p", "test_foo.py"]),
+            argv(&["python3", "-m", "unittest", "-k", "foo"]),
+            argv(&["python3", "-m", "unittest", "discover", "-p", "test_foo.py"]),
+            argv(&["python3", "-m", "unittest", "-pfoo"]),
+            argv(&["python3", "-m", "unittest", "-kfoo"]),
+            Command::Shell("python3 -m unittest -p test_foo.py".to_owned()),
+        ] {
+            assert_eq!(
+                py_refused(&sample, &command),
+                "the command has -p or -k",
+                "{command:?}"
+            );
+        }
+    }
+
+    // R72: a refused command form, an unknown runner, or a test filter gives no guess.
+    #[test]
+    fn mu_47_python_refused_form() {
+        let sample = py_sample();
+        for text in [
+            "pytest && true",
+            "pytest | cat",
+            "pytest > out",
+            "pytest -q 'x'",
+            "Pytest \"x\"",
+            "pytest -- foo",
+            "pytest --bogus",
+            "pytest -v",
+            "pytest tests/test_foo.py",
+            "pytest -k foo",
+            "sh check.sh",
+            "FOO=1 sh check.sh",
+            "python3 -m other",
+            "python3 -m",
+            "python3 -m pytest -k foo",
+            "pythonfoo -m pytest",
+            "python3 foo",
+        ] {
+            let command = Command::Shell(text.to_owned());
+            assert!(
+                matches!(py_narrow(&sample, &command), Narrowed::Refused(_)),
+                "{text}: {:?}",
+                py_narrow(&sample, &command)
+            );
+        }
+        assert_eq!(
+            py_refused(&sample, &Command::Shell("sh check.sh".to_owned())),
+            "the test command is not pytest or unittest"
+        );
+        assert_eq!(
+            py_refused(&sample, &argv(&["cargo", "test"])),
+            "the test command is not pytest or unittest"
+        );
+        assert_eq!(
+            py_refused(&sample, &argv(&["python", "-m"])),
+            "the test command is not pytest or unittest"
+        );
+        assert_eq!(
+            py_refused(&sample, &argv(&["python3", "-m", "pytest", "--"])),
+            "`--` is not allowed"
+        );
+        assert_eq!(
+            py_refused(&sample, &argv(&["pytest", "--collect-only"])),
+            "the flag --collect-only is not allowed"
+        );
+        assert_eq!(
+            py_refused(&sample, &argv(&["pytest", "tests/test_foo.py"])),
+            "the test filter tests/test_foo.py is not allowed"
+        );
+        assert_eq!(
+            py_refused(&sample, &Command::Shell("pytest 'x'".to_owned())),
+            "a quote is not allowed"
+        );
+        let root = tempdir().expect("tempdir");
+        write(
+            root.path(),
+            "pkg/foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        let source = root.path().join("pkg/foo.py");
+        assert_eq!(
+            narrow(
+                root.path(),
+                root.path(),
+                &source,
+                Language::Python,
+                &argv(&["pytest"])
+            ),
+            Narrowed::NoMatch
+        );
+    }
+
+    // R69, R72: every Python interpreter form keeps its word, and another runner word refuses.
+    #[test]
+    fn mu_47_python_interpreters() {
+        let sample = py_sample();
+        for word in [
+            "python",
+            "python3",
+            "python3.12",
+            "python3.12.1",
+            "/abs/.venv/bin/python",
+        ] {
+            let found = py_guess(&sample, &argv(&[word, "-m", "pytest"]));
+            assert_eq!(
+                found.command,
+                argv(&[word, "-m", "pytest", "-x", "pkg/test_foo.py"])
+            );
+        }
+        for word in [
+            "pythonfoo",
+            "python.",
+            "python-3",
+            "pypy3",
+            "/bin/",
+            "notpython",
+        ] {
+            let command = argv(&[word, "-m", "pytest"]);
+            assert_eq!(
+                py_refused(&sample, &command),
+                "the test command is not pytest or unittest",
+                "{word}"
+            );
+        }
+    }
+
+    // R71: a match in a subfolder is relative to the command folder, and skipped folders,
+    // links, and unsafe paths give no guess or refuse it.
+    #[test]
+    fn mu_47_python_subfolder() {
+        let root = tempdir().expect("tempdir");
+        write(
+            root.path(),
+            "pkg/sub/foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        write(
+            root.path(),
+            "pkg/sub/test_foo.py",
+            "def test_lt():\n    pass\n",
+        );
+        let source = root.path().join("pkg/sub/foo.py");
+        let found = match narrow(
+            root.path(),
+            root.path(),
+            &source,
+            Language::Python,
+            &argv(&["pytest"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(found.test_path, PathBuf::from("pkg/sub/test_foo.py"));
+        assert_eq!(
+            found.command,
+            argv(&["pytest", "-x", "pkg/sub/test_foo.py"])
+        );
+        let cwd = root.path().join("pkg/sub");
+        let found = match narrow(
+            root.path(),
+            &cwd,
+            &source,
+            Language::Python,
+            &argv(&["pytest"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(found.test_path, PathBuf::from("test_foo.py"));
+        assert_eq!(found.command, argv(&["pytest", "-x", "test_foo.py"]));
+        for folder in [
+            ".hidden",
+            "venv",
+            "env",
+            "node_modules",
+            "target",
+            "dist",
+            "build",
+            "out",
+            "coverage",
+        ] {
+            let sample = tempdir().expect("tempdir");
+            write(
+                sample.path(),
+                "pkg/foo.py",
+                "def lt(a, b):\n    return a < b\n",
+            );
+            write(
+                sample.path(),
+                &format!("{folder}/test_foo.py"),
+                "def test_lt():\n    pass\n",
+            );
+            let source = sample.path().join("pkg/foo.py");
+            assert_eq!(
+                narrow(
+                    sample.path(),
+                    sample.path(),
+                    &source,
+                    Language::Python,
+                    &argv(&["pytest"])
+                ),
+                Narrowed::NoMatch,
+                "{folder}"
+            );
+        }
+        let linked = tempdir().expect("tempdir");
+        write(
+            linked.path(),
+            "pkg/foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        write(linked.path(), "real.py", "def test_lt():\n    pass\n");
+        std::os::unix::fs::symlink(
+            linked.path().join("real.py"),
+            linked.path().join("test_foo.py"),
+        )
+        .expect("link");
+        let source = linked.path().join("pkg/foo.py");
+        assert_eq!(
+            narrow(
+                linked.path(),
+                linked.path(),
+                &source,
+                Language::Python,
+                &argv(&["pytest"])
+            ),
+            Narrowed::NoMatch
+        );
+        let outside = tempdir().expect("tempdir");
+        write(outside.path(), "test_foo.py", "def test_lt():\n    pass\n");
+        let linked_dir = tempdir().expect("tempdir");
+        write(
+            linked_dir.path(),
+            "pkg/foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        std::os::unix::fs::symlink(outside.path(), linked_dir.path().join("linked"))
+            .expect("link dir");
+        let source = linked_dir.path().join("pkg/foo.py");
+        assert_eq!(
+            narrow(
+                linked_dir.path(),
+                linked_dir.path(),
+                &source,
+                Language::Python,
+                &argv(&["pytest"])
+            ),
+            Narrowed::NoMatch
+        );
+        let unsafe_root = tempdir().expect("tempdir");
+        write(
+            unsafe_root.path(),
+            "pkg/my dir/foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        write(
+            unsafe_root.path(),
+            "pkg/my dir/test_foo.py",
+            "def test_lt():\n    pass\n",
+        );
+        let source = unsafe_root.path().join("pkg/my dir/foo.py");
+        assert_eq!(
+            match narrow(
+                unsafe_root.path(),
+                unsafe_root.path(),
+                &source,
+                Language::Python,
+                &argv(&["pytest"])
+            ) {
+                Narrowed::Refused(reason) => reason,
+                other => panic!("{other:?}"),
+            },
+            "the matching test name is not safe in a command"
+        );
+        let flag_root = tempdir().expect("tempdir");
+        write(
+            flag_root.path(),
+            "-foo.py",
+            "def lt(a, b):\n    return a < b\n",
+        );
+        write(
+            flag_root.path(),
+            "-foo_test.py",
+            "def test_lt():\n    pass\n",
+        );
+        let source = flag_root.path().join("-foo.py");
+        assert!(matches!(
+            narrow(
+                flag_root.path(),
+                flag_root.path(),
+                &source,
+                Language::Python,
+                &argv(&["pytest"])
+            ),
+            Narrowed::Refused(_)
+        ));
+    }
+
+    // R76, R77: the pytest and unittest output checks accept a count above 0, refuse a zero
+    // count or a missing result, and mark an unreadable line unless a valid line wins.
+    #[test]
+    fn mu_47_python_check_output() {
+        for (text, wanted) in [
+            ("1 passed in 0.01s\n", CheckResult::Ran),
+            ("2 passed, 1 warning in 0.02s\n", CheckResult::Ran),
+            ("1 failed, 2 passed in 0.03s\n", CheckResult::Ran),
+            ("0 passed in 0.00s\n", CheckResult::NoTest),
+            ("no tests ran in 0.01s\n", CheckResult::NoTest),
+            ("nothing here\n", CheckResult::NoTest),
+            ("tests passed in 0.01s\n", CheckResult::Unreadable),
+            ("many passed in 0.01s\n", CheckResult::Unreadable),
+            (
+                "many passed in 0.01s\n2 passed in 0.02s\n",
+                CheckResult::Ran,
+            ),
+        ] {
+            assert_eq!(check_output(TestCheck::Pytest, text), wanted, "{text:?}");
+        }
+        for (text, wanted) in [
+            ("Ran 1 test in 0.000s\n\nOK\n", CheckResult::Ran),
+            ("Ran 2 tests in 0.001s\n", CheckResult::Ran),
+            ("Ran 0 tests in 0.000s\n", CheckResult::NoTest),
+            ("Running 2 tests\n", CheckResult::NoTest),
+            ("nothing\n", CheckResult::NoTest),
+            ("Ran many tests\n", CheckResult::Unreadable),
+            ("Ran 2 specs\n", CheckResult::Unreadable),
+            ("Ran 2\n", CheckResult::Unreadable),
+            ("Ran tests\n", CheckResult::Unreadable),
+            ("Ran many tests\nRan 1 test\n", CheckResult::Ran),
+        ] {
+            assert_eq!(check_output(TestCheck::Unittest, text), wanted, "{text:?}");
+        }
     }
 }

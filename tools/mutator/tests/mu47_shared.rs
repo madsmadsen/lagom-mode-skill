@@ -398,7 +398,14 @@ fi
 // R9, R56: two matching files give no guess, and the line names the reason.
 #[test]
 fn mu_47_shared_two_matching_files_give_no_guess() {
-    let fx = setup(ONE, &[("tests/foo.rs", TEST), ("other/tests/foo.rs", TEST)]);
+    let fx = setup(
+        ONE,
+        &[
+            ("tests/foo.rs", TEST),
+            ("tests/other.rs", TEST),
+            ("other/tests/foo.rs", TEST),
+        ],
+    );
     fx.fake_cargo(&format!(
         r#"if [ "$2" = "--test" ]; then
   echo guess >> "$MU47_LOG"
@@ -1123,6 +1130,249 @@ mod mu_47_rust_shared {
         assert!(
             folders.windows(2).all(|pair| pair[0] == pair[1]),
             "runs: {runs:?}"
+        );
+    }
+}
+
+mod mu_47_python_shared {
+    use super::*;
+    use common::{logged, project, run_env, write};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    const PY_SOURCE: &str = "def lt(a, b):\n    return a < b\n";
+    const PY_TEST: &str = "def test_lt():\n    pass\n";
+
+    struct PyFixture {
+        dir: tempfile::TempDir,
+        bin: tempfile::TempDir,
+        log: PathBuf,
+    }
+
+    fn py_setup() -> PyFixture {
+        let dir = project();
+        write(dir.path(), "pytest.ini", "[pytest]\n");
+        write(dir.path(), "pkg/foo.py", PY_SOURCE);
+        write(dir.path(), "pkg/test_foo.py", PY_TEST);
+        write(
+            dir.path(),
+            "tests/test_other.py",
+            "def test_other():\n    pass\n",
+        );
+        let bin = tempfile::tempdir().expect("bin");
+        let log = bin.path().join("runs.log");
+        PyFixture { dir, bin, log }
+    }
+
+    impl PyFixture {
+        fn fake_python3(&self, full_collect: &str) {
+            let path = self.bin.path().join("python3");
+            let log = self.log.display();
+            let script = format!(
+                r#"#!/bin/sh
+echo "$PWD|$*" >> '{log}'
+case " $* " in
+  *" --collect-only "*)
+    case " $* " in
+      *" -x "*) echo "pkg/test_foo.py::test_lt" ;;
+      *)
+{full_collect}
+        ;;
+    esac
+    exit 0
+    ;;
+esac
+if [ "$2" = "pytest" ] && [ "$3" = "-x" ]; then
+  echo "1 passed in 0.01s"
+else
+  echo "1 passed in 0.01s"
+fi
+if grep -q 'a <= b' pkg/foo.py 2>/dev/null; then
+  exit 1
+fi
+exit 0
+"#
+            );
+            fs::write(&path, script).expect("write fake python3");
+            let mut permissions = fs::metadata(&path).expect("meta").permissions();
+            permissions.set_mode(0o755);
+            fs::set_permissions(&path, permissions).expect("chmod");
+        }
+
+        fn run(&self) -> Out {
+            let path = format!(
+                "{}:{}",
+                self.bin.path().display(),
+                std::env::var("PATH").unwrap_or_default()
+            );
+            run_env(
+                self.dir.path(),
+                &[
+                    "--no-coverage",
+                    "--mutate-all",
+                    "--max-workers",
+                    "1",
+                    "pkg/foo.py",
+                ],
+                &[("PATH", &path)],
+            )
+        }
+
+        fn runs(&self) -> Vec<String> {
+            logged(&self.log)
+        }
+
+        fn matching(&self, needle: &str) -> Vec<String> {
+            self.runs()
+                .into_iter()
+                .filter(|line| {
+                    let args = line.split_once('|').map(|(_, args)| args).unwrap_or("");
+                    args.contains(needle)
+                })
+                .collect()
+        }
+    }
+
+    // R44, R75: the collection check runs the full and guessed commands with
+    // `--collect-only --verbosity=-1` in the worker, once each, and drops a guess that
+    // collects a test outside the full list.
+    #[test]
+    fn mu_47_shared_python_collection_check_drops_guess() {
+        let fx = py_setup();
+        fx.fake_python3(r#"        echo "tests/test_other.py::test_other""#);
+        let out = fx.run();
+        assert_eq!(
+            out.code, 0,
+            "stdout:\n{}\nstderr:\n{}",
+            out.stdout, out.stderr
+        );
+        assert!(
+            out.stderr
+                .lines()
+                .any(|line| line == "Matching test first: python3 -m pytest -x pkg/test_foo.py"),
+            "stderr:\n{}",
+            out.stderr
+        );
+        assert!(
+            out.stderr.lines().any(|line| line
+                == "Matching test dropped: the guessed command collects a test that the full command leaves out"),
+            "stderr:\n{}",
+            out.stderr
+        );
+        assert!(
+            out.stderr
+                .lines()
+                .last()
+                .is_some_and(|line| line == "Matching test killed 0 mutants."),
+            "stderr:\n{}",
+            out.stderr
+        );
+        let collects = fx.matching("--collect-only");
+        assert_eq!(collects.len(), 2, "runs: {:?}", fx.runs());
+        assert_eq!(
+            collects
+                .iter()
+                .filter(|line| {
+                    line.split_once('|')
+                        .is_some_and(|(_, args)| args.contains("-x pkg/test_foo.py"))
+                })
+                .count(),
+            1,
+            "runs: {:?}",
+            fx.runs()
+        );
+        assert!(
+            collects
+                .iter()
+                .all(|line| line.contains("mutation-workers")),
+            "runs: {:?}",
+            fx.runs()
+        );
+        assert!(
+            collects.iter().all(|line| line
+                .split_once('|')
+                .is_some_and(|(_, args)| { args.ends_with("--collect-only --verbosity=-1") })),
+            "runs: {:?}",
+            fx.runs()
+        );
+        assert_eq!(
+            fx.matching("-x pkg/test_foo.py")
+                .iter()
+                .filter(|line| !line.contains("--collect-only"))
+                .count(),
+            0,
+            "runs: {:?}",
+            fx.runs()
+        );
+        assert!(
+            fx.matching("pytest")
+                .iter()
+                .filter(|line| !line.contains("--collect-only"))
+                .count()
+                >= 2,
+            "runs: {:?}",
+            fx.runs()
+        );
+    }
+
+    // R44, R75: a passing collection check keeps the guess and the guess kills the mutant.
+    #[test]
+    fn mu_47_shared_python_collection_check_passes() {
+        let fx = py_setup();
+        fx.fake_python3(
+            "        echo \"pkg/test_foo.py::test_lt\"\n        echo \"tests/test_other.py::test_other\"",
+        );
+        let out = fx.run();
+        assert_eq!(
+            out.code, 0,
+            "stdout:\n{}\nstderr:\n{}",
+            out.stdout, out.stderr
+        );
+        assert!(
+            !out.stderr.contains("Matching test dropped"),
+            "stderr:\n{}",
+            out.stderr
+        );
+        assert!(
+            out.stdout
+                .lines()
+                .any(|line| line.starts_with("KILLED") && line.contains("pkg/foo.py:2")),
+            "stdout:\n{}",
+            out.stdout
+        );
+        assert!(
+            out.stderr
+                .lines()
+                .last()
+                .is_some_and(|line| line == "Matching test killed 1 mutants."),
+            "stderr:\n{}",
+            out.stderr
+        );
+        assert_eq!(
+            fx.matching("--collect-only").len(),
+            2,
+            "runs: {:?}",
+            fx.runs()
+        );
+        assert_eq!(
+            fx.matching("-x pkg/test_foo.py")
+                .iter()
+                .filter(|line| !line.contains("--collect-only"))
+                .count(),
+            4,
+            "runs: {:?}",
+            fx.runs()
+        );
+        assert_eq!(
+            fx.matching("-m pytest")
+                .iter()
+                .filter(|line| {
+                    !line.contains("--collect-only") && !line.contains("-x pkg/test_foo.py")
+                })
+                .count(),
+            1,
+            "runs: {:?}",
+            fx.runs()
         );
     }
 }
