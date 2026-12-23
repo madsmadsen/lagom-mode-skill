@@ -1247,76 +1247,18 @@ pub fn run_mutants_counted(
     let text =
         str::from_utf8(original).unwrap_or_else(|error| panic!("{file_key} is not UTF-8: {error}"));
     let relative = or_fail(relative_key(root, source), "source path");
-    let mut run = RunDir(or_fail(
-        new_run_dir(&run_dir_parent(root, &relative)),
-        "run directory",
-    ));
-    let mut directories = or_fail(
-        prepare_workers(root, &run, &relative, original, count, spec.cwd),
-        "worker overlays",
-    );
     let pool = MemoryPool::new(spec.memory.budget, count, spec.read_memory);
-    let mut active_fast = spec.fast;
-    let mut dropped = None;
-    let timeout = match spec.fast {
-        Some(FastCommand::Guess { command, check }) => {
-            let proofs = match prove_guess(&directories, root, runner, spec, &pool, command, check)
-            {
-                Ok(proofs) => proofs,
-                Err(halt) => {
-                    return RunOutcome {
-                        halt: Some(halt),
-                        guess_killed: 0,
-                        dropped: None,
-                    };
-                }
+    let setup = match setup_run(root, &relative, original, count, runner, spec, &pool) {
+        Ok(setup) => setup,
+        Err((dropped, halt)) => {
+            return RunOutcome {
+                halt: Some(halt),
+                guess_killed: 0,
+                dropped,
             };
-            if let Some(proof) = proofs.iter().find(|proof| proof.full_failed) {
-                dropped = Some("the full command failed after the guess".to_owned());
-                run = RunDir(or_fail(
-                    new_run_dir(&run_dir_parent(root, &relative)),
-                    "run directory",
-                ));
-                directories = or_fail(
-                    prepare_workers(root, &run, &relative, original, count, spec.cwd),
-                    "worker overlays",
-                );
-                active_fast = None;
-                match second_baseline(&directories, root, runner, spec, &pool, proof.guess_seconds)
-                {
-                    Ok(timeout) => timeout,
-                    Err(halt) => {
-                        return RunOutcome {
-                            halt: Some(halt),
-                            guess_killed: 0,
-                            dropped,
-                        };
-                    }
-                }
-            } else {
-                if let Some(reason) = proofs.iter().find_map(|proof| proof.drop.clone()) {
-                    dropped = Some(reason);
-                    active_fast = None;
-                }
-                match spec.baseline {
-                    Baseline::Root(timeout) => timeout,
-                    Baseline::Worker(factor) => {
-                        timeout_for(proofs[0].guess_seconds + proofs[0].full_seconds, factor)
-                    }
-                }
-            }
         }
-        _ => match baseline_timeout(&directories, root, runner, spec, &pool) {
-            Ok(timeout) => timeout,
-            Err(halt) => {
-                return RunOutcome {
-                    halt: Some(halt),
-                    guess_killed: 0,
-                    dropped: None,
-                };
-            }
-        },
     };
+    let dropped = setup.dropped.clone();
     let shared = Shared {
         plan: Plan {
             root,
@@ -1324,9 +1266,9 @@ pub fn run_mutants_counted(
             text,
             runner,
             command: spec.command,
-            fast: active_fast,
+            fast: setup.fast,
             cwd: spec.cwd,
-            timeout,
+            timeout: setup.timeout,
             pool: &pool,
             file_key,
         },
@@ -1335,7 +1277,7 @@ pub fn run_mutants_counted(
         guess_kills: Mutex::new(0),
     };
     thread::scope(|scope| {
-        for (slot, directory) in directories.iter().enumerate() {
+        for (slot, directory) in setup.directories.iter().enumerate() {
             let shared = &shared;
             scope.spawn(move || drain(directory, shared, slot));
         }
@@ -1354,6 +1296,99 @@ pub fn run_mutants_counted(
         guess_killed,
         dropped,
     }
+}
+
+/// The run folder, worker folders, fast command, dropped notice and timeout of a file.
+struct Setup<'a> {
+    _run: RunDir,
+    directories: Vec<PathBuf>,
+    fast: Option<FastCommand<'a>>,
+    dropped: Option<String>,
+    timeout: Duration,
+}
+
+/// Creates the run folders and proves the guess or runs the baseline before any mutant.
+fn setup_run<'a>(
+    root: &Path,
+    relative: &str,
+    original: &[u8],
+    count: usize,
+    runner: &CommandRunner,
+    spec: &RunSpec<'a>,
+    pool: &MemoryPool,
+) -> Result<Setup<'a>, (Option<String>, Halt)> {
+    let run = RunDir(or_fail(
+        new_run_dir(&run_dir_parent(root, relative)),
+        "run directory",
+    ));
+    let directories = or_fail(
+        prepare_workers(root, &run, relative, original, count, spec.cwd),
+        "worker overlays",
+    );
+    let mut setup = Setup {
+        _run: run,
+        directories,
+        fast: spec.fast,
+        dropped: None,
+        timeout: Duration::ZERO,
+    };
+    setup.timeout = match spec.fast {
+        Some(FastCommand::Guess { command, check }) => setup_guess(
+            &mut setup, root, relative, original, count, runner, spec, pool, command, check,
+        )?,
+        _ => baseline_timeout(&setup.directories, root, runner, spec, pool)
+            .map_err(|halt| (None, halt))?,
+    };
+    Ok(setup)
+}
+
+/// Proves a guess and sets the timeout; a failed full proof starts new folders.
+#[allow(clippy::too_many_arguments)]
+fn setup_guess<'a>(
+    setup: &mut Setup<'a>,
+    root: &Path,
+    relative: &str,
+    original: &[u8],
+    count: usize,
+    runner: &CommandRunner,
+    spec: &RunSpec<'a>,
+    pool: &MemoryPool,
+    command: &Command,
+    check: TestCheck,
+) -> Result<Duration, (Option<String>, Halt)> {
+    let proofs = prove_guess(&setup.directories, root, runner, spec, pool, command, check)
+        .map_err(|halt| (None, halt))?;
+    if let Some(proof) = proofs.iter().find(|proof| proof.full_failed) {
+        setup.dropped = Some("the full command failed after the guess".to_owned());
+        setup._run = RunDir(or_fail(
+            new_run_dir(&run_dir_parent(root, relative)),
+            "run directory",
+        ));
+        setup.directories = or_fail(
+            prepare_workers(root, &setup._run, relative, original, count, spec.cwd),
+            "worker overlays",
+        );
+        setup.fast = None;
+        return second_baseline(
+            &setup.directories,
+            root,
+            runner,
+            spec,
+            pool,
+            proof.guess_seconds,
+        )
+        .map_err(|halt| (setup.dropped.clone(), halt));
+    }
+    if let Some(reason) = proofs.iter().find_map(|proof| proof.drop.clone()) {
+        setup.dropped = Some(reason);
+        setup.fast = None;
+    }
+    Ok(match spec.baseline {
+        Baseline::Root(timeout) => timeout,
+        Baseline::Worker(factor) => {
+            timeout_for(proofs[0].guess_seconds + proofs[0].full_seconds, factor)
+        }
+    })
 }
 
 /// Creates the worker folders of `run` and prepares each one for the mutants.
