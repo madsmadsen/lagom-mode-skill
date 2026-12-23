@@ -475,65 +475,16 @@ fn apply_selected(
     }
     let (command, cwd) =
         runner::test_plan(target.root, target.path, target.language, opts.test_command);
-    let user_fast = opts
-        .fast_test_command
-        .map(|text| Command::Shell(text.to_string()));
-    let guess = if user_fast.is_some() {
-        None
-    } else {
-        match narrow::narrow(target.root, &cwd, target.path, target.language, &command) {
-            Narrowed::Guess(guess) => {
-                eprintln!(
-                    "Matching test first: {}",
-                    runner::display_command(&guess.command)
-                );
-                Some(guess)
-            }
-            Narrowed::Refused(reason) => {
-                eprintln!("No matching test first: {reason}");
-                None
-            }
-            Narrowed::NoMatch => None,
-        }
-    };
-    *guess_selected = guess.is_some();
-    let fast = user_fast
-        .as_ref()
-        .map(workers::FastCommand::User)
-        .or_else(|| {
-            guess.as_ref().map(|guess| workers::FastCommand::Guess {
-                command: &guess.command,
-                check: guess.check,
-            })
-        });
-    let count = workers::worker_count(selected.len(), opts.max_workers);
-    let baseline = if count == 1 {
-        workers::Baseline::Worker(opts.timeout_factor)
-    } else {
-        let key = (
-            runner::command_key(&command),
-            cwd.to_string_lossy().into_owned(),
-        );
-        let measured = match cached_baseline(&mut baselines.cache, key, || {
-            let pool = MemoryPool::new(opts.memory.budget, 1, opts.read_memory);
-            measure_baseline(runner, &command, &cwd, &pool)
-        }) {
-            Ok(measured) => measured,
-            Err(error) => return Some(unreadable_run(target.file_key, error)),
-        };
-        if !measured.passed {
-            return Some(baseline_failure(
-                target.file_key,
-                &command,
-                measured,
-                opts.memory,
-            ));
-        }
-        workers::Baseline::Root(timeout_for(measured.seconds, opts.timeout_factor))
+    let chosen = choose_fast(target, &cwd, &command, opts);
+    *guess_selected = chosen.selected();
+    let baseline = match choose_baseline(target, selected, &command, &cwd, runner, opts, baselines)
+    {
+        Ok(baseline) => baseline,
+        Err(result) => return Some(result),
     };
     let spec = workers::RunSpec {
         command: &command,
-        fast,
+        fast: chosen.fast(),
         cwd: &cwd,
         baseline,
         memory: opts.memory,
@@ -558,6 +509,88 @@ fn apply_selected(
         Halt::Failure(failure) => worker_baseline_failure(target.file_key, &failure, opts.memory),
         Halt::Unreadable(error) => unreadable_run(target.file_key, error),
     })
+}
+
+/// The fast command of a file: the user fast command of MU-39, or the matching-test guess.
+enum Chosen {
+    None,
+    User(Command),
+    Guess(narrow::Guess),
+}
+
+impl Chosen {
+    fn selected(&self) -> bool {
+        matches!(self, Self::User(_) | Self::Guess(_))
+    }
+
+    fn fast(&self) -> Option<workers::FastCommand<'_>> {
+        match self {
+            Self::None => None,
+            Self::User(command) => Some(workers::FastCommand::User(command)),
+            Self::Guess(guess) => Some(workers::FastCommand::Guess {
+                command: &guess.command,
+                check: guess.check,
+            }),
+        }
+    }
+}
+
+/// Picks and reports the fast command that replaces the full command, if any.
+fn choose_fast(target: &Target, cwd: &Path, command: &Command, opts: &MutateOptions) -> Chosen {
+    if let Some(text) = opts.fast_test_command {
+        return Chosen::User(Command::Shell(text.to_string()));
+    }
+    match narrow::narrow(target.root, cwd, target.path, target.language, command) {
+        Narrowed::Guess(guess) => {
+            eprintln!(
+                "Matching test first: {}",
+                runner::display_command(&guess.command)
+            );
+            Chosen::Guess(guess)
+        }
+        Narrowed::Refused(reason) => {
+            eprintln!("No matching test first: {reason}");
+            Chosen::None
+        }
+        Narrowed::NoMatch => Chosen::None,
+    }
+}
+
+/// Gives the root baseline or the one-worker baseline, or the run result that ends the file.
+fn choose_baseline(
+    target: &Target,
+    selected: &[Site],
+    command: &Command,
+    cwd: &Path,
+    runner: &CommandRunner,
+    opts: &MutateOptions,
+    baselines: &mut Baselines,
+) -> Result<workers::Baseline, RunResult> {
+    let count = workers::worker_count(selected.len(), opts.max_workers);
+    if count == 1 {
+        return Ok(workers::Baseline::Worker(opts.timeout_factor));
+    }
+    let key = (
+        runner::command_key(command),
+        cwd.to_string_lossy().into_owned(),
+    );
+    let measured = cached_baseline(&mut baselines.cache, key, || {
+        let pool = MemoryPool::new(opts.memory.budget, 1, opts.read_memory);
+        measure_baseline(runner, command, cwd, &pool)
+    })
+    .map_err(|error| unreadable_run(target.file_key, error))?;
+    if !measured.passed {
+        return Err(baseline_failure(
+            target.file_key,
+            command,
+            measured,
+            opts.memory,
+        ));
+    }
+    Ok(workers::Baseline::Root(timeout_for(
+        measured.seconds,
+        opts.timeout_factor,
+    )))
 }
 
 fn group_by_form(sites: &[Site]) -> HashMap<FormKey, Vec<&Site>> {
