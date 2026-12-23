@@ -879,14 +879,13 @@ fn run_mutant(
 /// command killed nothing. A memory kill of the user fast command ends the mutant too (MU-46
 /// rule 12). A memory kill of the guessed command goes on to the full command (MU-47 rule 6).
 fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> MutantRun {
-    let guessed = matches!(plan.fast, Some(FastCommand::Guess { .. }));
     match plan.fast {
         Some(FastCommand::User(fast)) => {
             let (fast_result, _) = run_checked(plan.runner, fast, cwd, limits, slot);
             if fast_result.memory_killed || outcome_of(&fast_result) == Status::Killed {
                 return MutantRun {
                     result: fast_result,
-                    by_guess: guessed,
+                    by_guess: false,
                 };
             }
         }
@@ -895,7 +894,7 @@ fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> Mu
             if outcome_of(&fast_result) == Status::Killed {
                 return MutantRun {
                     result: fast_result,
-                    by_guess: guessed,
+                    by_guess: true,
                 };
             }
         }
@@ -904,7 +903,7 @@ fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> Mu
     let (result, _) = run_checked(plan.runner, plan.command, cwd, limits, slot);
     MutantRun {
         result,
-        by_guess: guessed,
+        by_guess: false,
     }
 }
 

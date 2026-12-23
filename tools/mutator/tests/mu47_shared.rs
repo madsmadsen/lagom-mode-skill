@@ -1033,55 +1033,59 @@ fn mu_47_shared_foreign_command_prints_no_matching_reason() {
     );
 }
 
-// R47: the guessed command runs in the same folder as the full command. The source is in a
-// package below the project root.
-#[test]
-fn mu_47_shared_guess_runs_in_the_command_folder() {
-    let dir = project();
-    write(dir.path(), "pkg/Cargo.toml", CARGO);
-    write(dir.path(), "pkg/src/foo.rs", ONE);
-    write(dir.path(), "pkg/tests/foo.rs", TEST);
-    let bin = tempfile::tempdir().expect("bin");
-    let scratch = tempfile::tempdir().expect("scratch");
-    let log = scratch.path().join("runs.log");
-    let path = bin.path().join("cargo");
-    let script = format!(
-        "#!/bin/sh\nif [ \"$2\" = \"--test\" ]; then\n  echo \"guess $PWD\" >> '{}'\n  echo \"running 1 test\"\n  exit 0\nfi\necho \"full $PWD\" >> '{}'\n{}\n",
-        log.display(),
-        log.display(),
-        ORIGINAL
-    );
-    fs::write(&path, script).expect("write");
-    let mut permissions = fs::metadata(&path).expect("meta").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&path, permissions).expect("chmod");
-    let env_path = format!(
-        "{}:{}",
-        bin.path().display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let out = run_env(
-        dir.path(),
-        &["--no-coverage", "--max-workers", "1"],
-        &[("PATH", &env_path)],
-    );
-    assert_eq!(
-        out.code, 0,
-        "stdout:\n{}\nstderr:\n{}",
-        out.stdout, out.stderr
-    );
-    let runs = logged(&log);
-    assert!(!runs.is_empty(), "runs: {runs:?}");
-    let folders: Vec<&str> = runs
-        .iter()
-        .filter_map(|line| line.split_whitespace().nth(1))
-        .collect();
-    assert!(
-        folders.iter().all(|folder| folder.ends_with("/pkg")),
-        "runs: {runs:?}"
-    );
-    assert!(
-        folders.windows(2).all(|pair| pair[0] == pair[1]),
-        "runs: {runs:?}"
-    );
+mod mu_47_rust_shared {
+    use super::*;
+
+    // R47: the guessed command runs in the same folder as the full command. The source is in a
+    // package below the project root.
+    #[test]
+    fn mu_47_shared_guess_runs_in_the_command_folder() {
+        let dir = project();
+        write(dir.path(), "pkg/Cargo.toml", CARGO);
+        write(dir.path(), "pkg/src/foo.rs", ONE);
+        write(dir.path(), "pkg/tests/foo.rs", TEST);
+        let bin = tempfile::tempdir().expect("bin");
+        let scratch = tempfile::tempdir().expect("scratch");
+        let log = scratch.path().join("runs.log");
+        let path = bin.path().join("cargo");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$2\" = \"--test\" ]; then\n  echo \"guess $PWD\" >> '{}'\n  echo \"running 1 test\"\n  exit 0\nfi\necho \"full $PWD\" >> '{}'\n{}\n",
+            log.display(),
+            log.display(),
+            ORIGINAL
+        );
+        fs::write(&path, script).expect("write");
+        let mut permissions = fs::metadata(&path).expect("meta").permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&path, permissions).expect("chmod");
+        let env_path = format!(
+            "{}:{}",
+            bin.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = run_env(
+            dir.path(),
+            &["--no-coverage", "--max-workers", "1"],
+            &[("PATH", &env_path)],
+        );
+        assert_eq!(
+            out.code, 0,
+            "stdout:\n{}\nstderr:\n{}",
+            out.stdout, out.stderr
+        );
+        let runs = logged(&log);
+        assert!(!runs.is_empty(), "runs: {runs:?}");
+        let folders: Vec<&str> = runs
+            .iter()
+            .filter_map(|line| line.split_whitespace().nth(1))
+            .collect();
+        assert!(
+            folders.iter().all(|folder| folder.ends_with("/pkg")),
+            "runs: {runs:?}"
+        );
+        assert!(
+            folders.windows(2).all(|pair| pair[0] == pair[1]),
+            "runs: {runs:?}"
+        );
+    }
 }
