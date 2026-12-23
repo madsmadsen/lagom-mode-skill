@@ -1140,7 +1140,8 @@ mod mu_47_python_shared {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
-    const PY_SOURCE: &str = "def lt(a, b):\n    return a < b\n";
+    const PY_SOURCE: &str =
+        "def lt(a, b):\n    return a < b\n\n\ndef eq(a, b):\n    return a == b\n";
     const PY_TEST: &str = "def test_lt():\n    pass\n";
 
     struct PyFixture {
@@ -1187,7 +1188,7 @@ if [ "$2" = "pytest" ] && [ "$3" = "-x" ]; then
 else
   echo "1 passed in 0.01s"
 fi
-if grep -q 'a <= b' pkg/foo.py 2>/dev/null; then
+if grep -q -e 'a <= b' -e 'a != b' pkg/foo.py 2>/dev/null; then
   exit 1
 fi
 exit 0
@@ -1199,7 +1200,7 @@ exit 0
             fs::set_permissions(&path, permissions).expect("chmod");
         }
 
-        fn run(&self) -> Out {
+        fn run(&self, workers: &str) -> Out {
             let path = format!(
                 "{}:{}",
                 self.bin.path().display(),
@@ -1211,7 +1212,7 @@ exit 0
                     "--no-coverage",
                     "--mutate-all",
                     "--max-workers",
-                    "1",
+                    workers,
                     "pkg/foo.py",
                 ],
                 &[("PATH", &path)],
@@ -1240,7 +1241,7 @@ exit 0
     fn mu_47_shared_python_collection_check_drops_guess() {
         let fx = py_setup();
         fx.fake_python3(r#"        echo "tests/test_other.py::test_other""#);
-        let out = fx.run();
+        let out = fx.run("1");
         assert_eq!(
             out.code, 0,
             "stdout:\n{}\nstderr:\n{}",
@@ -1322,7 +1323,7 @@ exit 0
         fx.fake_python3(
             "        echo \"pkg/test_foo.py::test_lt\"\n        echo \"tests/test_other.py::test_other\"",
         );
-        let out = fx.run();
+        let out = fx.run("2");
         assert_eq!(
             out.code, 0,
             "stdout:\n{}\nstderr:\n{}",
@@ -1341,10 +1342,17 @@ exit 0
             out.stdout
         );
         assert!(
+            out.stdout
+                .lines()
+                .any(|line| line.starts_with("KILLED") && line.contains("pkg/foo.py:6")),
+            "stdout:\n{}",
+            out.stdout
+        );
+        assert!(
             out.stderr
                 .lines()
                 .last()
-                .is_some_and(|line| line == "Matching test killed 1 mutants."),
+                .is_some_and(|line| line == "Matching test killed 2 mutants."),
             "stderr:\n{}",
             out.stderr
         );
@@ -1359,18 +1367,18 @@ exit 0
                 .iter()
                 .filter(|line| !line.contains("--collect-only"))
                 .count(),
-            4,
+            8,
             "runs: {:?}",
             fx.runs()
         );
-        assert_eq!(
+        assert!(
             fx.matching("-m pytest")
                 .iter()
                 .filter(|line| {
                     !line.contains("--collect-only") && !line.contains("-x pkg/test_foo.py")
                 })
-                .count(),
-            1,
+                .count()
+                >= 2,
             "runs: {:?}",
             fx.runs()
         );

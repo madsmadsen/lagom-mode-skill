@@ -1351,19 +1351,8 @@ fn setup_guess<'a>(
     command: &Command,
     check: TestCheck,
 ) -> Result<Duration, Halt> {
-    if matches!(check, TestCheck::Pytest) {
-        let timeout = match spec.baseline {
-            Baseline::Root(timeout) => Some(timeout),
-            Baseline::Worker(_) => None,
-        };
-        let worker = mapped_cwd(&setup.directories[0], root, spec.cwd);
-        if let Some(reason) =
-            collection_drop(&worker, runner, spec.command, command, timeout, pool)?
-        {
-            setup.drop_guess(&reason);
-            setup.fast = None;
-            return baseline_timeout(&setup.directories, root, runner, spec, pool);
-        }
+    if let Some(timeout) = collection_guess(setup, root, runner, spec, pool, command, check)? {
+        return Ok(timeout);
     }
     let proofs = prove_guess(&setup.directories, root, runner, spec, pool, command, check)?;
     if let Some(proof) = proofs.iter().find(|proof| proof.full_failed) {
@@ -1396,6 +1385,41 @@ fn setup_guess<'a>(
             timeout_for_sum(proofs[0].guess_seconds, proofs[0].full_seconds, factor)
         }
     })
+}
+
+/// Runs the pytest collection check before the proof. It returns the mutant timeout when the
+/// check dropped the guess.
+#[allow(clippy::too_many_arguments)]
+fn collection_guess(
+    setup: &mut Setup<'_>,
+    root: &Path,
+    runner: &CommandRunner,
+    spec: &RunSpec<'_>,
+    pool: &MemoryPool,
+    command: &Command,
+    check: TestCheck,
+) -> Result<Option<Duration>, Halt> {
+    if !matches!(check, TestCheck::Pytest) {
+        return Ok(None);
+    }
+    let timeout = match spec.baseline {
+        Baseline::Root(timeout) => Some(timeout),
+        Baseline::Worker(_) => None,
+    };
+    let worker = mapped_cwd(&setup.directories[0], root, spec.cwd);
+    let Some(reason) = collection_drop(&worker, runner, spec.command, command, timeout, pool)?
+    else {
+        return Ok(None);
+    };
+    setup.drop_guess(&reason);
+    setup.fast = None;
+    Ok(Some(baseline_timeout(
+        &setup.directories,
+        root,
+        runner,
+        spec,
+        pool,
+    )?))
 }
 
 /// Runs the pytest collection check of MU-47 in the first worker folder, once for the file. It
