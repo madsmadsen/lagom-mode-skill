@@ -993,11 +993,16 @@ mod python {
     }
 
     fn pytest_flag(word: &str) -> Result<(), String> {
-        if word == "--" {
-            return Err("`--` is not allowed".to_owned());
-        }
         if word == "-q" || word == "-x" {
             return Ok(());
+        }
+        flag_tail(word)
+    }
+
+    /// Applies the flag rules that pytest and unittest share, after the runner's own flags.
+    fn flag_tail(word: &str) -> Result<(), String> {
+        if word == "--" {
+            return Err("`--` is not allowed".to_owned());
         }
         if word.starts_with('-') {
             return Err(format!("the flag {word} is not allowed"));
@@ -1027,13 +1032,7 @@ mod python {
         if pattern_filter(word) {
             return Err("the command has -p or -k".to_owned());
         }
-        if word == "--" {
-            return Err("`--` is not allowed".to_owned());
-        }
-        if word.starts_with('-') {
-            return Err(format!("the flag {word} is not allowed"));
-        }
-        Err(format!("the test filter {word} is not allowed"))
+        flag_tail(word)
     }
 
     /// True for the unittest `-p` pattern or `-k` filter options.

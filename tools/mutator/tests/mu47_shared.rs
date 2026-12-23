@@ -45,8 +45,9 @@ fn setup(source: &str, tests: &[(&str, &str)]) -> Fixture {
     }
 }
 
-fn write_program(bin: &Path, name: &str, script: &str) {
+fn write_program(bin: &Path, name: &str, header: &str, body: &str) {
     let path = bin.join(name);
+    let script = format!("{header}\n{body}\n");
     fs::write(&path, script).expect("write fake program");
     let mut permissions = fs::metadata(&path).expect("meta").permissions();
     permissions.set_mode(0o755);
@@ -55,8 +56,7 @@ fn write_program(bin: &Path, name: &str, script: &str) {
 
 impl Fixture {
     fn fake_cargo(&self, body: &str) {
-        let script = format!("#!/bin/sh\n{body}\n");
-        write_program(self.bin.path(), "cargo", &script);
+        write_program(self.bin.path(), "cargo", "#!/bin/sh", body);
     }
 
     fn run(&self, args: &[&str]) -> Out {
@@ -1195,8 +1195,8 @@ exit 0"#
 
         fn fake_python3_script(&self, body: &str) {
             let log = self.log.display();
-            let script = format!("#!/bin/sh\necho \"$PWD|$*\" >> '{log}'\n{body}\n");
-            write_program(self.bin.path(), "python3", &script);
+            let header = format!("#!/bin/sh\necho \"$PWD|$*\" >> '{log}'");
+            write_program(self.bin.path(), "python3", &header, body);
         }
 
         fn run(&self, workers: &str) -> Out {
