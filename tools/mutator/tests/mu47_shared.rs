@@ -212,6 +212,51 @@ echo full >> "$MU47_LOG"
     assert_eq!(fx.count("full"), 2, "runs: {:?}", fx.log_lines());
 }
 
+// R12: a guess that passes twice and fails only after the full run left state is dropped.
+#[test]
+fn mu_47_shared_third_guess_fails_is_dropped() {
+    let fx = setup(ONE, &[("tests/foo.rs", TEST)]);
+    fx.fake_cargo(&format!(
+        r#"if [ "$2" = "--test" ]; then
+  echo guess >> "$MU47_LOG"
+  if [ -e "$MU47_SCRATCH/after-full" ]; then
+    exit 3
+  fi
+  echo "running 1 test"
+  exit 0
+fi
+echo full >> "$MU47_LOG"
+: > "$MU47_SCRATCH/after-full"
+{ORIGINAL}"#
+    ));
+    let out = fx.run(&base_args(&[]));
+    assert_eq!(
+        out.code, 0,
+        "stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
+    );
+    assert!(
+        out.stdout
+            .lines()
+            .any(|line| line.starts_with("KILLED") && line.contains("src/foo.rs:2 < -> <=")),
+        "stdout:\n{}",
+        out.stdout
+    );
+    assert_eq!(
+        count_phrase(&out.stderr, "Matching test dropped:"),
+        1,
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("Matching test dropped: exit code 3"),
+        "stderr:\n{}",
+        out.stderr
+    );
+    assert_eq!(fx.count("guess"), 3, "runs: {:?}", fx.log_lines());
+    assert!(fx.count("full") >= 2, "runs: {:?}", fx.log_lines());
+}
+
 // R6, R51: a guess that breaks the full command is dropped by rule 5. New worker folders are
 // made, the second baseline passes, and the outcomes are those of the full command.
 #[test]
