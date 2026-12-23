@@ -270,7 +270,7 @@ mod rust {
         if parts.first().copied() != Some("src") {
             return Err("the source file is not src/<name>.rs".to_owned());
         }
-        if parts.len() == 2 && parts[1] == name {
+        if matches!(parts.as_slice(), ["src", file] if *file == name) {
             return Ok(());
         }
         Err("the source file is in a subfolder of src".to_owned())
@@ -342,7 +342,7 @@ mod rust {
     }
 
     /// True when a `[[test]]` target with the name `stem` sets `test = false`.
-    fn target_has_no_tests(package: &Path, stem: &str) -> bool {
+    pub(super) fn target_has_no_tests(package: &Path, stem: &str) -> bool {
         let Ok(text) = fs::read_to_string(package.join("Cargo.toml")) else {
             return false;
         };
@@ -543,7 +543,7 @@ mod rust {
     }
 
     /// A shell operator, quote, backslash, or newline refuses a guess.
-    fn shell_problem(text: &str) -> Result<(), String> {
+    pub(super) fn shell_problem(text: &str) -> Result<(), String> {
         if text.chars().any(|c| c == '\'' || c == '"' || c == '\\') {
             return Err("a quote is not allowed".to_owned());
         }
@@ -1030,5 +1030,83 @@ mod tests {
         .expect("link");
         let found = matched(&sample);
         assert_eq!(found.test_path, PathBuf::from("tests/foo.rs"));
+    }
+
+    // R42: another test file in the tests folder does not count as a matching file.
+    #[test]
+    fn mu_47_rust_other_test_file_is_not_a_match() {
+        let sample = sample();
+        write(sample.root.path(), "tests/bar.rs", TEST);
+        let found = matched(&sample);
+        assert_eq!(found.test_path, PathBuf::from("tests/foo.rs"));
+    }
+
+    // R55: an environment name with a leading underscore is accepted, and a lone cargo word is
+    // not a cargo test command.
+    #[test]
+    fn mu_47_rust_underscore_env_and_incomplete_runner() {
+        let sample = sample();
+        let command = Command::Shell("_RUST_LOG=info cargo test".to_owned());
+        let found = guess(&sample, &command);
+        assert_eq!(
+            found.command,
+            Command::Shell("_RUST_LOG=info cargo test --test foo".to_owned())
+        );
+        for command in [argv(&["cargo"]), argv(&["echo", "test"])] {
+            let result = narrow_arg(&sample, &command);
+            assert!(matches!(result, Narrowed::Refused(_)), "{result:?}");
+        }
+    }
+
+    // R62: a package flag appears once, even with the same package name twice.
+    #[test]
+    fn mu_47_rust_duplicate_package_refused() {
+        let sample = sample();
+        let command = argv(&["cargo", "test", "--package=demo", "--package=demo"]);
+        let result = narrow_arg(&sample, &command);
+        assert!(matches!(result, Narrowed::Refused(_)), "{result:?}");
+    }
+
+    // R55: each quote and the backslash raises the quote refusal.
+    #[test]
+    fn mu_47_rust_each_quote_and_backslash_refused() {
+        for text in [
+            "cargo test --features 'x y'",
+            "cargo test --features \"x y\"",
+            "cargo test --features x\\y",
+        ] {
+            assert_eq!(
+                rust::shell_problem(text),
+                Err("a quote is not allowed".to_owned()),
+                "{text}"
+            );
+        }
+    }
+
+    // R62: Cargo.toml test target rules read missing files, implicit tests, comments, and
+    // sections after a disabled target.
+    #[test]
+    fn mu_47_rust_test_target_table_rules() {
+        let empty = tempdir().expect("tempdir");
+        assert!(!rust::target_has_no_tests(empty.path(), "foo"));
+        let root = tempdir().expect("tempdir");
+        write(
+            root.path(),
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[test]]\nname = \"foo\"\n",
+        );
+        assert!(!rust::target_has_no_tests(root.path(), "foo"));
+        write(
+            root.path(),
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[test]]\nname = \"foo\"\ntest = false # note\n\n[features]\nx = []\n",
+        );
+        assert!(rust::target_has_no_tests(root.path(), "foo"));
+        write(
+            root.path(),
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[test]]\nname = \"other\"\ntest = false\n\n[features]\nx = []\n\n[[test]]\nname = \"foo\"\n",
+        );
+        assert!(!rust::target_has_no_tests(root.path(), "foo"));
     }
 }
