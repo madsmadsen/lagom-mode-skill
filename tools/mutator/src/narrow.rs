@@ -1363,7 +1363,38 @@ mod typescript {
         let Ok(text) = fs::read_to_string(path) else {
             return false;
         };
-        text.lines().any(marked_threshold)
+        let declared = declared_thresholds(&text);
+        text.lines()
+            .any(|line| marked_threshold(line) || shorthand_threshold(line, &declared))
+    }
+
+    /// The threshold keys that the config declares as a variable with a value.
+    fn declared_thresholds(text: &str) -> Vec<&'static str> {
+        THRESHOLD_KEYS
+            .iter()
+            .copied()
+            .filter(|key| {
+                text.lines()
+                    .any(|line| declared_number(&line.to_ascii_lowercase(), key))
+            })
+            .collect()
+    }
+
+    /// True when a coverage setting uses a declared threshold key by its short name.
+    fn shorthand_threshold(line: &str, declared: &[&'static str]) -> bool {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("coverage") && declared.iter().any(|key| shorthand_key(&lower, key))
+    }
+
+    /// True when `lower` holds the bare key between object separators.
+    fn shorthand_key(lower: &str, key: &str) -> bool {
+        lower.match_indices(key).any(|(at, _)| {
+            let before = lower[..at].trim_end();
+            let after = lower[at + key.len()..].trim_start();
+            starts_key(lower, at)
+                && before.ends_with(|character: char| character == '{' || character == ',')
+                && after.starts_with(|character: char| character == ',' || character == '}')
+        })
     }
 
     fn marked_threshold(line: &str) -> bool {
@@ -1383,17 +1414,28 @@ mod typescript {
         }
     }
 
+    /// The plain threshold keys of Vitest before version 1.
+    const THRESHOLD_KEYS: [&str; 4] = ["lines", "functions", "branches", "statements"];
+
     /// True for the plain numeric thresholds of Vitest before version 1.
     fn number_threshold(lower: &str) -> bool {
-        ["lines", "functions", "branches", "statements"]
+        THRESHOLD_KEYS
             .iter()
-            .any(|key| {
-                lower.match_indices(key).any(|(at, _)| {
-                    starts_key(lower, at)
-                        && !declares_key(lower, at)
-                        && numeric_value(&lower[at + key.len()..])
-                })
-            })
+            .any(|key| key_match(lower, key, false))
+    }
+
+    /// True when `lower` declares `key` as a variable with a value.
+    fn declared_number(lower: &str, key: &str) -> bool {
+        key_match(lower, key, true)
+    }
+
+    /// True when `lower` holds `key` with a value, after a declaration only if `declared`.
+    fn key_match(lower: &str, key: &str, declared: bool) -> bool {
+        lower.match_indices(key).any(|(at, _)| {
+            starts_key(lower, at)
+                && declares_key(lower, at) == declared
+                && numeric_value(&lower[at + key.len()..])
+        })
     }
 
     /// True when `at` in `lower` starts a key and not the tail of a longer name.
@@ -1419,7 +1461,7 @@ mod typescript {
         character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '$' | '@' | '/')
     }
 
-    /// True when the text after a threshold key holds a number or a named constant.
+    /// True when the text after a threshold key holds a number or a named value.
     fn numeric_value(tail: &str) -> bool {
         let tail = tail.trim_start();
         let tail = tail.trim_start_matches(['"', '\'']).trim_start();
@@ -1440,7 +1482,6 @@ mod typescript {
         name.starts_with(|character: char| {
             character.is_ascii_alphabetic() || matches!(character, '_' | '$')
         }) && !matches!(name, "true" | "false" | "undefined" | "null")
-            && !value[name_len..].trim_start().starts_with('(')
     }
 }
 
@@ -3127,6 +3168,22 @@ mod tests {
             ("vitest.config.ts", "config.test.coverage.branches = 60;\n"),
             (
                 "vitest.config.ts",
+                "export default { test: { coverage: { enabled: true, lines: Number(process.env.MIN) } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { functions: loadFunctions() } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const lines = 80;\nexport default { test: { coverage: { enabled: true, lines } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const lines = 80;\nexport default { test: { coverage: { lines, enabled: true } } };\n",
+            ),
+            (
+                "vitest.config.ts",
                 "config.test.coverage.statements = 50;\n",
             ),
             (
@@ -3197,8 +3254,10 @@ mod tests {
             "let branches = other;\n",
             "var statements = other;\n",
             "const functions = 80;\n",
+            "const lines = 80;\nconst options = { lines };\n",
+            "const lines = 80;\nexport default { test: { coverage: { enabled: true } } };\n",
+            "const lines = 80;\nexport default { test: { coverage: { enabled: true, value: lines } } };\n",
             "export default { test: { coverage: { functions: false, lines: true, statements: undefined, branches: null } } };\n",
-            "export default { test: { coverage: { functions: loadFunctions() } } };\n",
             "export default { test: { coverage: { maxLines: 80 } } };\n",
             "export default { test: { coverage: { \"my-functions\": 80 } } };\n",
             "export default { test: { coverage: { lines: \"80\" } } };\n",

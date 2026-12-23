@@ -1327,3 +1327,10 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `declares_key` skips `const`, `let` and `var` declarations, and `numeric_value` rejects `true`, `false`, `undefined`, `null` and a call such as `loadFunctions()`, so ordinary variables and boolean settings are not taken for a coverage threshold (R82).
 - Tests: `mu_47_typescript_coverage_threshold` covers `lines: minimum`, bracketed keys, dotted keys, a declaration whose name ends in `const`, ordinary variable declarations with call or plain values, and boolean, `undefined` and `null` values.
 - Not run: a real Vitest, Jest or `node --test` run.
+
+## 2026-12-23: TypeScript threshold calls and shorthand (MU-47, W3 round 7)
+
+- `src/narrow.rs`: `numeric_value` again accepts a call value such as `lines: Number(process.env.MIN)` or `functions: loadFunctions()` after a threshold key, so a threshold computed by a call refuses the guess (R82, F41). Ordinary declarations stay out because `declares_key` skips them.
+- `mentions_threshold` reads declared numeric threshold variables and refuses a guess when a coverage line uses one by its short name, as in `const lines = 80;` with `coverage: { lines }`. A shorthand outside a coverage line, or one whose value is a key such as `value: lines`, still gets the guess.
+- Tests: `mu_47_typescript_coverage_threshold` covers the call value and the shorthand form for refusal, and the shorthand outside coverage, the unused declaration and the assigned value for a guess.
+- Not run: a real Vitest, Jest or `node --test` run.
