@@ -388,9 +388,8 @@ fi
     );
     assert_eq!(fx.count("guess"), 0, "runs: {:?}", fx.log_lines());
     assert!(fx.count("fast") > 0, "runs: {:?}", fx.log_lines());
-    assert_eq!(
-        out.stderr.lines().last(),
-        Some("Matching test killed 0 mutants."),
+    assert!(
+        !out.stderr.contains("Matching test killed"),
         "stderr:\n{}",
         out.stderr
     );
@@ -528,6 +527,11 @@ echo "full $PWD" >> "$MU47_LOG"
 // R45, R48: with several workers each worker runs the proof at the same time, in the same order.
 #[test]
 fn mu_47_shared_proof_runs_at_the_same_time_in_several_workers() {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if cores < 4 {
+        eprintln!("SKIP: needs 4 cores");
+        return;
+    }
     let fx = setup(TWO, &[("tests/foo.rs", TEST)]);
     fx.fake_cargo(&format!(
         r#"if [ "$2" = "--test" ]; then
@@ -593,6 +597,11 @@ fi
 // R52: with several workers the guessed proof runs use the timeout of the root baseline.
 #[test]
 fn mu_47_shared_several_workers_proof_uses_root_timeout() {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if cores < 4 {
+        eprintln!("SKIP: needs 4 cores");
+        return;
+    }
     let fx = setup(TWO, &[("tests/foo.rs", TEST)]);
     fx.fake_cargo(&format!(
         r#"if [ "$2" = "--test" ]; then
@@ -726,6 +735,12 @@ fi
         out.stderr
     );
     assert!(!out.stdout.contains("KILLED"), "stdout:\n{}", out.stdout);
+    assert_eq!(
+        out.stderr.lines().last(),
+        Some("Matching test killed 0 mutants."),
+        "stderr:\n{}",
+        out.stderr
+    );
 }
 
 // R53: with one worker the proof runs have no timeout, so a slow guessed run is not killed.
@@ -841,6 +856,7 @@ exit 0"#
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
+    assert_eq!(fx.count("slow-guess-start"), 1, "runs: {:?}", fx.log_lines());
     assert_eq!(fx.count("slow-guess-end"), 1, "runs: {:?}", fx.log_lines());
 }
 
@@ -883,6 +899,7 @@ exit 0"#
         "stderr:\n{}",
         out.stderr
     );
+    assert_eq!(fx.count("slow-full-start"), 1, "runs: {:?}", fx.log_lines());
     assert_eq!(fx.count("slow-full-end"), 1, "runs: {:?}", fx.log_lines());
 }
 

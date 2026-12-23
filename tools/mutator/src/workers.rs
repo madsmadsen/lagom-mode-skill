@@ -114,7 +114,6 @@ static SPECIFIER: LazyLock<Regex> = LazyLock::new(|| {
 
 static RUN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// The mutants of one file, shared by the worker threads of one run.
 /// The two kinds of fast command: the user command of MU-39, or the matching-test guess of
 /// MU-47.
 #[derive(Clone, Copy, Debug)]
@@ -141,6 +140,7 @@ struct Plan<'a> {
     file_key: &'a str,
 }
 
+/// The mutants of one file, shared by the worker threads of one run.
 struct Shared<'a> {
     plan: Plan<'a>,
     queue: Mutex<VecDeque<&'a Site>>,
@@ -848,15 +848,15 @@ fn run_checked(
     )
 }
 
-/// Writes one mutant into the worker, runs the fast command and then the full command, and
-/// restores the original text. MU-39 rule 3: a kill by the fast command ends the mutant, and a
-/// pass hands it to the full command.
 /// One mutant run and whether the guessed matching test killed it.
 struct MutantRun {
     result: CommandResult,
     by_guess: bool,
 }
 
+/// Writes one mutant into the worker, runs the fast command and then the full command, and
+/// restores the original text. MU-39 rule 3: a kill by the fast command ends the mutant, and a
+/// pass hands it to the full command.
 fn run_mutant(
     directory: &Path,
     plan: &Plan<'_>,
@@ -1306,6 +1306,14 @@ struct Setup<'a> {
     timeout: Duration,
 }
 
+impl Setup<'_> {
+    /// Records a dropped guess and prints its notice before any mutant runs.
+    fn drop_guess(&mut self, reason: String) {
+        eprintln!("Matching test dropped: {reason}");
+        self.dropped = Some(reason);
+    }
+}
+
 /// Creates the run folders and proves the guess or runs the baseline before any mutant.
 fn setup_run<'a>(
     root: &Path,
@@ -1358,7 +1366,7 @@ fn setup_guess<'a>(
     let proofs = prove_guess(&setup.directories, root, runner, spec, pool, command, check)
         .map_err(|halt| (None, halt))?;
     if let Some(proof) = proofs.iter().find(|proof| proof.full_failed) {
-        setup.dropped = Some("the full command failed after the guess".to_owned());
+        setup.drop_guess("the full command failed after the guess".to_owned());
         setup._run = RunDir(or_fail(
             new_run_dir(&run_dir_parent(root, relative)),
             "run directory",
@@ -1379,7 +1387,7 @@ fn setup_guess<'a>(
         .map_err(|halt| (setup.dropped.clone(), halt));
     }
     if let Some(reason) = proofs.iter().find_map(|proof| proof.drop.clone()) {
-        setup.dropped = Some(reason);
+        setup.drop_guess(reason);
         setup.fast = None;
     }
     Ok(match spec.baseline {

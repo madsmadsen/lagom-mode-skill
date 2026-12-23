@@ -500,9 +500,6 @@ fn apply_selected(
         target.file_key,
         outcomes,
     );
-    if let Some(reason) = &outcome.dropped {
-        eprintln!("Matching test dropped: {reason}");
-    }
     *guess_killed = outcome.guess_killed;
     outcome.halt.map(|halt| match halt {
         Halt::Failure(failure) => worker_baseline_failure(target.file_key, &failure, opts.memory),
@@ -519,7 +516,7 @@ enum Chosen {
 
 impl Chosen {
     fn selected(&self) -> bool {
-        matches!(self, Self::User(_) | Self::Guess(_))
+        matches!(self, Self::Guess(_))
     }
 
     fn fast(&self) -> Option<workers::FastCommand<'_>> {

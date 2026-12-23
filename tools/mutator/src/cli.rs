@@ -982,6 +982,8 @@ struct Tally {
 
 impl Tally {
     fn record(&mut self, result: RunResult) {
+        self.guess_selected |= result.guess_selected;
+        self.guess_killed += result.guess_killed;
         if !result.skipped.is_empty() {
             eprintln!("Skipping {}: {}", result.path, result.skipped);
             return;
@@ -996,8 +998,6 @@ impl Tally {
             self.baseline_failed = true;
             return;
         }
-        self.guess_selected |= result.guess_selected;
-        self.guess_killed += result.guess_killed;
         print!("{}", format_site_log(&result.sites, &result.statuses));
         self.survived |= result.forms.iter().any(|form| form.survived > 0);
         self.forms.extend(result.forms);

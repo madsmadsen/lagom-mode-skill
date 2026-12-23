@@ -77,24 +77,29 @@ pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
 /// a number and a test word makes the output unreadable.
 fn running_tests(output: &str) -> CheckResult {
     let mut ran = false;
+    let mut unreadable = false;
     for line in output.lines() {
         let Some(rest) = line.trim().strip_prefix("running ") else {
             continue;
         };
         let Some((count, word)) = rest.split_once(' ') else {
-            return CheckResult::Unreadable;
+            unreadable = true;
+            continue;
         };
         if word != "tests" && word != "test" {
-            return CheckResult::Unreadable;
+            unreadable = true;
+            continue;
         }
         match count.parse::<usize>() {
             Ok(number) if number > 0 => ran = true,
             Ok(_) => {}
-            Err(_) => return CheckResult::Unreadable,
+            Err(_) => unreadable = true,
         }
     }
     if ran {
         CheckResult::Ran
+    } else if unreadable {
+        CheckResult::Unreadable
     } else {
         CheckResult::NoTest
     }
@@ -137,13 +142,14 @@ mod rust {
         let Some(stem) = source.file_stem().and_then(OsStr::to_str) else {
             return Narrowed::NoMatch;
         };
-        let test = match find_test(&cwd, stem) {
+        let package = package_dir(&root, &source);
+        let test = match find_test(&root, &cwd, stem, package.as_deref()) {
             FoundTest::None => return Narrowed::NoMatch,
             FoundTest::One(path) => path,
             FoundTest::Refused(reason) => return Narrowed::Refused(reason),
         };
         let test_path = test.strip_prefix(&cwd).unwrap_or(&test).to_path_buf();
-        let package = match package_dir(&root, &source) {
+        let package = match package {
             Some(package) => package,
             None => {
                 return Narrowed::Refused("the source file is not in a Cargo package".to_owned());
@@ -172,8 +178,8 @@ mod rust {
     }
 
     /// The exactly one matching test file below `cwd`, or why there is no guess.
-    fn find_test(cwd: &Path, stem: &str) -> FoundTest {
-        let tests = matching_tests(cwd, stem);
+    fn find_test(root: &Path, cwd: &Path, stem: &str, package: Option<&Path>) -> FoundTest {
+        let tests = matching_tests(root, cwd, stem, package);
         match tests.len() {
             0 => FoundTest::None,
             1 => FoundTest::One(tests[0].clone()),
@@ -276,9 +282,10 @@ mod rust {
         Err("the source file is in a subfolder of src".to_owned())
     }
 
-    /// The matching test files below `cwd`: a file `<stem>.rs` in a folder named `tests`.
-    /// Hidden folders, virtual environments, node_modules and build output are not entered.
-    fn matching_tests(cwd: &Path, stem: &str) -> Vec<PathBuf> {
+    /// The matching test files below `cwd`: a file `<stem>.rs` in a folder named `tests` of
+    /// the package of the source file. Hidden folders, virtual environments, node_modules and
+    /// build output are not entered.
+    fn matching_tests(root: &Path, cwd: &Path, stem: &str, package: Option<&Path>) -> Vec<PathBuf> {
         let wanted = format!("{stem}.rs");
         let mut found = Vec::new();
         let mut pending = vec![cwd.to_path_buf()];
@@ -298,12 +305,15 @@ mod rust {
                         }
                     }
                 } else if kind.is_file() && entry.file_name() == wanted.as_str() {
-                    if path
+                    let in_tests = path
                         .parent()
                         .and_then(Path::file_name)
                         .and_then(OsStr::to_str)
-                        == Some("tests")
-                    {
+                        == Some("tests");
+                    let own_package = package.is_none_or(|package| {
+                        package_dir(root, &path).as_deref() == Some(package)
+                    });
+                    if in_tests && own_package {
                         found.push(path);
                     }
                 }
@@ -322,6 +332,11 @@ mod rust {
             )
     }
 
+    /// The section name of a header line, without an inline comment.
+    fn section_name(line: &str) -> String {
+        line.split('#').next().unwrap_or("").trim().to_owned()
+    }
+
     /// Reads the `name` value of the `[package]` section of Cargo.toml.
     fn package_name(package: &Path) -> Option<String> {
         let text = fs::read_to_string(package.join("Cargo.toml")).ok()?;
@@ -329,7 +344,7 @@ mod rust {
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with('[') {
-                section = line.to_string();
+                section = section_name(line);
                 continue;
             }
             if section == "[package]" {
@@ -360,7 +375,7 @@ mod rust {
                 ) {
                     return true;
                 }
-                section = line.to_string();
+                section = section_name(line);
                 name = None;
                 test = None;
             } else if section == "[[test]]" {
@@ -1032,14 +1047,24 @@ mod tests {
     // R41: a symlink file is skipped in the test search.
     #[test]
     fn mu_47_rust_link_entries_are_skipped() {
-        let sample = sample();
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "Cargo.toml", CARGO);
+        write(root.path(), "src/foo.rs", SOURCE);
+        write(root.path(), "tests/bar.rs", TEST);
         std::os::unix::fs::symlink(
-            sample.root.path().join("tests/foo.rs"),
-            sample.root.path().join("tests/link.rs"),
+            root.path().join("tests/bar.rs"),
+            root.path().join("tests/foo.rs"),
         )
         .expect("link");
-        let found = matched(&sample);
-        assert_eq!(found.test_path, PathBuf::from("tests/foo.rs"));
+        let source = root.path().join("src/foo.rs");
+        let result = narrow(
+            root.path(),
+            root.path(),
+            &source,
+            Language::Rust,
+            &argv(&["cargo", "test"]),
+        );
+        assert_eq!(result, Narrowed::NoMatch);
     }
 
     // R42: another test file in the tests folder does not count as a matching file.
@@ -1118,5 +1143,45 @@ mod tests {
             "[package]\nname = \"demo\"\n\n[[test]]\nname = \"other\"\ntest = false\n\n[features]\nx = []\n\n[[test]]\nname = \"foo\"\n",
         );
         assert!(!rust::target_has_no_tests(root.path(), "foo"));
+        write(
+            root.path(),
+            "Cargo.toml",
+            "[package]\nname = \"demo\"\n\n[[test]] # slow\nname = \"foo\"\ntest = false\n",
+        );
+        assert!(rust::target_has_no_tests(root.path(), "foo"));
+    }
+
+    // R59: a matching test in another package does not count for this source file.
+    #[test]
+    fn mu_47_rust_other_package_match_is_ignored() {
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "a/Cargo.toml", "[package]\nname = \"a\"\n");
+        write(root.path(), "a/src/foo.rs", SOURCE);
+        write(root.path(), "b/Cargo.toml", "[package]\nname = \"b\"\n");
+        write(root.path(), "b/tests/foo.rs", TEST);
+        let source = root.path().join("a/src/foo.rs");
+        let command = argv(&["cargo", "test", "-p", "a"]);
+        assert_eq!(
+            narrow(root.path(), root.path(), &source, Language::Rust, &command),
+            Narrowed::NoMatch
+        );
+        write(root.path(), "a/tests/foo.rs", TEST);
+        let found = match narrow(root.path(), root.path(), &source, Language::Rust, &command) {
+            Narrowed::Guess(found) => found,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(found.test_path, PathBuf::from("a/tests/foo.rs"));
+    }
+
+    // R63: a valid running line wins over an unrelated line that starts with running.
+    #[test]
+    fn mu_47_rust_check_output_ignores_other_running_lines() {
+        assert_eq!(
+            check_output(
+                TestCheck::RunningTests,
+                "running migrations now\nrunning 2 tests\n",
+            ),
+            CheckResult::Ran
+        );
     }
 }
