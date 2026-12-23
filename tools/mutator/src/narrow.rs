@@ -164,11 +164,6 @@ mod rust {
         if let Some(reason) = source_problem(&source, &package, stem) {
             return Narrowed::Refused(reason);
         }
-        if !safe_test_name(stem) {
-            return Narrowed::Refused(
-                "the test name is not made of ASCII letters, digits, _ and -".to_owned(),
-            );
-        }
         if let Err(reason) = validate_command(command, &package, &cwd) {
             return Narrowed::Refused(reason);
         }
@@ -200,6 +195,11 @@ mod rust {
 
     /// The source shape and target conditions of the Rust table.
     fn source_problem(source: &Path, package: &Path, stem: &str) -> Option<String> {
+        if !safe_test_name(stem) {
+            return Some(
+                "the test name is not made of ASCII letters, digits, _ and -".to_owned(),
+            );
+        }
         if let Err(reason) = check_source(source, package) {
             return Some(reason);
         }
