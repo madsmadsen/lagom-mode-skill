@@ -1103,6 +1103,9 @@ mod typescript {
     /// The plain threshold keys of Vitest before version 1.
     const THRESHOLD_KEYS: [&str; 4] = ["lines", "functions", "branches", "statements"];
 
+    /// The number of nested variable objects that a threshold check follows.
+    const SCOPE_DEPTH: u8 = 8;
+
     /// The runner configuration files that can set a coverage threshold.
     const CONFIGS: [&str; 20] = [
         "vitest.config.ts",
@@ -1402,8 +1405,9 @@ mod typescript {
         let mut out = String::with_capacity(text.len());
         let mut state = Scan::Code;
         let mut line_start = true;
+        let mut last = '\0';
         while let Some(c) = chars.next() {
-            state = scan_step(&mut chars, c, state, &mut out, &mut line_start);
+            state = scan_step(&mut chars, c, state, &mut out, &mut line_start, &mut last);
         }
         out
     }
@@ -1414,10 +1418,11 @@ mod typescript {
         state: Scan,
         out: &mut String,
         line_start: &mut bool,
+        last: &mut char,
     ) -> Scan {
         match state {
-            Scan::Code => scan_code(chars, c, out, line_start),
-            Scan::Line => scan_line(c, out, line_start),
+            Scan::Code => scan_code(chars, c, out, line_start, last),
+            Scan::Line => scan_line(c, out, line_start, last),
             Scan::Block { star } => scan_block(c, star),
             Scan::String { quote, escape } => scan_string(c, quote, escape, out),
         }
@@ -1428,9 +1433,10 @@ mod typescript {
         c: char,
         out: &mut String,
         line_start: &mut bool,
+        last: &mut char,
     ) -> Scan {
         if c == '/' {
-            return scan_slash(chars, out, line_start);
+            return scan_slash(chars, out, line_start, last);
         }
         if *line_start && (c == '#' || c == '*') {
             return Scan::Line;
@@ -1438,6 +1444,7 @@ mod typescript {
         if is_quote(c) {
             out.push(c);
             *line_start = false;
+            *last = c;
             return Scan::String {
                 quote: c,
                 escape: false,
@@ -1445,6 +1452,9 @@ mod typescript {
         }
         out.push(c);
         *line_start = c == '\n' || (*line_start && c.is_whitespace());
+        if c == '\n' || !c.is_whitespace() {
+            *last = c;
+        }
         Scan::Code
     }
 
@@ -1452,29 +1462,97 @@ mod typescript {
         chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
         out: &mut String,
         line_start: &mut bool,
+        last: &mut char,
     ) -> Scan {
-        match chars.peek() {
-            Some(&'/') => {
+        let next = chars.peek().copied();
+        match next {
+            Some('/') => {
                 chars.next();
                 Scan::Line
             }
-            Some(&'*') => {
+            Some('*') => {
                 chars.next();
                 out.push(' ');
                 Scan::Block { star: false }
             }
+            Some(_) if regex_start(*last) => {
+                skip_regex(chars, out);
+                *line_start = false;
+                *last = ')';
+                Scan::Code
+            }
             _ => {
                 out.push('/');
                 *line_start = false;
+                *last = '/';
                 Scan::Code
             }
         }
     }
 
-    fn scan_line(c: char, out: &mut String, line_start: &mut bool) -> Scan {
+    /// True when a slash after `last` starts a regular expression, not a division.
+    fn regex_start(last: char) -> bool {
+        matches!(
+            last,
+            '\0' | '\n'
+                | '('
+                | '['
+                | '{'
+                | ','
+                | ';'
+                | ':'
+                | '='
+                | '!'
+                | '&'
+                | '|'
+                | '?'
+                | '+'
+                | '-'
+                | '*'
+                | '%'
+                | '^'
+                | '~'
+                | '<'
+                | '>'
+        )
+    }
+
+    /// Drops the rest of a regular expression literal after its opening slash.
+    fn skip_regex(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) {
+        let mut class = false;
+        let mut escape = false;
+        for c in chars.by_ref() {
+            if escape {
+                escape = false;
+                continue;
+            }
+            if c == '\\' {
+                escape = true;
+                continue;
+            }
+            if c == '[' {
+                class = true;
+                continue;
+            }
+            if c == ']' {
+                class = false;
+                continue;
+            }
+            if c == '/' && !class {
+                break;
+            }
+            if c == '\n' {
+                break;
+            }
+        }
+        out.push(' ');
+    }
+
+    fn scan_line(c: char, out: &mut String, line_start: &mut bool, last: &mut char) -> Scan {
         if c == '\n' {
             out.push('\n');
             *line_start = true;
+            *last = '\n';
             Scan::Code
         } else {
             Scan::Line
@@ -1564,46 +1642,62 @@ mod typescript {
     fn coverage_section_threshold(code: &str) -> bool {
         let chars: Vec<char> = code.chars().collect();
         let mut i = 0;
-        loop {
-            let Some((threshold, next)) = coverage_step(&chars, i) else {
-                return false;
-            };
+        while let Some((threshold, next)) = coverage_step(&chars, i, SCOPE_DEPTH) {
             if threshold {
                 return true;
             }
             i = next;
         }
+        false
     }
 
     /// Checks the token at `i`: a coverage object gives its result, another token is skipped.
-    fn coverage_step(chars: &[char], i: usize) -> Option<(bool, usize)> {
+    fn coverage_step(chars: &[char], i: usize, depth: u8) -> Option<(bool, usize)> {
         let c = *chars.get(i)?;
         if is_quote(c) {
-            if let Some(found) = coverage_object_at(chars, i) {
+            if let Some(found) = coverage_object_at(chars, i, depth) {
                 return Some(found);
             }
             return Some((false, skip_string(chars, i)));
         }
-        if is_ident_start(c) {
-            let end = ident_end(chars, i);
-            if let Some(found) = coverage_object_at(chars, i) {
+        if is_ident_start(c) || c == '[' {
+            if let Some(found) = coverage_object_at(chars, i, depth) {
                 return Some(found);
             }
-            return Some((false, end));
+            let next = if c == '[' { i + 1 } else { ident_end(chars, i) };
+            return Some((false, next));
         }
         Some((false, i + 1))
     }
 
-    fn coverage_object_at(chars: &[char], i: usize) -> Option<(bool, usize)> {
+    fn coverage_object_at(chars: &[char], i: usize, depth: u8) -> Option<(bool, usize)> {
         let end = coverage_key_end(chars, i)?;
-        let open = coverage_object_open(chars, end)?;
-        let close = matching_brace(chars, open)?;
-        Some((body_has_threshold(&chars[open + 1..close]), close))
+        let first = *chars.get(i)?;
+        let next = skip_space(chars, end);
+        if matches!(chars.get(next), Some(':') | Some('=')) {
+            if chars.get(next) == Some(&'=') && matches!(chars.get(next + 1), Some('=') | Some('>'))
+            {
+                return None;
+            }
+            let value = skip_space(chars, next + 1);
+            return Some(coverage_value(chars, value, depth));
+        }
+        let shorthand =
+            !is_quote(first) && first != '[' && matches!(chars.get(next), Some(',') | Some('}'));
+        if !shorthand {
+            return None;
+        }
+        let (open, close) = object_for_name(chars, "coverage")?;
+        Some((body_has_threshold(chars, open + 1, close, depth), next))
     }
 
-    /// The index after a `coverage` key at `i`, plain or quoted.
+    /// The index after a `coverage` key at `i`, plain, quoted or in square brackets.
     fn coverage_key_end(chars: &[char], i: usize) -> Option<usize> {
         let c = *chars.get(i)?;
+        if c == '[' {
+            let (key, after) = bracket_key(&chars[i..])?;
+            return (key == "coverage").then_some(chars.len() - after.len());
+        }
         if is_quote(c) {
             let end = skip_string(chars, i);
             let inside: String = chars.get(i + 1..end - 1)?.iter().collect();
@@ -1614,13 +1708,71 @@ mod typescript {
         (word == "coverage").then_some(end)
     }
 
-    fn coverage_object_open(chars: &[char], after: usize) -> Option<usize> {
-        let colon = skip_space(chars, after);
-        if !matches!(chars.get(colon), Some(':') | Some('=')) {
-            return None;
+    /// The threshold result of a `coverage` value and the index after that value.
+    fn coverage_value(chars: &[char], start: usize, depth: u8) -> (bool, usize) {
+        let end = value_slice_end(chars, start);
+        (value_has_threshold(chars, start, end, depth), end)
+    }
+
+    /// The end of the value expression that starts at `start`.
+    fn value_slice_end(chars: &[char], start: usize) -> usize {
+        let mut i = start;
+        let mut level = 0i32;
+        while i < chars.len() {
+            match chars[i] {
+                '"' | '\'' | '`' => {
+                    i = skip_string(chars, i);
+                    continue;
+                }
+                '{' | '(' | '[' => level += 1,
+                '}' | ')' | ']' => {
+                    if level == 0 {
+                        break;
+                    }
+                    level -= 1;
+                }
+                ',' | ';' if level == 0 => break,
+                _ => {}
+            }
+            i += 1;
         }
-        let open = skip_space(chars, colon + 1);
-        (chars.get(open) == Some(&'{')).then_some(open)
+        i
+    }
+
+    /// True when an object literal or referenced object in the value expression sets a threshold.
+    fn value_has_threshold(chars: &[char], start: usize, end: usize, depth: u8) -> bool {
+        let mut i = start;
+        while i < end {
+            match chars[i] {
+                '"' | '\'' | '`' => {
+                    i = skip_string(chars, i);
+                    continue;
+                }
+                '{' => {
+                    if let Some(close) = matching_brace(chars, i) {
+                        if body_has_threshold(chars, i + 1, close, depth) {
+                            return true;
+                        }
+                        i = close + 1;
+                        continue;
+                    }
+                }
+                c if is_ident_start(c) => {
+                    let name_end = ident_end(chars, i);
+                    let name: String = chars[i..name_end].iter().collect();
+                    if let Some((open, close)) = object_for_name(chars, &name) {
+                        if body_has_threshold(chars, open + 1, close, depth.saturating_sub(1)) {
+                            return true;
+                        }
+                    }
+                    i = name_end;
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        false
     }
 
     fn matching_brace(chars: &[char], open: usize) -> Option<usize> {
@@ -1647,35 +1799,41 @@ mod typescript {
     }
 
     /// True when a top-level property of the coverage body sets a threshold.
-    fn body_has_threshold(body: &[char]) -> bool {
-        let mut start = 0;
-        let mut depth = 0i32;
-        let mut i = 0;
-        while i < body.len() {
-            match body[i] {
+    fn body_has_threshold(chars: &[char], start: usize, end: usize, depth: u8) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        let mut seg_start = start;
+        let mut level = 0i32;
+        let mut i = start;
+        while i < end {
+            match chars[i] {
                 '"' | '\'' | '`' => {
-                    i = skip_string(body, i);
+                    i = skip_string(chars, i);
                     continue;
                 }
-                '{' | '[' | '(' => depth += 1,
-                '}' | ']' | ')' => depth -= 1,
-                ',' if depth == 0 => {
-                    if segment_has_threshold(&body[start..i]) {
+                '{' | '[' | '(' => level += 1,
+                '}' | ']' | ')' => level -= 1,
+                ',' if level == 0 => {
+                    if segment_has_threshold(chars, seg_start, i, depth) {
                         return true;
                     }
-                    start = i + 1;
+                    seg_start = i + 1;
                 }
                 _ => {}
             }
             i += 1;
         }
-        segment_has_threshold(&body[start..])
+        segment_has_threshold(chars, seg_start, end, depth)
     }
 
-    fn segment_has_threshold(raw: &[char]) -> bool {
-        let segment = trim_slice(raw);
+    fn segment_has_threshold(chars: &[char], start: usize, end: usize, depth: u8) -> bool {
+        let segment = trim_slice(&chars[start..end]);
         if segment.is_empty() {
             return false;
+        }
+        if let Some(rest) = segment.strip_prefix(&['.', '.', '.'][..]) {
+            return spread_threshold(chars, rest, depth);
         }
         let Some((key, rest)) = property_key(segment) else {
             return false;
@@ -1691,6 +1849,73 @@ mod typescript {
             return false;
         }
         !non_threshold_value(trim_slice(&rest[1..]))
+    }
+
+    /// True when a spread of a named object brings in a threshold property.
+    fn spread_threshold(chars: &[char], rest: &[char], depth: u8) -> bool {
+        let name: String = trim_slice(rest).iter().collect();
+        object_for_name(chars, &name).is_some_and(|(open, close)| {
+            body_has_threshold(chars, open + 1, close, depth.saturating_sub(1))
+        })
+    }
+
+    /// The object initializer of a `const`, `let` or `var` declaration of `name`.
+    fn object_for_name(chars: &[char], name: &str) -> Option<(usize, usize)> {
+        let mut i = 0;
+        while i < chars.len() {
+            if is_quote(chars[i]) {
+                i = skip_string(chars, i);
+                continue;
+            }
+            if !is_ident_start(chars[i]) {
+                i += 1;
+                continue;
+            }
+            let end = ident_end(chars, i);
+            let word: String = chars[i..end].iter().collect();
+            i = end;
+            if !matches!(word.as_str(), "const" | "let" | "var") {
+                continue;
+            }
+            if let Some(found) = named_object(chars, end, name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// The object initializer of the declared name behind a `const`, `let` or `var` keyword.
+    fn named_object(chars: &[char], start: usize, name: &str) -> Option<(usize, usize)> {
+        let name_start = skip_space(chars, start);
+        if !chars.get(name_start).is_some_and(|c| is_ident_start(*c)) {
+            return None;
+        }
+        let name_end = ident_end(chars, name_start);
+        let declared: String = chars[name_start..name_end].iter().collect();
+        if declared != name {
+            return None;
+        }
+        let open = declared_object_open(chars, name_end)?;
+        matching_brace(chars, open).map(|close| (open, close))
+    }
+
+    /// The opening brace of a declared object, after an optional type annotation.
+    fn declared_object_open(chars: &[char], after_name: usize) -> Option<usize> {
+        let mut i = skip_space(chars, after_name);
+        if chars.get(i) == Some(&':') {
+            i += 1;
+            while i < chars.len() && chars[i] != '=' {
+                if chars[i] == ';' {
+                    return None;
+                }
+                i += 1;
+            }
+        }
+        if chars.get(i) != Some(&'=') {
+            return None;
+        }
+        let open = skip_space(chars, i + 1);
+        (chars.get(open) == Some(&'{')).then_some(open)
     }
 
     /// The property key at the start of a segment and the text after it.
@@ -1764,6 +1989,8 @@ mod typescript {
         let mut i = end;
         loop {
             match chars.get(i) {
+                Some('!') => i += 1,
+                Some('?') if chars.get(i + 1) == Some(&'.') => i += 1,
                 Some('.') => {
                     let name_end = ident_end(chars, i + 1);
                     segments.push(chars[i + 1..name_end].iter().collect());
@@ -3602,6 +3829,92 @@ mod tests {
                 "vitest.config.ts",
                 "export default { test: { coverage: { '100': true } } };\n",
             ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: process.env.CI ? { enabled: true, lines: 80 } : {} } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: makeCoverage({ lines: 80 }) } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: [{ lines: 80 }] } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const coverage: CoverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage } };\n",
+            ),
+            ("vitest.config.ts", "config.test!.coverage!.lines = 80;\n"),
+            ("vitest.config.ts", "config.test?.coverage?.lines = 80;\n"),
+            (
+                "vitest.config.ts",
+                "const base = (process.env.BASE ?? '').replace(/\\/*$/, '');\nexport default { base, test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { resolve: { alias: [{ find: /^@\\//, replacement: '/src/' }] }, test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "plugins: [{ name: \"q\", transform: (code) => code.replace(/'/g, \"\") }],\ninclude: ['**/*.test.ts'],\ncoverage: { thresholds: { lines: 80 } },\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const re = /[/*]/;\nexport default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const re = /[a]/;\nexport default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const re = /abc\nexport default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const ratio = 1 / 2; export default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const a = /one/;\nconst b = [/two/, /three/];\nconst f = () => /four/;\nconst g = a ? /five/ : /six/;\nconst h = !/seven/.test(a);\nexport default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const label = \"x\";\nconst coverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "let coverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "var coverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "config.test['coverage'] = { enabled: true, lines: 80 };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "config.test['coverage']['lines'] = 80;\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { ['coverage']: { enabled: true, lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const { lines } = limits;\nconst limits = { lines: 80 };\nexport default { test: { coverage: { ...limits } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const limits = { lines: 80 };\nexport default { test: { coverage: { enabled: true, ...limits } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const coverageOptions = { enabled: true, lines: 80 };\nexport default { test: { 'coverage': coverageOptions } };\n",
+            ),
         ] {
             let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
             write(sample.root.path(), path, text);
@@ -3687,6 +4000,25 @@ mod tests {
             "export default { test: { coverage: { functions: '70' } } };\n",
             "// thresholds: { lines: 80 }\n/* coverageThreshold */\n * thresholds\nexport default {};\n",
             "# thresholds\n",
+            "export default { test: { coverage } };\n",
+            "export default { test: { coverage: enabled } };\n",
+            "export default { test: { coverage: \"enabled\" } };\n",
+            "export default { test: { ['enabled']: true } };\n",
+            "export default { test: { coverage: process.env.CI ? { enabled: true } : {} } };\n",
+            "const coverage: CoverageOptions = { enabled: true, lines: false };\nexport default { test: { coverage } };\n",
+            "const coverage: CoverageOptions;\nexport default { test: { coverage } };\n",
+            "const coverage;\nexport default { test: { coverage } };\n",
+            "const coverage = 1;\nexport default { test: { coverage } };\n",
+            "const coverageOptions = { enabled: true };\nexport default { test: { coverage: coverageOptions } };\n",
+            "const limits = { enabled: true };\nexport default { test: { coverage: { enabled: true, ...limits } } };\n",
+            "const limits = { lines: false };\nexport default { test: { coverage: { ...limits } } };\n",
+            "const limits = { ...limits };\nexport default { test: { coverage: { ...limits } } };\n",
+            "config.test['coverage']['lines'] = \"80\";\n",
+            "config.test!.coverage!.lines = \"80\";\n",
+            "const same = coverage == { lines: 80 };\nexport default { test: {} };\n",
+            "const f = coverage => { lines: 80 };\nexport default { test: {} };\n",
+            "const x = config.test.coverage.lines?1:2;\nexport default { test: {} };\n",
+            "plugins: [{ name: \"q\", transform: (code) => code.replace(/'/g, \"\") }],\ninclude: ['**/*.test.ts'],\nexport default { test: {} };\n",
         ] {
             let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
             write(sample.root.path(), "vitest.config.ts", text);

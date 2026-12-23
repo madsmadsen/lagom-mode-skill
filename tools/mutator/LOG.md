@@ -1345,3 +1345,11 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Tests: `mu_47_typescript_coverage_threshold` adds the multi-line section, the imported and destructured shorthand, quoted and unquoted bracketed keys, the commented-out coverage section, a block comment, an unterminated comment, a missing closing brace, property keys with a method or spread, `==` and `=>`, and the malformed string and bracket cases. The other `mu_47_typescript_` tests are unchanged.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_typescript_`.
 - Not run: a real Vitest, Jest or `node --test` run.
+
+## 2026-12-24: TypeScript thresholds through values and regex comments (MU-47, W8 round 2)
+
+- `src/narrow.rs`: `strip_comments` now skips regular expression literals, including escaped slashes, character classes and a single quote, so a regex no longer opens a block comment or a string and drops a threshold (R82, F45). A slash after an identifier or a closing delimiter stays a division.
+- A `coverage` value is read as an expression up to its delimiter, so a conditional with an object branch, a call argument or an array element finds its threshold object. A `coverage` key in square brackets, a value that names a declared object, and a shorthand `coverage` property resolve through the file's `const`, `let` and `var` declarations (including a type annotation) or keep the guess when no threshold is in the object (R82, F44, F46).
+- A spread of a declared object inside the coverage body follows the same declaration. A property path for an assignment now steps over `!` and `?.` non-null and optional marks (R82, F44).
+- Tests: `mu_47_typescript_coverage_threshold` adds refused cases for the conditional, call, array, typed declaration, non-null and optional paths, regex forms, named object values, bracket keys, spreads and destructures, and guess cases for the matching non-threshold, ternary and malformed declaration forms.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_typescript_`.
