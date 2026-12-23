@@ -152,14 +152,7 @@ mod rust {
         if let Some(reason) = source_problem(&source, &package, stem) {
             return Narrowed::Refused(reason);
         }
-        let parsed = match parse_words(command) {
-            Ok(parsed) => parsed,
-            Err(reason) => return Narrowed::Refused(reason),
-        };
-        let Some(name) = package_name(&package) else {
-            return Narrowed::Refused("the package has no name in Cargo.toml".to_owned());
-        };
-        if let Err(reason) = package_allows(&parsed, &name, &package, &cwd) {
+        if let Err(reason) = validate_command(command, &package, &cwd) {
             return Narrowed::Refused(reason);
         }
         Narrowed::Guess(Guess {
@@ -167,6 +160,15 @@ mod rust {
             check: TestCheck::RunningTests,
             test_path,
         })
+    }
+
+    /// Checks the command and the package rules of the Rust table.
+    fn validate_command(command: &Command, package: &Path, cwd: &Path) -> Result<(), String> {
+        let parsed = parse_words(command)?;
+        let Some(name) = package_name(package) else {
+            return Err("the package has no name in Cargo.toml".to_owned());
+        };
+        package_allows(&parsed, &name, package, cwd)
     }
 
     /// The exactly one matching test file below `cwd`, or why there is no guess.
