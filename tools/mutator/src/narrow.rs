@@ -348,25 +348,35 @@ mod rust {
         };
         let mut section = String::new();
         let mut name: Option<String> = None;
-        let mut disabled = false;
+        let mut test: Option<String> = None;
         for line in text.lines() {
             let line = line.trim();
             if line.starts_with('[') {
-                if block_disabled(section == "[[test]]", &name, disabled, stem) {
+                if block_disabled(
+                    section == "[[test]]",
+                    &name,
+                    test.as_deref() == Some("false"),
+                    stem,
+                ) {
                     return true;
                 }
                 section = line.to_string();
                 name = None;
-                disabled = false;
+                test = None;
             } else if section == "[[test]]" {
                 if let Some(value) = value_of(line, "name") {
                     name = Some(value);
                 } else if let Some(value) = word_of(line, "test") {
-                    disabled = value == "false";
+                    test = Some(value);
                 }
             }
         }
-        block_disabled(section == "[[test]]", &name, disabled, stem)
+        block_disabled(
+            section == "[[test]]",
+            &name,
+            test.as_deref() == Some("false"),
+            stem,
+        )
     }
 
     fn block_disabled(is_test: bool, name: &Option<String>, disabled: bool, stem: &str) -> bool {
