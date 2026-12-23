@@ -1310,3 +1310,11 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `is_matching_name` and `node_name` use one `file_name` helper with `Option` chains, which removes two uncovered early-return branches.
 - Tests: `mu_47_typescript_coverage_threshold` covers the new config names, the old numeric thresholds and non-threshold coverage settings. `mu_47_typescript_check_output` covers colored summaries of all three runners.
 - Not run: a real Vitest 0.x project, and a real run with `CI=1`.
+
+## 2026-12-23: TypeScript threshold key boundaries (MU-47, W3 round 3)
+
+- `src/narrow.rs`: `number_threshold` now matches only a whole key, so a dependency name such as `"firebase-functions": "4.9.0"` in `package.json` no longer counts as a coverage threshold (R82).
+- It also reads only an unquoted number after `:` or `=`, so a dependency named `"functions"` with a version string no longer matches.
+- Tests: `mu_47_typescript_coverage_threshold` covers dependency names that end in a threshold word, quoted values, and keys such as `maxLines` and `"my-functions"`.
+- PRD: AC-45 case 17 states what the TypeScript and JavaScript unit and real cases check.
+- Not run: a real Vitest, Jest or `node --test` run.

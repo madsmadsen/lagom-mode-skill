@@ -1388,16 +1388,34 @@ mod typescript {
         ["lines", "functions", "branches", "statements"]
             .iter()
             .any(|key| {
-                lower.match_indices(key).any(|(at, _)| {
-                    let tail = &lower[at + key.len()..];
-                    let value = tail
-                        .trim_start_matches(['"', '\'', ' '])
-                        .trim_start_matches(':')
-                        .trim_start_matches('=')
-                        .trim_start_matches(['"', '\'', ' ']);
-                    value.starts_with(|character: char| character.is_ascii_digit())
-                })
+                lower
+                    .match_indices(key)
+                    .any(|(at, _)| starts_key(lower, at) && numeric_value(&lower[at + key.len()..]))
             })
+    }
+
+    /// True when `at` in `lower` starts a key and not the tail of a longer name.
+    fn starts_key(lower: &str, at: usize) -> bool {
+        !lower[..at]
+            .chars()
+            .next_back()
+            .is_some_and(is_name_character)
+    }
+
+    /// True for a character that can be part of a package or configuration name.
+    fn is_name_character(character: char) -> bool {
+        character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '$' | '@' | '/' | '.')
+    }
+
+    /// True when the text after a threshold key holds a plain number as its value.
+    fn numeric_value(tail: &str) -> bool {
+        let tail = tail.trim_start();
+        let tail = tail.trim_start_matches(['"', '\'']).trim_start();
+        let Some(tail) = tail.strip_prefix([':', '=']) else {
+            return false;
+        };
+        tail.trim_start()
+            .starts_with(|character: char| character.is_ascii_digit())
     }
 }
 
@@ -3110,10 +3128,29 @@ mod tests {
             ts_refused(&sample, &argv(&["npm", "test"])),
             "the configuration sets a coverage threshold"
         );
+        for package in [
+            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"firebase-functions\":\"4.9.0\"}}",
+            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"@types/lines\":\"1.2.3\"}}",
+            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"my-functions\":\"4.9.0\",\"my_branches\":\"4.9.0\",\"a/b.statements\":\"4.9.0\"}}",
+            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"functions\":\"4.9.0\",\"lines\":\"4.9.0\",\"branches\":\"4.9.0\",\"statements\":\"4.9.0\"}}",
+        ] {
+            let sample = ts_project(package, "pkg/foo.ts", &["pkg/foo.test.ts"]);
+            assert!(
+                matches!(
+                    ts_narrow(&sample, &argv(&["npm", "test"])),
+                    Narrowed::Guess(_)
+                ),
+                "{package}"
+            );
+        }
         for text in [
             "export default { test: {} };\n",
             "export default { test: { coverage: { enabled: true, provider: \"v8\" } } };\n",
             "export default { test: { coverage: { exclude: [\"**/lines.js\"] } } };\n",
+            "export default { test: { coverage: { maxLines: 80 } } };\n",
+            "export default { test: { coverage: { \"my-functions\": 80 } } };\n",
+            "export default { test: { coverage: { lines: \"80\" } } };\n",
+            "export default { test: { coverage: { functions: '70' } } };\n",
             "// thresholds: { lines: 80 }\n/* coverageThreshold */\n * thresholds\nexport default {};\n",
             "# thresholds\n",
         ] {
