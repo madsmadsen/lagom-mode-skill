@@ -134,8 +134,7 @@ pub fn mutate_file(
     if let Some(message) = many_warning(&file_key, selected.len(), opts.mutation_warning) {
         eprintln!("{message}");
     }
-    let mut guess_selected = false;
-    let mut guess_killed = 0;
+    let mut guess = RunResult::default();
     if let Some(mut failure) = apply_selected(
         &target,
         &selected,
@@ -143,11 +142,11 @@ pub fn mutate_file(
         opts,
         baselines,
         &mut outcomes,
-        &mut guess_selected,
-        &mut guess_killed,
+        &mut guess.guess_selected,
+        &mut guess.guess_killed,
     ) {
-        failure.guess_selected = guess_selected;
-        failure.guess_killed = guess_killed;
+        failure.guess_selected = guess.guess_selected;
+        failure.guess_killed = guess.guess_killed;
         return failure;
     }
     let forms = form_results(&target, &digests, &found, &covered, &outcomes);
@@ -162,8 +161,8 @@ pub fn mutate_file(
         sites: found,
         forms,
         path: file_key,
-        guess_selected,
-        guess_killed,
+        guess_selected: guess.guess_selected,
+        guess_killed: guess.guess_killed,
         ..RunResult::default()
     }
 }
