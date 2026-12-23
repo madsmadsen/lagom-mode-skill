@@ -1127,14 +1127,10 @@ mod typescript {
     }
 
     pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
-        let root = absolute(root);
-        let cwd = absolute(cwd);
-        let source = absolute(source);
-        match guess_for(&root, &cwd, &source, command) {
-            Ok(Some(guess)) => Narrowed::Guess(guess),
-            Ok(None) => Narrowed::NoMatch,
-            Err(reason) => Narrowed::Refused(reason),
-        }
+        guess_for(&absolute(root), &absolute(cwd), &absolute(source), command)
+            .map_or_else(Narrowed::Refused, |found| {
+                found.map_or(Narrowed::NoMatch, Narrowed::Guess)
+            })
     }
 
     fn guess_for(
