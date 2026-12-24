@@ -1104,7 +1104,7 @@ mod typescript {
     const THRESHOLD_KEYS: [&str; 4] = ["lines", "functions", "branches", "statements"];
 
     /// The number of nested variable objects that a threshold check follows.
-    const SCOPE_DEPTH: u8 = 8;
+    const SCOPE_DEPTH: u8 = 2;
 
     /// The runner configuration files that can set a coverage threshold.
     const CONFIGS: [&str; 20] = [
@@ -1672,23 +1672,14 @@ mod typescript {
 
     fn coverage_object_at(chars: &[char], i: usize, depth: u8) -> Option<(bool, usize)> {
         let end = coverage_key_end(chars, i)?;
-        let first = *chars.get(i)?;
         let next = skip_space(chars, end);
-        if matches!(chars.get(next), Some(':') | Some('=')) {
-            if chars.get(next) == Some(&'=') && matches!(chars.get(next + 1), Some('=') | Some('>'))
-            {
-                return None;
-            }
-            let value = skip_space(chars, next + 1);
-            return Some(coverage_value(chars, value, depth));
-        }
-        let shorthand =
-            !is_quote(first) && first != '[' && matches!(chars.get(next), Some(',') | Some('}'));
-        if !shorthand {
+        if !matches!(chars.get(next), Some(':') | Some('=')) {
             return None;
         }
-        let (open, close) = object_for_name(chars, "coverage")?;
-        Some((body_has_threshold(chars, open + 1, close, depth), next))
+        if chars.get(next) == Some(&'=') && matches!(chars.get(next + 1), Some('=') | Some('>')) {
+            return None;
+        }
+        Some(coverage_value(chars, next, depth))
     }
 
     /// The index after a `coverage` key at `i`, plain, quoted or in square brackets.
@@ -1753,15 +1744,14 @@ mod typescript {
                         if body_has_threshold(chars, i + 1, close, depth) {
                             return true;
                         }
-                        i = close + 1;
-                        continue;
+                        i = close;
                     }
                 }
                 c if is_ident_start(c) => {
                     let name_end = ident_end(chars, i);
                     let name: String = chars[i..name_end].iter().collect();
                     if let Some((open, close)) = object_for_name(chars, &name) {
-                        if body_has_threshold(chars, open + 1, close, depth.saturating_sub(1)) {
+                        if body_has_threshold(chars, open + 1, close, depth) {
                             return true;
                         }
                     }
@@ -1824,7 +1814,7 @@ mod typescript {
             }
             i += 1;
         }
-        segment_has_threshold(chars, seg_start, end, depth)
+        segment_has_threshold(chars, seg_start, i, depth)
     }
 
     fn segment_has_threshold(chars: &[char], start: usize, end: usize, depth: u8) -> bool {
@@ -1903,7 +1893,6 @@ mod typescript {
     fn declared_object_open(chars: &[char], after_name: usize) -> Option<usize> {
         let mut i = skip_space(chars, after_name);
         if chars.get(i) == Some(&':') {
-            i += 1;
             while i < chars.len() && chars[i] != '=' {
                 if chars[i] == ';' {
                     return None;
@@ -3845,6 +3834,23 @@ mod tests {
                 "vitest.config.ts",
                 "const coverage: CoverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage } };\n",
             ),
+            (
+                "vitest.config.ts",
+                "const coverageOptions: CoverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: process.env.CI ? { enabled: true } : { lines: 80 } } };\n",
+            ),
+            ("vitest.config.ts", "/re/ # coverage: { lines: 80 }\n"),
+            (
+                "vitest.config.ts",
+                "const r = /\\//*2; export default { test: { coverage: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const re = /[//*]/; export default { test: { coverage: { lines: 80 } } };\n",
+            ),
             ("vitest.config.ts", "config.test!.coverage!.lines = 80;\n"),
             ("vitest.config.ts", "config.test?.coverage?.lines = 80;\n"),
             (
@@ -3865,7 +3871,7 @@ mod tests {
             ),
             (
                 "vitest.config.ts",
-                "const re = /[a]/;\nexport default { test: { coverage: { lines: 80 } } };\n",
+                "const re = /[a]/; export default { test: { coverage: { lines: 80 } } };\n",
             ),
             (
                 "vitest.config.ts",
@@ -4007,6 +4013,9 @@ mod tests {
             "export default { test: { coverage: process.env.CI ? { enabled: true } : {} } };\n",
             "const coverage: CoverageOptions = { enabled: true, lines: false };\nexport default { test: { coverage } };\n",
             "const coverage: CoverageOptions;\nexport default { test: { coverage } };\n",
+            "const coverageOptions: CoverageOptions;\nexport default { test: { coverage: coverageOptions } };\n",
+            "export default { test: { coverage: { enabled: true } } };\nexport const other = { lines: 80 };\n",
+            "export default { test: { coverage: enabled, other: { lines: 80 } } };\n",
             "const coverage;\nexport default { test: { coverage } };\n",
             "const coverage = 1;\nexport default { test: { coverage } };\n",
             "const coverageOptions = { enabled: true };\nexport default { test: { coverage: coverageOptions } };\n",
