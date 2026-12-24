@@ -22,6 +22,8 @@ pub enum TestCheck {
     Unittest,
     /// Vitest, Jest or `node --test`: the test count of the summary is above 0.
     Summary,
+    /// Go: the package line has no `[no tests to run]`.
+    Go,
 }
 
 /// What mutator saw in the output of a checked run.
@@ -70,7 +72,28 @@ pub fn narrow(
         Language::Rust => rust::narrow(root, cwd, source, command),
         Language::Python => python::narrow(root, cwd, source, command),
         Language::TypeScript => typescript::narrow(root, cwd, source, command),
+        Language::Go => golang::narrow(root, cwd, source, command),
         _ => Narrowed::NoMatch,
+    }
+}
+
+/// Maps the result of a language guess to the public narrowed result.
+fn narrowed_result(result: Result<Option<Guess>, String>) -> Narrowed {
+    match result {
+        Ok(Some(guess)) => Narrowed::Guess(guess),
+        Ok(None) => Narrowed::NoMatch,
+        Err(reason) => Narrowed::Refused(reason),
+    }
+}
+
+/// The words of a command, after the shell checks of a shell string.
+fn command_words(command: &Command) -> Result<Vec<String>, String> {
+    match command {
+        Command::Shell(text) => {
+            rust::shell_problem(text)?;
+            Ok(text.split_whitespace().map(str::to_owned).collect())
+        }
+        Command::Argv(parts) => Ok(parts.clone()),
     }
 }
 
@@ -81,7 +104,28 @@ pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
         TestCheck::Pytest => pytest_passed(output),
         TestCheck::Unittest => unittest_ran(output),
         TestCheck::Summary => summary_tests(output),
+        TestCheck::Go => go_ran(output),
     }
+}
+
+/// Reads Go's package result lines. A package line without a `[no tests to run]` or
+/// `[no test files]` marker shows that a test ran.
+fn go_ran(output: &str) -> CheckResult {
+    for line in output.lines() {
+        let Some(rest) = package_rest(line) else {
+            continue;
+        };
+        if !rest.contains("[no tests to run]") && !rest.contains("[no test files]") {
+            return CheckResult::Ran;
+        }
+    }
+    CheckResult::NoTest
+}
+
+/// The text after the `ok`, `FAIL` or `?` token of a Go package result line.
+fn package_rest(line: &str) -> Option<&str> {
+    let (token, rest) = line.split_once(char::is_whitespace)?;
+    matches!(token, "ok" | "FAIL" | "?").then(|| rest.trim_start())
 }
 
 /// Reads Cargo's `running N tests` lines. A valid line with a number above 0 shows that a test
@@ -957,16 +1001,6 @@ mod python {
         })
     }
 
-    fn command_words(command: &Command) -> Result<Vec<String>, String> {
-        match command {
-            Command::Shell(text) => {
-                rust::shell_problem(text)?;
-                Ok(text.split_whitespace().map(str::to_owned).collect())
-            }
-            Command::Argv(parts) => Ok(parts.clone()),
-        }
-    }
-
     /// The runner at `rest[0]` and the index of its first flag word.
     fn runner_at(rest: &[String]) -> Result<(Runner, usize), String> {
         match rest.first().map(String::as_str) {
@@ -1383,6 +1417,354 @@ mod typescript {
                 .windows("coverageThreshold".len())
                 .any(|window| window == b"coverageThreshold".as_slice())
         })
+    }
+}
+
+/// The Go rules of MU-47.
+mod golang {
+    use super::*;
+
+    /// A parsed Go test command.
+    struct Parsed {
+        words: Vec<String>,
+        target: Option<usize>,
+        count_one: bool,
+    }
+
+    pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
+        let root = absolute(root);
+        narrowed_result(guess_for(&root, &absolute(cwd), &absolute(source), command))
+    }
+
+    fn guess_for(
+        root: &Path,
+        cwd: &Path,
+        source: &Path,
+        command: &Command,
+    ) -> Result<Option<Guess>, String> {
+        let Some(test) = matching_test(source, cwd) else {
+            return Ok(None);
+        };
+        let names = test_names(&fs::read_to_string(&test).unwrap_or_default());
+        if names.is_empty() {
+            return Err("the test file has no top level Test function".to_owned());
+        }
+        let source_dir = source.parent().unwrap_or(cwd);
+        let parsed = parse_command(command, root, cwd, source_dir)?;
+        let pattern = format!("^({})$", names.join("|"));
+        Ok(Some(Guess {
+            command: guessed_command(command, parsed, &pattern),
+            check: TestCheck::Go,
+            test_path: test.strip_prefix(cwd).unwrap_or(&test).to_path_buf(),
+        }))
+    }
+
+    /// The matching `<stem>_test.go` file in the folder of `source`, below `cwd`.
+    fn matching_test(source: &Path, cwd: &Path) -> Option<PathBuf> {
+        let parent = source.parent()?;
+        parent.strip_prefix(cwd).ok()?;
+        let stem = source.file_stem().and_then(OsStr::to_str)?;
+        let test = parent.join(format!("{stem}_test.go"));
+        let meta = fs::symlink_metadata(&test).ok()?;
+        meta.file_type().is_file().then_some(test)
+    }
+
+    /// The names of the top-level Go test functions of a test file, in file order.
+    fn test_names(text: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        for (start, _) in text.match_indices("func ") {
+            if start > 0 && text.as_bytes()[start - 1] != b'\n' {
+                continue;
+            }
+            if let Some(name) = test_name(&text[start + 5..]) {
+                names.push(name.to_owned());
+            }
+        }
+        names
+    }
+
+    /// The test name of the function text after `func `, when its signature holds one
+    /// `*testing.T` parameter.
+    fn test_name(rest: &str) -> Option<&str> {
+        let (name, after) = rest.split_once('(')?;
+        let name = name.trim();
+        if !is_test_name(name) {
+            return None;
+        }
+        let params = after.split_once(')')?.0;
+        is_testing_t(params).then_some(name)
+    }
+
+    fn is_test_name(name: &str) -> bool {
+        let Some(first) = name
+            .strip_prefix("Test")
+            .and_then(|rest| rest.chars().next())
+        else {
+            return false;
+        };
+        name != "TestMain" && !first.is_lowercase()
+    }
+
+    fn is_testing_t(params: &str) -> bool {
+        let words: Vec<&str> = params
+            .trim()
+            .trim_end_matches(',')
+            .split_whitespace()
+            .collect();
+        matches!(words.as_slice(), ["*testing.T"] | [_, "*testing.T"])
+    }
+
+    /// Parses the `go test` command and its flags and target against the Go table of MU-47.
+    fn parse_command(
+        command: &Command,
+        root: &Path,
+        cwd: &Path,
+        source_dir: &Path,
+    ) -> Result<Parsed, String> {
+        let words = command_words(command)?;
+        let env = words
+            .iter()
+            .take_while(|word| rust::env_name(word).is_some())
+            .count();
+        let rest = &words[env..];
+        if rest.first().map(String::as_str) != Some("go")
+            || rest.get(1).map(String::as_str) != Some("test")
+        {
+            return Err("the test command is not go test".to_owned());
+        }
+        if goflags_refusal(&words[..env]) {
+            return Err("GOFLAGS has -run or -skip".to_owned());
+        }
+        let mut parsed = Parsed {
+            words,
+            target: None,
+            count_one: false,
+        };
+        parse_flags(&mut parsed, env + 2)?;
+        check_target(&mut parsed, root, cwd, source_dir)?;
+        Ok(parsed)
+    }
+
+    fn goflags_refusal(env: &[String]) -> bool {
+        let in_words = env.iter().any(|word| {
+            rust::env_name(word) == Some("GOFLAGS")
+                && word
+                    .split_once('=')
+                    .is_some_and(|(_, value)| goflags_has_run_or_skip(value))
+        });
+        in_words || std::env::var("GOFLAGS").is_ok_and(|value| goflags_has_run_or_skip(&value))
+    }
+
+    pub(super) fn goflags_has_run_or_skip(value: &str) -> bool {
+        value.split_whitespace().any(|word| {
+            matches!(word, "-run" | "-skip")
+                || word.starts_with("-run=")
+                || word.starts_with("-skip=")
+        })
+    }
+
+    fn parse_flags(parsed: &mut Parsed, start: usize) -> Result<(), String> {
+        let mut index = start;
+        while index < parsed.words.len() {
+            let word = parsed.words[index].clone();
+            index = parse_word(parsed, &word, index)?;
+        }
+        Ok(())
+    }
+
+    fn parse_word(parsed: &mut Parsed, word: &str, index: usize) -> Result<usize, String> {
+        if word == "--" {
+            return Err("`--` is not allowed".to_owned());
+        }
+        if let Some(rest) = word.strip_prefix("-count") {
+            return count_word(parsed, rest, word, index);
+        }
+        if let Some(rest) = word.strip_prefix("-tags") {
+            return tags_word(parsed, rest, word, index);
+        }
+        if word == "-race" || word == "-failfast" {
+            return Ok(index + 1);
+        }
+        if is_run_or_skip(word) {
+            return Err("the command has -run or -skip".to_owned());
+        }
+        if word.starts_with('-') {
+            return Err(format!("the flag {word} is not allowed"));
+        }
+        target_word(parsed, word, index)
+    }
+
+    fn count_word(
+        parsed: &mut Parsed,
+        rest: &str,
+        word: &str,
+        index: usize,
+    ) -> Result<usize, String> {
+        if let Some(value) = rest.strip_prefix('=') {
+            count_value(parsed, value)?;
+            return Ok(index + 1);
+        }
+        if rest.is_empty() {
+            let value = next_value(&parsed.words, index, word)?;
+            count_value(parsed, &value)?;
+            return Ok(index + 2);
+        }
+        Err(format!("the flag {word} is not allowed"))
+    }
+
+    fn tags_word(parsed: &Parsed, rest: &str, word: &str, index: usize) -> Result<usize, String> {
+        if let Some(value) = rest.strip_prefix('=') {
+            tags_value(value)?;
+            return Ok(index + 1);
+        }
+        if rest.is_empty() {
+            let value = next_value(&parsed.words, index, word)?;
+            tags_value(&value)?;
+            return Ok(index + 2);
+        }
+        Err(format!("the flag {word} is not allowed"))
+    }
+
+    fn count_value(parsed: &mut Parsed, value: &str) -> Result<(), String> {
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err("-count needs a number".to_owned());
+        }
+        parsed.count_one = value == "1";
+        Ok(())
+    }
+
+    fn tags_value(value: &str) -> Result<(), String> {
+        if value.is_empty() || value.starts_with('-') {
+            return Err("-tags needs a value".to_owned());
+        }
+        Ok(())
+    }
+
+    fn next_value(words: &[String], index: usize, flag: &str) -> Result<String, String> {
+        words
+            .get(index + 1)
+            .filter(|value| !value.starts_with('-'))
+            .cloned()
+            .ok_or_else(|| format!("{flag} needs a value"))
+    }
+
+    fn is_run_or_skip(word: &str) -> bool {
+        matches!(word, "-run" | "-skip") || word.starts_with("-run=") || word.starts_with("-skip=")
+    }
+
+    fn target_word(parsed: &mut Parsed, word: &str, index: usize) -> Result<usize, String> {
+        if parsed.target.is_some() {
+            return Err(format!("the test filter {word} is not allowed"));
+        }
+        parsed.target = Some(index);
+        Ok(index + 1)
+    }
+
+    /// Checks the target of the full command against the package of the source file.
+    fn check_target(
+        parsed: &mut Parsed,
+        root: &Path,
+        cwd: &Path,
+        source_dir: &Path,
+    ) -> Result<(), String> {
+        let Some(index) = parsed.target else {
+            return check_same_package(cwd, source_dir);
+        };
+        let target = parsed.words[index].clone();
+        if target == "./..." {
+            return check_glob_target(parsed, index, root, cwd, source_dir);
+        }
+        check_package_target(cwd, source_dir, &target)
+    }
+
+    fn check_same_package(cwd: &Path, source_dir: &Path) -> Result<(), String> {
+        if cwd == source_dir {
+            Ok(())
+        } else {
+            Err("the package of the file is not in the folder of the command".to_owned())
+        }
+    }
+
+    fn check_package_target(cwd: &Path, source_dir: &Path, target: &str) -> Result<(), String> {
+        if target == "." {
+            return check_same_package(cwd, source_dir);
+        }
+        let Some(rest) = target.strip_prefix("./") else {
+            return Err(format!("the test filter {target} is not allowed"));
+        };
+        if rest
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err(format!("the test target {target} is not allowed"));
+        }
+        if absolute(&cwd.join(rest)) == source_dir {
+            Ok(())
+        } else {
+            Err("the command targets another package".to_owned())
+        }
+    }
+
+    fn check_glob_target(
+        parsed: &mut Parsed,
+        index: usize,
+        root: &Path,
+        cwd: &Path,
+        source_dir: &Path,
+    ) -> Result<(), String> {
+        if module_dir(root, source_dir) != Some(cwd.to_path_buf()) {
+            return Err("the module of the file is not in the folder of the command".to_owned());
+        }
+        let relative = source_dir.strip_prefix(cwd).unwrap_or(Path::new(""));
+        if hidden_component(relative) {
+            return Err(
+                "a folder of the package starts with _ or ., so ./... leaves it out".to_owned(),
+            );
+        }
+        parsed.words[index] = package_arg(relative);
+        Ok(())
+    }
+
+    fn module_dir(root: &Path, source_dir: &Path) -> Option<PathBuf> {
+        source_dir
+            .ancestors()
+            .take_while(|dir| dir.starts_with(root))
+            .find(|dir| dir.join("go.mod").is_file())
+            .map(Path::to_path_buf)
+    }
+
+    fn hidden_component(relative: &Path) -> bool {
+        relative.components().any(|part| {
+            let name = part.as_os_str().to_string_lossy();
+            name.starts_with('_') || name.starts_with('.')
+        })
+    }
+
+    fn package_arg(relative: &Path) -> String {
+        if relative.as_os_str().is_empty() {
+            ".".to_owned()
+        } else {
+            format!("./{}", relative.display())
+        }
+    }
+
+    /// The full command with `-run '<pattern>'` and with `-count=1` when it has no `-count=1`.
+    fn guessed_command(command: &Command, parsed: Parsed, pattern: &str) -> Command {
+        let run_arg = if matches!(command, Command::Shell(_)) {
+            format!("'{pattern}'")
+        } else {
+            pattern.to_owned()
+        };
+        let mut args = vec!["-run".to_owned(), run_arg];
+        if !parsed.count_one {
+            args.push("-count=1".to_owned());
+        }
+        let mut words = parsed.words;
+        words.extend(args);
+        match command {
+            Command::Shell(_) => Command::Shell(words.join(" ")),
+            Command::Argv(_) => Command::Argv(words),
+        }
     }
 }
 
@@ -3562,5 +3944,520 @@ mod tests {
         assert_eq!(super::node_total(""), Err(()));
         assert_eq!(super::vitest_total(""), Err(()));
         assert_eq!(super::jest_total(""), Err(()));
+    }
+
+    const GO_TEST_TWO: &str = "package pkg\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n\nfunc TestB(t *testing.T) {}\n";
+    const GO_TEST_ONE: &str = "package pkg\n\nimport \"testing\"\n\nfunc TestLt(t *testing.T) {}\n";
+    const GO_SOURCE: &str = "package pkg\n\nfunc Lt(a, b int) bool {\n\treturn a < b\n}\n";
+
+    fn go_sample(test_text: &str) -> (tempfile::TempDir, PathBuf) {
+        let root = tempdir().expect("tempdir");
+        let source = root.path().join("pkg/foo.go");
+        fs::create_dir_all(source.parent().expect("parent")).expect("mkdir");
+        fs::write(
+            root.path().join("go.mod"),
+            "module example.com/demo\n\ngo 1.21\n",
+        )
+        .expect("write");
+        fs::write(&source, GO_SOURCE).expect("write");
+        fs::write(root.path().join("pkg/foo_test.go"), test_text).expect("write");
+        (root, source)
+    }
+
+    fn go_narrow_at(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
+        narrow(root, cwd, source, Language::Go, command)
+    }
+
+    // R84, R85, R86: foo_test.go in the folder of foo.go is the matching test, and the default
+    // command gets -run for each top level Test function and keeps -count=1 once.
+    #[test]
+    fn mu_47_go_guessed_command() {
+        let (root, source) = go_sample(GO_TEST_TWO);
+        let command = argv(&["go", "test", "-count=1", "./pkg"]);
+        let found = match go_narrow_at(root.path(), root.path(), &source, &command) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&["go", "test", "-count=1", "./pkg", "-run", "^(TestA|TestB)$"])
+        );
+        assert_eq!(found.check, TestCheck::Go);
+        assert_eq!(found.test_path, PathBuf::from("pkg/foo_test.go"));
+        write(root.path(), "pkg/other_test.go", GO_TEST_TWO);
+        let command = Command::Shell("go test -count=1 ./pkg".to_owned());
+        let found = match go_narrow_at(root.path(), root.path(), &source, &command) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            Command::Shell("go test -count=1 ./pkg -run '^(TestA|TestB)$'".to_owned())
+        );
+    }
+
+    // R85, R86: a ./... target becomes the package of the file, keeps the allowed flags, and
+    // adds -count=1 when the full command has no -count=1.
+    #[test]
+    fn mu_47_go_glob_target() {
+        let (root, source) = go_sample(GO_TEST_TWO);
+        for (text, wanted) in [
+            (
+                "go test ./...",
+                "go test ./pkg -run '^(TestA|TestB)$' -count=1",
+            ),
+            (
+                "go test -race -failfast -tags integration -count 2 ./...",
+                "go test -race -failfast -tags integration -count 2 ./pkg -run '^(TestA|TestB)$' -count=1",
+            ),
+            (
+                "go test -tags=integration -count=1 ./...",
+                "go test -tags=integration -count=1 ./pkg -run '^(TestA|TestB)$'",
+            ),
+        ] {
+            let command = Command::Shell(text.to_owned());
+            let found = match go_narrow_at(root.path(), root.path(), &source, &command) {
+                Narrowed::Guess(found) => found,
+                other => panic!("{text}: expected a guess, got {other:?}"),
+            };
+            assert_eq!(found.command, Command::Shell(wanted.to_owned()), "{text}");
+        }
+        let (root, source) = go_sample(GO_TEST_ONE);
+        fs::rename(
+            source.parent().expect("parent").join("foo_test.go"),
+            root.path().join("foo_test.go"),
+        )
+        .expect("move test to root");
+        fs::rename(&source, root.path().join("foo.go")).expect("move source to root");
+        let source = root.path().join("foo.go");
+        let found = match go_narrow_at(
+            root.path(),
+            root.path(),
+            &source,
+            &argv(&["go", "test", "-count=1", "./..."]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&["go", "test", "-count=1", ".", "-run", "^(TestLt)$"])
+        );
+        assert_eq!(found.test_path, PathBuf::from("foo_test.go"));
+    }
+
+    // R87: a file without a top level TestX(t *testing.T) function gives no guess. TestMain,
+    // suite methods, lowercase names, wrong parameters, comments and indentation do not count,
+    // while an unnamed *testing.T parameter and a multiline parameter list count.
+    #[test]
+    fn mu_47_go_no_test_function() {
+        let (root, source) = go_sample(GO_TEST_ONE);
+        for text in [
+            "package pkg\n\nimport \"testing\"\n\nfunc TestMain(m *testing.M) {}\n",
+            "package pkg\n\nimport \"testing\"\n\nfunc TestMain(t *testing.T) {}\n",
+            "package pkg\n\nimport \"testing\"\n\ntype suite struct{}\n\nfunc (s *suite) TestLt(t *testing.T) {}\n",
+            "package pkg\n\nimport \"testing\"\n\nfunc Testlt(t *testing.T) {}\n",
+            "package pkg\n\nimport \"testing\"\n\nfunc Test(t *testing.T) {}\n",
+            "package pkg\n\nimport \"testing\"\n\nfunc TestLt(t *testing.T, x int) {}\n",
+            "package pkg\n\nimport \"testing\"\n\nfunc TestLt(m *testing.M) {}\n",
+            "package pkg\n\nimport \"testing\"\n\n// func TestLt(t *testing.T) {}\n",
+            "package pkg\n\nimport \"testing\"\n\n\tfunc TestLt(t *testing.T) {}\n",
+        ] {
+            fs::write(root.path().join("pkg/foo_test.go"), text).expect("write");
+            let result = go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &argv(&["go", "test", "-count=1", "./pkg"]),
+            );
+            assert_eq!(
+                result,
+                Narrowed::Refused("the test file has no top level Test function".to_owned()),
+                "{text:?}"
+            );
+        }
+        for text in [
+            "package pkg\n\nimport \"testing\"\n\nfunc TestLt(*testing.T) {}\n",
+            "package pkg\n\nimport \"testing\"\n\nfunc TestLt(\n\tt *testing.T,\n) {}\n",
+        ] {
+            fs::write(root.path().join("pkg/foo_test.go"), text).expect("write");
+            let found = match go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &argv(&["go", "test", "-count=1", "./pkg"]),
+            ) {
+                Narrowed::Guess(found) => found,
+                other => panic!("{text:?}: expected a guess, got {other:?}"),
+            };
+            assert_eq!(
+                found.command,
+                argv(&["go", "test", "-count=1", "./pkg", "-run", "^(TestLt)$"])
+            );
+        }
+    }
+
+    // R87: -run or -skip in the command refuses a guess.
+    #[test]
+    fn mu_47_go_run_or_skip() {
+        let (root, source) = go_sample(GO_TEST_ONE);
+        for command in [
+            argv(&["go", "test", "-run", "TestLt", "./pkg"]),
+            argv(&["go", "test", "-run=TestLt", "./pkg"]),
+            argv(&["go", "test", "-skip", "TestLt", "./pkg"]),
+            argv(&["go", "test", "./pkg", "-skip=TestLt"]),
+            Command::Shell("go test -run=TestLt ./pkg".to_owned()),
+            Command::Shell("go test -skip TestLt ./pkg".to_owned()),
+        ] {
+            let result = go_narrow_at(root.path(), root.path(), &source, &command);
+            assert_eq!(
+                result,
+                Narrowed::Refused("the command has -run or -skip".to_owned()),
+                "{command:?}"
+            );
+        }
+    }
+
+    // R87: GOFLAGS with -run or -skip refuses a guess, and other environment values stay.
+    #[test]
+    fn mu_47_go_goflags() {
+        let (root, source) = go_sample(GO_TEST_ONE);
+        for command in [
+            argv(&["GOFLAGS=-run=TestLt", "go", "test", "./pkg"]),
+            argv(&["GOFLAGS=-skip TestLt", "go", "test", "./pkg"]),
+            argv(&["GOFLAGS=-run TestLt", "go", "test", "./pkg"]),
+            argv(&["GOFLAGS=-skip=TestLt", "go", "test", "./pkg"]),
+            Command::Shell("GOFLAGS=-run=TestLt go test ./pkg".to_owned()),
+        ] {
+            let result = go_narrow_at(root.path(), root.path(), &source, &command);
+            assert_eq!(
+                result,
+                Narrowed::Refused("GOFLAGS has -run or -skip".to_owned()),
+                "{command:?}"
+            );
+        }
+        let found = match go_narrow_at(
+            root.path(),
+            root.path(),
+            &source,
+            &argv(&["GOFLAGS=-race", "go", "test", "./pkg"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&[
+                "GOFLAGS=-race",
+                "go",
+                "test",
+                "./pkg",
+                "-run",
+                "^(TestLt)$",
+                "-count=1"
+            ])
+        );
+        let found = match go_narrow_at(
+            root.path(),
+            root.path(),
+            &source,
+            &argv(&["OTHER=-run=x", "go", "test", "./pkg"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&[
+                "OTHER=-run=x",
+                "go",
+                "test",
+                "./pkg",
+                "-run",
+                "^(TestLt)$",
+                "-count=1"
+            ])
+        );
+        for (value, wanted) in [
+            ("", false),
+            ("-race", false),
+            ("-tags integration", false),
+            ("-run", true),
+            ("-run=TestLt", true),
+            ("-skip", true),
+            ("-skip=TestLt", true),
+        ] {
+            assert_eq!(golang::goflags_has_run_or_skip(value), wanted, "{value:?}");
+        }
+    }
+
+    // R87: a ./... target whose package has a folder that starts with _ or . gives no guess,
+    // while a direct package target and a normal folder keep the guess.
+    #[test]
+    fn mu_47_go_underscore_folder() {
+        let root = tempdir().expect("tempdir");
+        fs::write(root.path().join("go.mod"), "module example.com/demo\n").expect("write");
+        for folder in ["_hidden", ".hidden", "normal"] {
+            let folder_path = root.path().join("pkg").join(folder);
+            fs::create_dir_all(&folder_path).expect("mkdir");
+            fs::write(folder_path.join("foo.go"), GO_SOURCE).expect("write");
+            fs::write(folder_path.join("foo_test.go"), GO_TEST_ONE).expect("write");
+        }
+        let hidden = root.path().join("pkg/_hidden/foo.go");
+        let glob = go_narrow_at(root.path(), root.path(), &hidden, &command_glob());
+        assert_eq!(
+            glob,
+            Narrowed::Refused(
+                "a folder of the package starts with _ or ., so ./... leaves it out".to_owned()
+            )
+        );
+        let dot = root.path().join("pkg/.hidden/foo.go");
+        let result = go_narrow_at(root.path(), root.path(), &dot, &command_glob());
+        assert!(matches!(result, Narrowed::Refused(_)), "{result:?}");
+        let normal = root.path().join("pkg/normal/foo.go");
+        let found = match go_narrow_at(root.path(), root.path(), &normal, &command_glob()) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            Command::Shell("go test ./pkg/normal -run '^(TestLt)$' -count=1".to_owned())
+        );
+        let direct = go_narrow_at(
+            root.path(),
+            root.path(),
+            &hidden,
+            &argv(&["go", "test", "-count=1", "./pkg/_hidden"]),
+        );
+        assert!(matches!(direct, Narrowed::Guess(_)), "{direct:?}");
+    }
+
+    fn command_glob() -> Command {
+        Command::Shell("go test ./...".to_owned())
+    }
+
+    // R86: refused command forms make no guess, and every allowed flag is accepted.
+    #[test]
+    fn mu_47_go_refused_form() {
+        let (root, source) = go_sample(GO_TEST_ONE);
+        for command in [
+            argv(&["cargo", "test"]),
+            argv(&["go"]),
+            argv(&["go", "testx"]),
+            argv(&["go", "run", "./pkg"]),
+            argv(&["go", "test", "--"]),
+            argv(&["go", "test", "-v"]),
+            argv(&["go", "test", "-race=true"]),
+            argv(&["go", "test", "--race"]),
+            argv(&["go", "test", "-cover"]),
+            argv(&["go", "test", "-count"]),
+            argv(&["go", "test", "-count="]),
+            argv(&["go", "test", "-count", "x"]),
+            argv(&["go", "test", "-count", "-1"]),
+            argv(&["go", "test", "-countx"]),
+            argv(&["go", "test", "-tags"]),
+            argv(&["go", "test", "-tags="]),
+            argv(&["go", "test", "-tags", "-x"]),
+            argv(&["go", "test", "-tagsx=foo"]),
+            argv(&["go", "test", "./other"]),
+            argv(&["go", "test", "pkg"]),
+            argv(&["go", "test", "./pkg/../pkg"]),
+            argv(&["go", "test", "./"]),
+            argv(&["go", "test", "."]),
+            argv(&["go", "test", "./pkg", "./pkg"]),
+        ] {
+            let result = go_narrow_at(root.path(), root.path(), &source, &command);
+            assert!(
+                matches!(result, Narrowed::Refused(_)),
+                "{command:?}: {result:?}"
+            );
+        }
+        for text in [
+            "go test && true",
+            "go test | cat",
+            "go test 'x'",
+            "go test \"x\"",
+        ] {
+            let command = Command::Shell(text.to_owned());
+            let result = go_narrow_at(root.path(), root.path(), &source, &command);
+            assert!(matches!(result, Narrowed::Refused(_)), "{text}: {result:?}");
+        }
+        let multiple = argv(&[
+            "go",
+            "test",
+            "-count=2",
+            "-race",
+            "-failfast",
+            "-tags",
+            "integration",
+            "./pkg",
+        ]);
+        let found = match go_narrow_at(root.path(), root.path(), &source, &multiple) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&[
+                "go",
+                "test",
+                "-count=2",
+                "-race",
+                "-failfast",
+                "-tags",
+                "integration",
+                "./pkg",
+                "-run",
+                "^(TestLt)$",
+                "-count=1"
+            ])
+        );
+        let found = match go_narrow_at(
+            root.path(),
+            root.path(),
+            &source,
+            &argv(&["go", "test", "-race", "./pkg"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&[
+                "go",
+                "test",
+                "-race",
+                "./pkg",
+                "-run",
+                "^(TestLt)$",
+                "-count=1"
+            ])
+        );
+    }
+
+    // R87, R88: the output check accepts a package line without [no tests to run], and reads
+    // [no tests to run], [no test files] and other output as no test.
+    #[test]
+    fn mu_47_go_check_output() {
+        for (text, wanted) in [
+            ("ok  \texample.com/demo/pkg\t0.002s\n", CheckResult::Ran),
+            ("ok\texample.com/demo/pkg\t0.002s\n", CheckResult::Ran),
+            ("FAIL\texample.com/demo/pkg\t0.01s\n", CheckResult::Ran),
+            (
+                "ok  \texample.com/demo/pkg\t0.166s [no tests to run]\n",
+                CheckResult::NoTest,
+            ),
+            (
+                "?   \texample.com/demo/pkg\t[no test files]\n",
+                CheckResult::NoTest,
+            ),
+            (
+                "ok  \texample.com/demo/pkg\t0.166s [no tests to run]\nok  \texample.com/demo/other\t0.01s\n",
+                CheckResult::Ran,
+            ),
+            (
+                "?   \texample.com/demo/empty\t[no test files]\nok  \texample.com/demo/pkg\t0.01s\n",
+                CheckResult::Ran,
+            ),
+            (
+                "=== RUN   TestLt\n--- PASS: TestLt (0.00s)\nPASS\n",
+                CheckResult::NoTest,
+            ),
+            ("okay thing\n", CheckResult::NoTest),
+            ("nothing here\n", CheckResult::NoTest),
+            ("", CheckResult::NoTest),
+        ] {
+            assert_eq!(check_output(TestCheck::Go, text), wanted, "{text:?}");
+        }
+    }
+
+    // R84: no matching test, a symlinked test, a directory named like the test, a test in
+    // another folder, a source outside the command folder and a missing module make no guess.
+    #[test]
+    fn mu_47_go_no_match_and_module_checks() {
+        let (root, source) = go_sample(GO_TEST_ONE);
+        fs::remove_file(root.path().join("pkg/foo_test.go")).expect("remove test");
+        assert_eq!(
+            go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &argv(&["go", "test", "-count=1", "./pkg"])
+            ),
+            Narrowed::NoMatch
+        );
+        write(root.path(), "foo_test.go", GO_TEST_ONE);
+        assert_eq!(
+            go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &argv(&["go", "test", "-count=1", "./pkg"])
+            ),
+            Narrowed::NoMatch
+        );
+        fs::create_dir_all(root.path().join("pkg/foo_test.go")).expect("mkdir");
+        assert_eq!(
+            go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &argv(&["go", "test", "-count=1", "./pkg"])
+            ),
+            Narrowed::NoMatch
+        );
+        fs::remove_dir(root.path().join("pkg/foo_test.go")).expect("rmdir");
+        write(root.path(), "real_test.go", GO_TEST_ONE);
+        std::os::unix::fs::symlink(
+            root.path().join("real_test.go"),
+            root.path().join("pkg/foo_test.go"),
+        )
+        .expect("link");
+        assert_eq!(
+            go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &argv(&["go", "test", "-count=1", "./pkg"])
+            ),
+            Narrowed::NoMatch
+        );
+        fs::remove_file(root.path().join("pkg/foo_test.go")).expect("remove link");
+        write(root.path(), "pkg/foo_test.go", GO_TEST_ONE);
+        assert_eq!(
+            go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &argv(&["go", "test", "-count=1"])
+            ),
+            Narrowed::Refused(
+                "the package of the file is not in the folder of the command".to_owned()
+            )
+        );
+        let cwd = root.path().join("pkg");
+        assert_eq!(
+            go_narrow_at(root.path(), &cwd, &source, &command_glob()),
+            Narrowed::Refused(
+                "the module of the file is not in the folder of the command".to_owned()
+            )
+        );
+        fs::remove_file(root.path().join("go.mod")).expect("remove go.mod");
+        assert_eq!(
+            go_narrow_at(root.path(), root.path(), &source, &command_glob()),
+            Narrowed::Refused(
+                "the module of the file is not in the folder of the command".to_owned()
+            )
+        );
+        let outside = tempdir().expect("tempdir");
+        assert_eq!(
+            go_narrow_at(
+                outside.path(),
+                outside.path(),
+                &source,
+                &argv(&["go", "test", "-count=1", "./pkg"])
+            ),
+            Narrowed::NoMatch
+        );
     }
 }
