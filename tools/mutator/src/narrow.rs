@@ -146,11 +146,16 @@ fn matching_files(cwd: &Path, accept: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     found
 }
 
-/// True when `check` holds for a folder from `cwd` up to `root`.
-fn ancestor_has(root: &Path, cwd: &Path, check: impl FnMut(&Path) -> bool) -> bool {
+/// The first `Some` that `check` gives for a folder from `cwd` up to `root`.
+fn ancestor_find<T>(root: &Path, cwd: &Path, check: impl FnMut(&Path) -> Option<T>) -> Option<T> {
     cwd.ancestors()
         .take_while(|dir| dir.starts_with(root))
-        .any(check)
+        .find_map(check)
+}
+
+/// True when `check` holds for a folder from `cwd` up to `root`.
+fn ancestor_has(root: &Path, cwd: &Path, mut check: impl FnMut(&Path) -> bool) -> bool {
+    ancestor_find(root, cwd, |dir| check(dir).then_some(())).is_some()
 }
 
 /// The command with the pytest collection check words at its end.
@@ -1159,8 +1164,8 @@ mod typescript {
         let words = parse_command(command)?;
         let runner = runner_of(&package_script(cwd)?)?;
         let test = pick_test(all, runner, stem)?;
-        if threshold_in_ancestors(root, cwd) {
-            return Err("the configuration sets a coverage threshold".to_owned());
+        if let Some(reason) = coverage_refusal(root, cwd) {
+            return Err(reason.to_owned());
         }
         let relative = test
             .strip_prefix(cwd)
@@ -1348,24 +1353,36 @@ mod typescript {
         character.is_ascii_alphanumeric() || "_@%+=:,./-".contains(character)
     }
 
-    /// True when a runner config or `package.json` at `cwd` up to `root` mentions coverage.
-    fn threshold_in_ancestors(root: &Path, cwd: &Path) -> bool {
-        ancestor_has(root, cwd, dir_mentions_coverage)
+    /// The refusal when a runner config or `package.json` at `cwd` up to `root` mentions coverage.
+    fn coverage_refusal(root: &Path, cwd: &Path) -> Option<&'static str> {
+        ancestor_find(root, cwd, dir_coverage_refusal)
     }
 
-    fn dir_mentions_coverage(dir: &Path) -> bool {
-        RUNNER_CONFIGS
+    fn dir_coverage_refusal(dir: &Path) -> Option<&'static str> {
+        if RUNNER_CONFIGS
             .iter()
             .any(|name| runner_config_mentions_coverage(&dir.join(name)))
-            || package_mentions_threshold(&dir.join("package.json"))
+        {
+            return Some("a runner configuration mentions coverage");
+        }
+        package_mentions_threshold(&dir.join("package.json"))
+            .then_some("the configuration sets a coverage threshold")
     }
 
     fn runner_config_mentions_coverage(path: &Path) -> bool {
-        fs::read_to_string(path).is_ok_and(|text| text.to_ascii_lowercase().contains("coverage"))
+        fs::read(path).is_ok_and(|bytes| {
+            bytes
+                .windows("coverage".len())
+                .any(|window| window.eq_ignore_ascii_case(b"coverage"))
+        })
     }
 
     fn package_mentions_threshold(path: &Path) -> bool {
-        fs::read_to_string(path).is_ok_and(|text| text.contains("coverageThreshold"))
+        fs::read(path).is_ok_and(|bytes| {
+            bytes
+                .windows("coverageThreshold".len())
+                .any(|window| window == b"coverageThreshold".as_slice())
+        })
     }
 }
 
@@ -3017,139 +3034,136 @@ mod tests {
             );
             assert_eq!(
                 ts_refused(&sample, &argv(&["npm", "test"])),
-                "the configuration sets a coverage threshold",
+                "a runner configuration mentions coverage",
                 "{name}"
             );
         }
         for (path, text) in [
-                (
-                    "vitest.config.ts",
-                    "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "module.exports = { coverageThreshold: { global: { lines: 80 } } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "export default { test: { coverage: { enabled: true, lines: 80 } } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "const lines = 80;\nexport default {\n  test: {\n    coverage: {\n      enabled: true,\n      lines,\n    },\n  },\n};\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "import { lines } from './limits';\nexport default { test: { coverage: { enabled: true, lines } } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "const { lines } = limits;\nexport default { test: { coverage: { enabled: true, lines } } };\n",
-                ),
-                ("vitest.config.ts", "config.test.coverage.lines = 80;\n"),
-                (
-                    "vitest.config.ts",
-                    "config.test.coverage['lines'] = 80;\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "export default { test: { coverage: { 100: true } } };\n",
-                ),
-                // F45: regular expressions before the threshold in the same file.
-                (
-                    "vitest.config.ts",
-                    "export default { plugins: [{ name: 'q', resolveId(id) { return /\\/*$/.test(id) ? id : null; } }], test: { coverage: { thresholds: { lines: 80 } } } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "export default { resolve: { alias: [{ find: /^@\\//, replacement: '/src/' }] }, test: { coverage: { thresholds: { lines: 80 } } } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "plugins: [{ name: \"q\", transform: (code) => code.replace(/'/g, \"\") }],\ninclude: ['**/*.test.ts'],\ncoverage: { thresholds: { lines: 80 } },\n",
-                ),
-                // F47: a `coverage` variable without a semicolon before the real section.
-                (
-                    "vitest.config.ts",
-                    "const coverage = process.env.CI === 'true'\nexport default defineConfig({ test: { coverage: { enabled: coverage, lines: 80 } } })\n",
-                ),
-                // F48: a conditional, a call and a spread through a second object.
-                (
-                    "vitest.config.ts",
-                    "export default { test: { coverage: { enabled: true, ...(process.env.CI ? { lines: 80 } : {}) } } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "const coverageOptions = process.env.CI ? { enabled: true, lines: 80 } : {};\nexport default { test: { coverage: coverageOptions } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "const coverageOptions = makeCoverage({ lines: 80 });\nexport default { test: { coverage: coverageOptions } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "const base = { lines: 80 };\nconst limits = { ...base };\nexport default { test: { coverage: { ...limits } } };\n",
-                ),
-                // F49: a typed declaration, a generic type and a multi-variable declaration.
-                (
-                    "vitest.config.ts",
-                    "const coverageOptions: { enabled: boolean; lines: number } = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "const coverage: Record<string, unknown> = { enabled: true, lines: 80 };\nexport default { test: { coverage } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "const minimum = 80, limits = { lines: 80 };\nexport default { test: { coverage: { enabled: true, ...limits } } };\n",
-                ),
-                // Rule 2: a word, a case variant, a comment, a string, an import or a path.
-                (
-                    "vitest.config.ts",
-                    "export default { test: { collectCoverage: true } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "export default { test: { COVERAGE: false } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "// coverage\nexport default { test: {} };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "/* coverage */\nexport default { test: {} };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "export default { test: {} }; // coverage\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "export default { test: { provider: \"coverage\" } };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "import './coverage-setup';\nexport default { test: {} };\n",
-                ),
-                (
-                    "vitest.config.ts",
-                    "export default { resolve: { alias: { '@': './coverage' } } };\n",
-                ),
-                // Rule 4: a runner config that mentions coverage without a threshold refuses.
-                (
-                    "vitest.config.ts",
-                    "export default { test: { coverage: { enabled: true, provider: \"v8\" } } };\n",
-                ),
-            ] {
-                let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
-                write(sample.root.path(), path, text);
-                assert_eq!(
-                    ts_refused(&sample, &argv(&["npm", "test"])),
-                    "the configuration sets a coverage threshold",
-                    "{path}: {text}"
-                );
-            }
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "module.exports = { coverageThreshold: { global: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { enabled: true, lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const lines = 80;\nexport default {\n  test: {\n    coverage: {\n      enabled: true,\n      lines,\n    },\n  },\n};\n",
+            ),
+            (
+                "vitest.config.ts",
+                "import { lines } from './limits';\nexport default { test: { coverage: { enabled: true, lines } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const { lines } = limits;\nexport default { test: { coverage: { enabled: true, lines } } };\n",
+            ),
+            ("vitest.config.ts", "config.test.coverage.lines = 80;\n"),
+            ("vitest.config.ts", "config.test.coverage['lines'] = 80;\n"),
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { 100: true } } };\n",
+            ),
+            // F45: regular expressions before the threshold in the same file.
+            (
+                "vitest.config.ts",
+                "export default { plugins: [{ name: 'q', resolveId(id) { return /\\/*$/.test(id) ? id : null; } }], test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { resolve: { alias: [{ find: /^@\\//, replacement: '/src/' }] }, test: { coverage: { thresholds: { lines: 80 } } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "plugins: [{ name: \"q\", transform: (code) => code.replace(/'/g, \"\") }],\ninclude: ['**/*.test.ts'],\ncoverage: { thresholds: { lines: 80 } },\n",
+            ),
+            // F47: a `coverage` variable without a semicolon before the real section.
+            (
+                "vitest.config.ts",
+                "const coverage = process.env.CI === 'true'\nexport default defineConfig({ test: { coverage: { enabled: coverage, lines: 80 } } })\n",
+            ),
+            // F48: a conditional, a call and a spread through a second object.
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { enabled: true, ...(process.env.CI ? { lines: 80 } : {}) } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const coverageOptions = process.env.CI ? { enabled: true, lines: 80 } : {};\nexport default { test: { coverage: coverageOptions } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const coverageOptions = makeCoverage({ lines: 80 });\nexport default { test: { coverage: coverageOptions } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const base = { lines: 80 };\nconst limits = { ...base };\nexport default { test: { coverage: { ...limits } } };\n",
+            ),
+            // F49: a typed declaration, a generic type and a multi-variable declaration.
+            (
+                "vitest.config.ts",
+                "const coverageOptions: { enabled: boolean; lines: number } = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const coverage: Record<string, unknown> = { enabled: true, lines: 80 };\nexport default { test: { coverage } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "const minimum = 80, limits = { lines: 80 };\nexport default { test: { coverage: { enabled: true, ...limits } } };\n",
+            ),
+            // Rule 2: a word, a case variant, a comment, a string, an import or a path.
+            (
+                "vitest.config.ts",
+                "export default { test: { collectCoverage: true } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { COVERAGE: false } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "// coverage\nexport default { test: {} };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "/* coverage */\nexport default { test: {} };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: {} }; // coverage\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { test: { provider: \"coverage\" } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "import './coverage-setup';\nexport default { test: {} };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "export default { resolve: { alias: { '@': './coverage' } } };\n",
+            ),
+            // Rule 4: a runner config that mentions coverage without a threshold refuses.
+            (
+                "vitest.config.ts",
+                "export default { test: { coverage: { enabled: true, provider: \"v8\" } } };\n",
+            ),
+        ] {
+            let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
+            write(sample.root.path(), path, text);
+            assert_eq!(
+                ts_refused(&sample, &argv(&["npm", "test"])),
+                "a runner configuration mentions coverage",
+                "{path}: {text}"
+            );
+        }
         let sample = ts_fixture("node --test", "pkg/foo.js", &["pkg/foo.test.js"]);
         write(
             sample.root.path(),
@@ -3158,33 +3172,44 @@ mod tests {
         );
         assert_eq!(
             ts_refused(&sample, &argv(&["npm", "test"])),
-            "the configuration sets a coverage threshold"
+            "a runner configuration mentions coverage"
         );
         // Rule 3: package.json refuses for the exact `coverageThreshold` key only.
         let sample = ts_project(
-                "{\"scripts\":{\"test\":\"node --test\"},\"coverageThreshold\":{\"global\":{\"lines\":80}}}\n",
-                "pkg/foo.js",
-                &["pkg/foo.test.js"],
-            );
+            "{\"scripts\":{\"test\":\"node --test\"},\"coverageThreshold\":{\"global\":{\"lines\":80}}}\n",
+            "pkg/foo.js",
+            &["pkg/foo.test.js"],
+        );
         assert_eq!(
             ts_refused(&sample, &argv(&["npm", "test"])),
             "the configuration sets a coverage threshold"
         );
+        // F54: configuration text that is not valid UTF-8 still counts.
+        let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
+        fs::write(
+            sample.root.path().join("vitest.config.ts"),
+            b"// caf\xe9\nexport default { test: { coverage: { lines: 80 } } };\n",
+        )
+        .expect("write");
+        assert_eq!(
+            ts_refused(&sample, &argv(&["npm", "test"])),
+            "a runner configuration mentions coverage"
+        );
         for package in [
-                "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"@vitest/coverage-v8\":\"1.0.0\"}}",
-                "{\"scripts\":{\"test\":\"vitest run\"},\"coverage\":true,\"collectCoverage\":true}",
-                "{\"scripts\":{\"test\":\"vitest run\"},\"coveragethreshold\":{\"global\":{\"lines\":80}}}",
-                "{\"scripts\":{\"test\":\"vitest run\"},\"CoverageThreshold\":{\"global\":{\"lines\":80}}}",
-            ] {
-                let sample = ts_project(package, "pkg/foo.ts", &["pkg/foo.test.ts"]);
-                assert!(
-                    matches!(
-                        ts_narrow(&sample, &argv(&["npm", "test"])),
-                        Narrowed::Guess(_)
-                    ),
-                    "{package}"
-                );
-            }
+            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"@vitest/coverage-v8\":\"1.0.0\"}}",
+            "{\"scripts\":{\"test\":\"vitest run\"},\"coverage\":true,\"collectCoverage\":true}",
+            "{\"scripts\":{\"test\":\"vitest run\"},\"coveragethreshold\":{\"global\":{\"lines\":80}}}",
+            "{\"scripts\":{\"test\":\"vitest run\"},\"CoverageThreshold\":{\"global\":{\"lines\":80}}}",
+        ] {
+            let sample = ts_project(package, "pkg/foo.ts", &["pkg/foo.test.ts"]);
+            assert!(
+                matches!(
+                    ts_narrow(&sample, &argv(&["npm", "test"])),
+                    Narrowed::Guess(_)
+                ),
+                "{package}"
+            );
+        }
         // No config, a config without `coverage`, a sibling config, a config above the
         // project root and a threshold only in an imported file all keep the guess.
         for (path, text) in [
@@ -3281,7 +3306,7 @@ mod tests {
                 Language::TypeScript,
                 &argv(&["npm", "test"])
             ),
-            Narrowed::Refused("the configuration sets a coverage threshold".to_owned())
+            Narrowed::Refused("a runner configuration mentions coverage".to_owned())
         );
     }
 
