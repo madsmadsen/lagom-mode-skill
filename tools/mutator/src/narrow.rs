@@ -4062,6 +4062,7 @@ mod tests {
             "package pkg\n\nimport \"testing\"\n\nfunc TestLt(m *testing.M) {}\n",
             "package pkg\n\nimport \"testing\"\n\n// func TestLt(t *testing.T) {}\n",
             "package pkg\n\nimport \"testing\"\n\n\tfunc TestLt(t *testing.T) {}\n",
+            "xfunc TestLt(t *testing.T) {}\n",
         ] {
             fs::write(root.path().join("pkg/foo_test.go"), text).expect("write");
             let result = go_narrow_at(
@@ -4079,6 +4080,7 @@ mod tests {
         for text in [
             "package pkg\n\nimport \"testing\"\n\nfunc TestLt(*testing.T) {}\n",
             "package pkg\n\nimport \"testing\"\n\nfunc TestLt(\n\tt *testing.T,\n) {}\n",
+            "func TestLt(t *testing.T) {}",
         ] {
             fs::write(root.path().join("pkg/foo_test.go"), text).expect("write");
             let found = match go_narrow_at(
@@ -4250,14 +4252,14 @@ mod tests {
             argv(&["go", "test", "-race=true"]),
             argv(&["go", "test", "--race"]),
             argv(&["go", "test", "-cover"]),
-            argv(&["go", "test", "-count"]),
-            argv(&["go", "test", "-count="]),
-            argv(&["go", "test", "-count", "x"]),
-            argv(&["go", "test", "-count", "-1"]),
+            argv(&["go", "test", "-count", "./pkg"]),
+            argv(&["go", "test", "-count=", "./pkg"]),
+            argv(&["go", "test", "-count", "x", "./pkg"]),
+            argv(&["go", "test", "-count", "-1", "./pkg"]),
             argv(&["go", "test", "-countx"]),
-            argv(&["go", "test", "-tags"]),
-            argv(&["go", "test", "-tags="]),
-            argv(&["go", "test", "-tags", "-x"]),
+            argv(&["go", "test", "-tags", "./pkg"]),
+            argv(&["go", "test", "-tags=", "./pkg"]),
+            argv(&["go", "test", "-tags", "-x", "./pkg"]),
             argv(&["go", "test", "-tagsx=foo"]),
             argv(&["go", "test", "./other"]),
             argv(&["go", "test", "pkg"]),
@@ -4272,6 +4274,24 @@ mod tests {
                 "{command:?}: {result:?}"
             );
         }
+        let root_project = tempdir().expect("tempdir");
+        fs::write(
+            root_project.path().join("go.mod"),
+            "module example.com/demo\n",
+        )
+        .expect("write");
+        fs::write(root_project.path().join("foo.go"), GO_SOURCE).expect("write");
+        fs::write(root_project.path().join("foo_test.go"), GO_TEST_ONE).expect("write");
+        let root_source = root_project.path().join("foo.go");
+        assert_eq!(
+            go_narrow_at(
+                root_project.path(),
+                root_project.path(),
+                &root_source,
+                &argv(&["go", "test", "./"])
+            ),
+            Narrowed::Refused("the test target ./ is not allowed".to_owned())
+        );
         for text in [
             "go test && true",
             "go test | cat",
