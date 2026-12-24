@@ -1100,14 +1100,8 @@ mod typescript {
     /// The extensions that the default patterns of `node --test` find.
     const NODE_EXTENSIONS: [&str; 3] = ["js", "mjs", "cjs"];
 
-    /// The plain threshold keys of Vitest before version 1.
-    const THRESHOLD_KEYS: [&str; 4] = ["lines", "functions", "branches", "statements"];
-
-    /// The number of nested variable objects that a threshold check follows.
-    const SCOPE_DEPTH: u8 = 2;
-
     /// The runner configuration files that can set a coverage threshold.
-    const CONFIGS: [&str; 20] = [
+    const RUNNER_CONFIGS: [&str; 19] = [
         "vitest.config.ts",
         "vitest.config.mts",
         "vitest.config.cts",
@@ -1127,7 +1121,6 @@ mod typescript {
         "jest.config.mts",
         "jest.config.cts",
         "jest.config.json",
-        "package.json",
     ];
 
     /// The test runner that `npm test` uses.
@@ -1161,7 +1154,7 @@ mod typescript {
         let words = parse_command(command)?;
         let runner = runner_of(&package_script(cwd)?)?;
         let test = pick_test(all, runner, stem)?;
-        if threshold_in_ancestors(root, cwd, &CONFIGS) {
+        if threshold_in_ancestors(root, cwd) {
             return Err("the configuration sets a coverage threshold".to_owned());
         }
         let relative = test
@@ -1350,674 +1343,26 @@ mod typescript {
         character.is_ascii_alphanumeric() || "_@%+=:,./-".contains(character)
     }
 
-    /// True when a runner config at `cwd` up to `root` sets a coverage threshold.
-    fn threshold_in_ancestors(root: &Path, cwd: &Path, names: &[&str]) -> bool {
-        let mut current = Some(cwd);
-        while let Some(dir) = current.take() {
-            if !dir.starts_with(root) {
-                break;
-            }
-            if names.iter().any(|name| mentions_threshold(&dir.join(name))) {
-                return true;
-            }
-            current = dir.parent();
-        }
-        false
+    /// True when a runner config or `package.json` at `cwd` up to `root` mentions coverage.
+    fn threshold_in_ancestors(root: &Path, cwd: &Path) -> bool {
+        cwd.ancestors()
+            .take_while(|dir| dir.starts_with(root))
+            .any(dir_mentions_coverage)
     }
 
-    fn mentions_threshold(path: &Path) -> bool {
-        let Ok(text) = fs::read_to_string(path) else {
-            return false;
-        };
-        let package = path.file_name() == Some(OsStr::new("package.json"));
-        let code = strip_comments(&text);
-        if code.contains("coverageThreshold") || hundred_form(&code) {
-            return true;
-        }
-        if package {
-            return false;
-        }
-        code.contains("thresholds")
-            || coverage_section_threshold(&code)
-            || assigned_threshold(&code)
-    }
-
-    /// True for the `100` threshold shortcut forms of Jest and Vitest.
-    fn hundred_form(code: &str) -> bool {
-        code.contains("100:") || code.contains("\"100\"") || code.contains("'100'")
-    }
-
-    fn is_quote(character: char) -> bool {
-        matches!(character, '"' | '\'' | '`')
-    }
-
-    #[derive(Clone, Copy)]
-    enum Scan {
-        Code,
-        Line,
-        Block { star: bool },
-        String { quote: char, escape: bool },
-    }
-
-    /// Removes line, block and leading-star comments and keeps strings and newlines.
-    fn strip_comments(text: &str) -> String {
-        let mut chars = text.chars().peekable();
-        let mut out = String::with_capacity(text.len());
-        let mut state = Scan::Code;
-        let mut line_start = true;
-        let mut last = '\0';
-        while let Some(c) = chars.next() {
-            state = scan_step(&mut chars, c, state, &mut out, &mut line_start, &mut last);
-        }
-        out
-    }
-
-    fn scan_step(
-        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-        c: char,
-        state: Scan,
-        out: &mut String,
-        line_start: &mut bool,
-        last: &mut char,
-    ) -> Scan {
-        match state {
-            Scan::Code => scan_code(chars, c, out, line_start, last),
-            Scan::Line => scan_line(c, out, line_start, last),
-            Scan::Block { star } => scan_block(c, star),
-            Scan::String { quote, escape } => scan_string(c, quote, escape, out),
-        }
-    }
-
-    fn scan_code(
-        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-        c: char,
-        out: &mut String,
-        line_start: &mut bool,
-        last: &mut char,
-    ) -> Scan {
-        if c == '/' {
-            return scan_slash(chars, out, line_start, last);
-        }
-        if *line_start && (c == '#' || c == '*') {
-            return Scan::Line;
-        }
-        if is_quote(c) {
-            out.push(c);
-            *line_start = false;
-            *last = c;
-            return Scan::String {
-                quote: c,
-                escape: false,
-            };
-        }
-        out.push(c);
-        *line_start = c == '\n' || (*line_start && c.is_whitespace());
-        if c == '\n' || !c.is_whitespace() {
-            *last = c;
-        }
-        Scan::Code
-    }
-
-    fn scan_slash(
-        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-        out: &mut String,
-        line_start: &mut bool,
-        last: &mut char,
-    ) -> Scan {
-        let next = chars.peek().copied();
-        match next {
-            Some('/') => {
-                chars.next();
-                Scan::Line
-            }
-            Some('*') => {
-                chars.next();
-                out.push(' ');
-                Scan::Block { star: false }
-            }
-            Some(_) if regex_start(*last) => {
-                skip_regex(chars, out);
-                *line_start = false;
-                *last = ')';
-                Scan::Code
-            }
-            _ => {
-                out.push('/');
-                *line_start = false;
-                *last = '/';
-                Scan::Code
-            }
-        }
-    }
-
-    /// True when a slash after `last` starts a regular expression, not a division.
-    fn regex_start(last: char) -> bool {
-        matches!(
-            last,
-            '\0' | '\n'
-                | '('
-                | '['
-                | '{'
-                | ','
-                | ';'
-                | ':'
-                | '='
-                | '!'
-                | '&'
-                | '|'
-                | '?'
-                | '+'
-                | '-'
-                | '*'
-                | '%'
-                | '^'
-                | '~'
-                | '<'
-                | '>'
-        )
-    }
-
-    /// Drops the rest of a regular expression literal after its opening slash.
-    fn skip_regex(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, out: &mut String) {
-        let mut class = false;
-        let mut escape = false;
-        for c in chars.by_ref() {
-            if escape {
-                escape = false;
-                continue;
-            }
-            if c == '\\' {
-                escape = true;
-                continue;
-            }
-            if c == '[' {
-                class = true;
-                continue;
-            }
-            if c == ']' {
-                class = false;
-                continue;
-            }
-            if c == '/' && !class {
-                break;
-            }
-            if c == '\n' {
-                break;
-            }
-        }
-        out.push(' ');
-    }
-
-    fn scan_line(c: char, out: &mut String, line_start: &mut bool, last: &mut char) -> Scan {
-        if c == '\n' {
-            out.push('\n');
-            *line_start = true;
-            *last = '\n';
-            Scan::Code
-        } else {
-            Scan::Line
-        }
-    }
-
-    fn scan_block(c: char, star: bool) -> Scan {
-        if star && c == '/' {
-            Scan::Code
-        } else {
-            Scan::Block { star: c == '*' }
-        }
-    }
-
-    fn scan_string(c: char, quote: char, escape: bool, out: &mut String) -> Scan {
-        out.push(c);
-        if escape {
-            return Scan::String {
-                quote,
-                escape: false,
-            };
-        }
-        if c == '\\' {
-            return Scan::String {
-                quote,
-                escape: true,
-            };
-        }
-        if c == quote {
-            return Scan::Code;
-        }
-        Scan::String {
-            quote,
-            escape: false,
-        }
-    }
-
-    fn skip_string(chars: &[char], start: usize) -> usize {
-        let quote = chars[start];
-        let mut i = start + 1;
-        while i < chars.len() {
-            if chars[i] == '\\' {
-                i += 2;
-                continue;
-            }
-            if chars[i] == quote {
-                return i + 1;
-            }
-            i += 1;
-        }
-        chars.len()
-    }
-
-    fn is_ident_start(character: char) -> bool {
-        character.is_ascii_alphabetic() || matches!(character, '_' | '$')
-    }
-
-    fn is_ident_char(character: char) -> bool {
-        character.is_ascii_alphanumeric() || matches!(character, '_' | '$')
-    }
-
-    fn ident_end(chars: &[char], mut i: usize) -> usize {
-        while chars.get(i).is_some_and(|c| is_ident_char(*c)) {
-            i += 1;
-        }
-        i
-    }
-
-    fn skip_space(chars: &[char], mut i: usize) -> usize {
-        while chars.get(i).is_some_and(|c| c.is_whitespace()) {
-            i += 1;
-        }
-        i
-    }
-
-    fn trim_slice(mut slice: &[char]) -> &[char] {
-        while slice.first().is_some_and(|c| c.is_whitespace()) {
-            slice = &slice[1..];
-        }
-        while slice.last().is_some_and(|c| c.is_whitespace()) {
-            slice = &slice[..slice.len() - 1];
-        }
-        slice
-    }
-
-    /// True when the comment-free text holds a `coverage` object whose section sets a threshold.
-    fn coverage_section_threshold(code: &str) -> bool {
-        let chars: Vec<char> = code.chars().collect();
-        let mut i = 0;
-        while let Some((threshold, next)) = coverage_step(&chars, i, SCOPE_DEPTH) {
-            if threshold {
-                return true;
-            }
-            i = next;
-        }
-        false
-    }
-
-    /// Checks the token at `i`: a coverage object gives its result, another token is skipped.
-    fn coverage_step(chars: &[char], i: usize, depth: u8) -> Option<(bool, usize)> {
-        let c = *chars.get(i)?;
-        if is_quote(c) {
-            if let Some(found) = coverage_object_at(chars, i, depth) {
-                return Some(found);
-            }
-            return Some((false, skip_string(chars, i)));
-        }
-        if is_ident_start(c) || c == '[' {
-            if let Some(found) = coverage_object_at(chars, i, depth) {
-                return Some(found);
-            }
-            let next = if c == '[' { i + 1 } else { ident_end(chars, i) };
-            return Some((false, next));
-        }
-        Some((false, i + 1))
-    }
-
-    fn coverage_object_at(chars: &[char], i: usize, depth: u8) -> Option<(bool, usize)> {
-        let end = coverage_key_end(chars, i)?;
-        let next = skip_space(chars, end);
-        if !matches!(chars.get(next), Some(':') | Some('=')) {
-            return None;
-        }
-        if chars.get(next) == Some(&'=') && matches!(chars.get(next + 1), Some('=') | Some('>')) {
-            return None;
-        }
-        Some(coverage_value(chars, next, depth))
-    }
-
-    /// The index after a `coverage` key at `i`, plain, quoted or in square brackets.
-    fn coverage_key_end(chars: &[char], i: usize) -> Option<usize> {
-        let c = *chars.get(i)?;
-        if c == '[' {
-            let (key, after) = bracket_key(&chars[i..])?;
-            return (key == "coverage").then_some(chars.len() - after.len());
-        }
-        if is_quote(c) {
-            let end = skip_string(chars, i);
-            let inside: String = chars.get(i + 1..end - 1)?.iter().collect();
-            return (inside == "coverage").then_some(end);
-        }
-        let end = ident_end(chars, i);
-        let word: String = chars[i..end].iter().collect();
-        (word == "coverage").then_some(end)
-    }
-
-    /// The threshold result of a `coverage` value and the index after that value.
-    fn coverage_value(chars: &[char], start: usize, depth: u8) -> (bool, usize) {
-        let end = value_slice_end(chars, start);
-        (value_has_threshold(chars, start, end, depth), end)
-    }
-
-    /// The end of the value expression that starts at `start`.
-    fn value_slice_end(chars: &[char], start: usize) -> usize {
-        let mut i = start;
-        let mut level = 0i32;
-        while i < chars.len() {
-            match chars[i] {
-                '"' | '\'' | '`' => {
-                    i = skip_string(chars, i);
-                    continue;
-                }
-                '{' | '(' | '[' => level += 1,
-                '}' | ')' | ']' => {
-                    if level == 0 {
-                        break;
-                    }
-                    level -= 1;
-                }
-                ',' | ';' if level == 0 => break,
-                _ => {}
-            }
-            i += 1;
-        }
-        i
-    }
-
-    /// True when an object literal or referenced object in the value expression sets a threshold.
-    fn value_has_threshold(chars: &[char], start: usize, end: usize, depth: u8) -> bool {
-        let mut i = start;
-        while i < end {
-            match chars[i] {
-                '"' | '\'' | '`' => {
-                    i = skip_string(chars, i);
-                    continue;
-                }
-                '{' => {
-                    if let Some(close) = matching_brace(chars, i) {
-                        if body_has_threshold(chars, i + 1, close, depth) {
-                            return true;
-                        }
-                        i = close;
-                    }
-                }
-                c if is_ident_start(c) => {
-                    let name_end = ident_end(chars, i);
-                    let name: String = chars[i..name_end].iter().collect();
-                    if let Some((open, close)) = object_for_name(chars, &name) {
-                        if body_has_threshold(chars, open + 1, close, depth) {
-                            return true;
-                        }
-                    }
-                    i = name_end;
-                    continue;
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        false
-    }
-
-    fn matching_brace(chars: &[char], open: usize) -> Option<usize> {
-        let mut depth = 0i32;
-        let mut i = open;
-        while i < chars.len() {
-            match chars[i] {
-                '"' | '\'' | '`' => {
-                    i = skip_string(chars, i);
-                    continue;
-                }
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(i);
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        None
-    }
-
-    /// True when a top-level property of the coverage body sets a threshold.
-    fn body_has_threshold(chars: &[char], start: usize, end: usize, depth: u8) -> bool {
-        if depth == 0 {
-            return false;
-        }
-        let mut seg_start = start;
-        let mut level = 0i32;
-        let mut i = start;
-        while i < end {
-            match chars[i] {
-                '"' | '\'' | '`' => {
-                    i = skip_string(chars, i);
-                    continue;
-                }
-                '{' | '[' | '(' => level += 1,
-                '}' | ']' | ')' => level -= 1,
-                ',' if level == 0 => {
-                    if segment_has_threshold(chars, seg_start, i, depth) {
-                        return true;
-                    }
-                    seg_start = i + 1;
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        segment_has_threshold(chars, seg_start, i, depth)
-    }
-
-    fn segment_has_threshold(chars: &[char], start: usize, end: usize, depth: u8) -> bool {
-        let segment = trim_slice(&chars[start..end]);
-        if segment.is_empty() {
-            return false;
-        }
-        if let Some(rest) = segment.strip_prefix(&['.', '.', '.'][..]) {
-            return spread_threshold(chars, rest, depth);
-        }
-        let Some((key, rest)) = property_key(segment) else {
-            return false;
-        };
-        if !THRESHOLD_KEYS.contains(&key.as_str()) {
-            return false;
-        }
-        let rest = trim_slice(rest);
-        if rest.is_empty() {
-            return true;
-        }
-        if rest.first() != Some(&':') {
-            return false;
-        }
-        !non_threshold_value(trim_slice(&rest[1..]))
-    }
-
-    /// True when a spread of a named object brings in a threshold property.
-    fn spread_threshold(chars: &[char], rest: &[char], depth: u8) -> bool {
-        let name: String = trim_slice(rest).iter().collect();
-        object_for_name(chars, &name).is_some_and(|(open, close)| {
-            body_has_threshold(chars, open + 1, close, depth.saturating_sub(1))
-        })
-    }
-
-    /// The object initializer of a `const`, `let` or `var` declaration of `name`.
-    fn object_for_name(chars: &[char], name: &str) -> Option<(usize, usize)> {
-        let mut i = 0;
-        while i < chars.len() {
-            if is_quote(chars[i]) {
-                i = skip_string(chars, i);
-                continue;
-            }
-            if !is_ident_start(chars[i]) {
-                i += 1;
-                continue;
-            }
-            let end = ident_end(chars, i);
-            let word: String = chars[i..end].iter().collect();
-            i = end;
-            if !matches!(word.as_str(), "const" | "let" | "var") {
-                continue;
-            }
-            if let Some(found) = named_object(chars, end, name) {
-                return Some(found);
-            }
-        }
-        None
-    }
-
-    /// The object initializer of the declared name behind a `const`, `let` or `var` keyword.
-    fn named_object(chars: &[char], start: usize, name: &str) -> Option<(usize, usize)> {
-        let name_start = skip_space(chars, start);
-        if !chars.get(name_start).is_some_and(|c| is_ident_start(*c)) {
-            return None;
-        }
-        let name_end = ident_end(chars, name_start);
-        let declared: String = chars[name_start..name_end].iter().collect();
-        if declared != name {
-            return None;
-        }
-        let open = declared_object_open(chars, name_end)?;
-        matching_brace(chars, open).map(|close| (open, close))
-    }
-
-    /// The opening brace of a declared object, after an optional type annotation.
-    fn declared_object_open(chars: &[char], after_name: usize) -> Option<usize> {
-        let mut i = skip_space(chars, after_name);
-        if chars.get(i) == Some(&':') {
-            while let Some(&c) = chars.get(i) {
-                if c == '=' {
-                    break;
-                }
-                if c == ';' {
-                    return None;
-                }
-                i += 1;
-            }
-        }
-        if chars.get(i) != Some(&'=') {
-            return None;
-        }
-        let open = skip_space(chars, i + 1);
-        (chars.get(open) == Some(&'{')).then_some(open)
-    }
-
-    /// The property key at the start of a segment and the text after it.
-    fn property_key(segment: &[char]) -> Option<(String, &[char])> {
-        let first = *segment.first()?;
-        if first == '[' {
-            return bracket_key(segment);
-        }
-        if is_quote(first) {
-            let end = skip_string(segment, 0);
-            let key: String = segment[1..end - 1].iter().collect();
-            return Some((key, &segment[end..]));
-        }
-        if !is_ident_start(first) {
-            return None;
-        }
-        let end = segment
+    fn dir_mentions_coverage(dir: &Path) -> bool {
+        RUNNER_CONFIGS
             .iter()
-            .take_while(|character| is_ident_char(**character))
-            .count();
-        let key: String = segment[..end].iter().collect();
-        Some((key, &segment[end..]))
+            .any(|name| runner_config_mentions_coverage(&dir.join(name)))
+            || package_mentions_threshold(&dir.join("package.json"))
     }
 
-    /// A bracketed property key such as `['lines']`, `["lines"]` or `[lines]`.
-    fn bracket_key(segment: &[char]) -> Option<(String, &[char])> {
-        let close = segment.iter().position(|c| *c == ']')?;
-        let inner = trim_slice(&segment[1..close]);
-        let text: String = inner.iter().collect();
-        let key = text.trim_matches(&['"', '\''][..]).to_owned();
-        Some((key, &segment[close + 1..]))
+    fn runner_config_mentions_coverage(path: &Path) -> bool {
+        fs::read_to_string(path).is_ok_and(|text| text.to_ascii_lowercase().contains("coverage"))
     }
 
-    /// True for a literal that does not set a numeric threshold.
-    fn non_threshold_value(value: &[char]) -> bool {
-        let first = value.first().copied().unwrap_or('\0');
-        if is_quote(first) {
-            return true;
-        }
-        let end = ident_end(value, 0);
-        let word: String = value[..end].iter().collect();
-        matches!(word.as_str(), "true" | "false" | "undefined" | "null")
-    }
-
-    /// True when an assignment to a property path through `coverage` sets a threshold.
-    fn assigned_threshold(code: &str) -> bool {
-        let chars: Vec<char> = code.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            if is_quote(chars[i]) {
-                i = skip_string(&chars, i);
-                continue;
-            }
-            if !is_ident_start(chars[i]) {
-                i += 1;
-                continue;
-            }
-            let (segments, end) = property_chain(&chars, i);
-            if path_assigns(&chars, &segments, end) {
-                return true;
-            }
-            i = end;
-        }
-        false
-    }
-
-    /// The dotted and bracketed property path that starts at the identifier `start`.
-    fn property_chain(chars: &[char], start: usize) -> (Vec<String>, usize) {
-        let end = ident_end(chars, start);
-        let mut segments = vec![chars[start..end].iter().collect::<String>()];
-        let mut i = end;
-        loop {
-            match chars.get(i) {
-                Some('!') => i += 1,
-                Some('?') if chars.get(i + 1) == Some(&'.') => i += 1,
-                Some('.') => {
-                    let name_end = ident_end(chars, i + 1);
-                    segments.push(chars[i + 1..name_end].iter().collect());
-                    i = name_end;
-                }
-                Some('[') => {
-                    let Some((key, after)) = bracket_key(&chars[i..]) else {
-                        break;
-                    };
-                    segments.push(key);
-                    i = chars.len() - after.len();
-                }
-                _ => break,
-            }
-        }
-        (segments, i)
-    }
-
-    fn path_assigns(chars: &[char], segments: &[String], end: usize) -> bool {
-        let last = segments[segments.len() - 1].as_str();
-        if !segments.iter().any(|segment| segment == "coverage") {
-            return false;
-        }
-        if !THRESHOLD_KEYS.contains(&last) {
-            return false;
-        }
-        let equals = skip_space(chars, end);
-        if chars.get(equals) != Some(&'=') {
-            return false;
-        }
-        if matches!(chars.get(equals + 1), Some('=') | Some('>')) {
-            return false;
-        }
-        let value = skip_space(chars, equals + 1);
-        !non_threshold_value(&chars[value..])
+    fn package_mentions_threshold(path: &Path) -> bool {
+        fs::read_to_string(path).is_ok_and(|text| text.contains("coverageThreshold"))
     }
 }
 
@@ -3634,414 +2979,253 @@ mod tests {
         );
     }
 
-    // R82: a coverage threshold in a runner config or package.json refuses a guess, and a
-    // config without a threshold, also above the project root, keeps it.
+    // R82: a runner config whose raw text mentions `coverage` in any letter case refuses
+    // a guess, whatever the form, and package.json refuses only for the exact
+    // `coverageThreshold` key. A config without `coverage`, a sibling config, a config
+    // above the project root and a threshold only in an imported file keep the guess.
     #[test]
     fn mu_47_typescript_coverage_threshold() {
-        for (path, text) in [
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
-            ),
-            (
-                "vite.config.js",
-                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
-            ),
-            (
-                "jest.config.js",
-                "module.exports = { coverageThreshold: { global: { lines: 80 } } };\n",
-            ),
-            (
-                "jest.config.json",
-                "{\"coverageThreshold\":{\"global\":{\"lines\":80}}}\n",
-            ),
-            (
-                "vite.config.mts",
-                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
-            ),
-            (
-                "vite.config.cts",
-                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
-            ),
-            (
-                "vite.config.mjs",
-                "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
-            ),
-            (
-                "vite.config.cjs",
-                "module.exports = { test: { coverage: { thresholds: { lines: 80 } } } };\n",
-            ),
-            (
-                "jest.config.mts",
-                "export default { coverageThreshold: { global: { lines: 80 } } };\n",
-            ),
-            (
-                "jest.config.cts",
-                "module.exports = { coverageThreshold: { global: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { enabled: true, lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.js",
-                "export default { test: { coverage: { enabled: true, functions: 70 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { branches: 60, statements: 50 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { 100: true } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { \"lines\": 80 } } };\n",
-            ),
-            ("vitest.config.ts", "config.test.coverage.lines = 80;\n"),
-            ("vitest.config.js", "config.test.coverage.functions = 70;\n"),
-            ("vitest.config.ts", "config.test.coverage.branches = 60;\n"),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { enabled: true, lines: Number(process.env.MIN) } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { functions: loadFunctions() } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const lines = 80;\nexport default { test: { coverage: { enabled: true, lines } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const lines = 80;\nexport default { test: { coverage: { lines, enabled: true } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "config.test.coverage.statements = 50;\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const minimum = 80;\nexport default { test: { coverage: { enabled: true, lines: minimum } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const lines = 80;\nexport default {\n  test: {\n    coverage: {\n      enabled: true,\n      lines,\n    },\n  },\n};\n",
-            ),
-            (
-                "vitest.config.ts",
-                "import { lines } from './limits';\nexport default { test: { coverage: { enabled: true, lines } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const { lines } = limits;\nexport default { test: { coverage: { enabled: true, lines } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { ['lines']: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { [\"functions\"]: 70 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { \"coverage\": { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { [lines]: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { lines: } } };\n",
-            ),
-            ("vitest.config.ts", "coverage: { lines: 80 }\n"),
-            ("vitest.config.ts", "coverage.lines = 80;\n"),
-            (
-                "vitest.config.ts",
-                "export default {test:{coverage:{lines:80}}};\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default {test:{coverage:{\"a}b\": true, lines: 80}}};\n",
-            ),
-            (
-                "vitest.config.ts",
-                "/* note */\nexport default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "// note\nexport default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const ratio = 1 / 2;\nexport default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { provider: \"v8x\", lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { nested: { x: 1 }, lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const x = 1; # coverage: { lines: 80 }\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { provider: \"http://x\", lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export const name = \"x\" # coverage: { lines: 80 }\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const ratio = 1 / # coverage: { lines: 80 }\n",
-            ),
-            ("vitest.config.ts", "config.test.coverage['lines'] = 80;\n"),
-            (
-                "vitest.config.ts",
-                "config.test.coverage[\"lines\"] = 80;\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { thresholds: { perFile: true } } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { \"100\": true } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: { '100': true } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: process.env.CI ? { enabled: true, lines: 80 } : {} } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: makeCoverage({ lines: 80 }) } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: [{ lines: 80 }] } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const coverage: CoverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const coverageOptions: CoverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { coverage: process.env.CI ? { enabled: true } : { lines: 80 } } };\n",
-            ),
-            ("vitest.config.ts", "/re/ # coverage: { lines: 80 }\n"),
-            (
-                "vitest.config.ts",
-                "const r = /\\//*2; export default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const re = /[//*]/; export default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            ("vitest.config.ts", "config.test!.coverage!.lines = 80;\n"),
-            ("vitest.config.ts", "config.test?.coverage?.lines = 80;\n"),
-            (
-                "vitest.config.ts",
-                "const base = (process.env.BASE ?? '').replace(/\\/*$/, '');\nexport default { base, test: { coverage: { thresholds: { lines: 80 } } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { resolve: { alias: [{ find: /^@\\//, replacement: '/src/' }] }, test: { coverage: { thresholds: { lines: 80 } } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "plugins: [{ name: \"q\", transform: (code) => code.replace(/'/g, \"\") }],\ninclude: ['**/*.test.ts'],\ncoverage: { thresholds: { lines: 80 } },\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const re = /[/*]/;\nexport default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const re = /[a]/; export default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const re = /abc\nexport default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const ratio = 1 / 2; export default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const a = /one/;\nconst b = [/two/, /three/];\nconst f = () => /four/;\nconst g = a ? /five/ : /six/;\nconst h = !/seven/.test(a);\nexport default { test: { coverage: { lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const label = \"x\";\nconst coverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "let coverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "var coverageOptions = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "config.test['coverage'] = { enabled: true, lines: 80 };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "config.test['coverage']['lines'] = 80;\n",
-            ),
-            (
-                "vitest.config.ts",
-                "export default { test: { ['coverage']: { enabled: true, lines: 80 } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const { lines } = limits;\nconst limits = { lines: 80 };\nexport default { test: { coverage: { ...limits } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const limits = { lines: 80 };\nexport default { test: { coverage: { enabled: true, ...limits } } };\n",
-            ),
-            (
-                "vitest.config.ts",
-                "const coverageOptions = { enabled: true, lines: 80 };\nexport default { test: { 'coverage': coverageOptions } };\n",
-            ),
+        for name in [
+            "vitest.config.ts",
+            "vitest.config.mts",
+            "vitest.config.cts",
+            "vitest.config.js",
+            "vitest.config.mjs",
+            "vitest.config.cjs",
+            "vite.config.ts",
+            "vite.config.mts",
+            "vite.config.cts",
+            "vite.config.js",
+            "vite.config.mjs",
+            "vite.config.cjs",
+            "jest.config.js",
+            "jest.config.ts",
+            "jest.config.mjs",
+            "jest.config.cjs",
+            "jest.config.mts",
+            "jest.config.cts",
+            "jest.config.json",
         ] {
             let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
-            write(sample.root.path(), path, text);
+            write(
+                sample.root.path(),
+                name,
+                "export default { test: { coverage: { lines: 80 } } };\n",
+            );
             assert_eq!(
                 ts_refused(&sample, &argv(&["npm", "test"])),
                 "the configuration sets a coverage threshold",
-                "{path}"
+                "{name}"
             );
         }
+        for (path, text) in [
+                (
+                    "vitest.config.ts",
+                    "export default { test: { coverage: { thresholds: { lines: 80 } } } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "module.exports = { coverageThreshold: { global: { lines: 80 } } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "export default { test: { coverage: { enabled: true, lines: 80 } } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "const lines = 80;\nexport default {\n  test: {\n    coverage: {\n      enabled: true,\n      lines,\n    },\n  },\n};\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "import { lines } from './limits';\nexport default { test: { coverage: { enabled: true, lines } } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "const { lines } = limits;\nexport default { test: { coverage: { enabled: true, lines } } };\n",
+                ),
+                ("vitest.config.ts", "config.test.coverage.lines = 80;\n"),
+                (
+                    "vitest.config.ts",
+                    "config.test.coverage['lines'] = 80;\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "export default { test: { coverage: { 100: true } } };\n",
+                ),
+                // F45: regular expressions before the threshold in the same file.
+                (
+                    "vitest.config.ts",
+                    "export default { plugins: [{ name: 'q', resolveId(id) { return /\\/*$/.test(id) ? id : null; } }], test: { coverage: { thresholds: { lines: 80 } } } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "export default { resolve: { alias: [{ find: /^@\\//, replacement: '/src/' }] }, test: { coverage: { thresholds: { lines: 80 } } } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "plugins: [{ name: \"q\", transform: (code) => code.replace(/'/g, \"\") }],\ninclude: ['**/*.test.ts'],\ncoverage: { thresholds: { lines: 80 } },\n",
+                ),
+                // F47: a `coverage` variable without a semicolon before the real section.
+                (
+                    "vitest.config.ts",
+                    "const coverage = process.env.CI === 'true'\nexport default defineConfig({ test: { coverage: { enabled: coverage, lines: 80 } } })\n",
+                ),
+                // F48: a conditional, a call and a spread through a second object.
+                (
+                    "vitest.config.ts",
+                    "export default { test: { coverage: { enabled: true, ...(process.env.CI ? { lines: 80 } : {}) } } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "const coverageOptions = process.env.CI ? { enabled: true, lines: 80 } : {};\nexport default { test: { coverage: coverageOptions } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "const coverageOptions = makeCoverage({ lines: 80 });\nexport default { test: { coverage: coverageOptions } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "const base = { lines: 80 };\nconst limits = { ...base };\nexport default { test: { coverage: { ...limits } } };\n",
+                ),
+                // F49: a typed declaration, a generic type and a multi-variable declaration.
+                (
+                    "vitest.config.ts",
+                    "const coverageOptions: { enabled: boolean; lines: number } = { enabled: true, lines: 80 };\nexport default { test: { coverage: coverageOptions } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "const coverage: Record<string, unknown> = { enabled: true, lines: 80 };\nexport default { test: { coverage } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "const minimum = 80, limits = { lines: 80 };\nexport default { test: { coverage: { enabled: true, ...limits } } };\n",
+                ),
+                // Rule 2: a word, a case variant, a comment, a string, an import or a path.
+                (
+                    "vitest.config.ts",
+                    "export default { test: { collectCoverage: true } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "export default { test: { COVERAGE: false } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "// coverage\nexport default { test: {} };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "/* coverage */\nexport default { test: {} };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "export default { test: {} }; // coverage\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "export default { test: { provider: \"coverage\" } };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "import './coverage-setup';\nexport default { test: {} };\n",
+                ),
+                (
+                    "vitest.config.ts",
+                    "export default { resolve: { alias: { '@': './coverage' } } };\n",
+                ),
+                // Rule 4: a runner config that mentions coverage without a threshold refuses.
+                (
+                    "vitest.config.ts",
+                    "export default { test: { coverage: { enabled: true, provider: \"v8\" } } };\n",
+                ),
+            ] {
+                let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
+                write(sample.root.path(), path, text);
+                assert_eq!(
+                    ts_refused(&sample, &argv(&["npm", "test"])),
+                    "the configuration sets a coverage threshold",
+                    "{path}: {text}"
+                );
+            }
         let sample = ts_fixture("node --test", "pkg/foo.js", &["pkg/foo.test.js"]);
         write(
             sample.root.path(),
-            "package.json",
-            "{\"scripts\":{\"test\":\"node --test\"},\"coverageThreshold\":{\"global\":{\"lines\":80}}}\n",
+            "vite.config.mjs",
+            "export default { test: { coverage: { enabled: true } } };\n",
         );
         assert_eq!(
             ts_refused(&sample, &argv(&["npm", "test"])),
             "the configuration sets a coverage threshold"
         );
-        for package in [
-            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"firebase-functions\":\"4.9.0\"}}",
-            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"@types/lines\":\"1.2.3\"}}",
-            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"my-functions\":\"4.9.0\",\"my_branches\":\"4.9.0\",\"a/b.statements\":\"4.9.0\"}}",
-            "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"functions\":\"4.9.0\",\"lines\":\"4.9.0\",\"branches\":\"4.9.0\",\"statements\":\"4.9.0\"}}",
-        ] {
-            let sample = ts_project(package, "pkg/foo.ts", &["pkg/foo.test.ts"]);
-            assert!(
-                matches!(
-                    ts_narrow(&sample, &argv(&["npm", "test"])),
-                    Narrowed::Guess(_)
-                ),
-                "{package}"
+        // Rule 3: package.json refuses for the exact `coverageThreshold` key only.
+        let sample = ts_project(
+                "{\"scripts\":{\"test\":\"node --test\"},\"coverageThreshold\":{\"global\":{\"lines\":80}}}\n",
+                "pkg/foo.js",
+                &["pkg/foo.test.js"],
             );
-        }
-        for text in [
-            "export default { test: {} };\n",
-            "export default { test: { coverage: { enabled: true, provider: \"v8\" } } };\n",
-            "export default { test: { coverage: { exclude: [\"**/lines.js\"] } } };\n",
-            "export default { test: { coverage: { files: [\"lines\"] } } };\n",
-            "const covered = config.test.coverage.lines;\n",
-            "config.test.coverage.lines = \"80\";\n",
-            "someconst lines = 80;\n",
-            "const lines = 80;\n// coverage: { enabled: true, lines }\nexport default { test: {} };\n",
-            "const lines = 80;\n/* export default { test: { coverage: { lines } } }; */\nexport default { test: {} };\n",
-            "/*\ncoverage: { lines: 80 }\n",
-            "/*\nexport default { test: { coverage: { lines: 80 } } };\n*/\nexport default { test: {} };\n",
-            "export default { test: { coverage: { watermarks: { lines: [80, 90] } } } };\n",
-            "export default { test: { coverage: { nested: { x: 1, lines: 80 } } } };\n",
-            "// thresholds",
-            "const x = 1;\n * thresholds\n",
-            "export default { test: {} };\n/* a/ thresholds */\n",
-            "export default { test: {} };\n/* a * thresholds */\n",
-            "export default { test: { coverage: { reporter: 'a, lines: 80' } } };\n",
-            "export default { test: { coverage: { provider: \"v8x\" } } }; // thresholds\n",
-            "export default { test: { coverage: { provider: \"\" } } }; // thresholds\n",
-            "export default { test: { coverage: { exclude: ['it\\'s'] } } }; // thresholds\n",
-            "export default { test: {} };\n/*/ thresholds */\n",
-            "// comment\n * thresholds\n",
-            "$coverage.test.lines = 80;\n",
-            "export default { test: { coverage: { enabled: true, } } };\n",
-            "export default { test: { coverage: { ...base } } };\n",
-            "export default { test: { coverage: { lines() { return 1; } } } };\n",
-            "export default { test: { coverage: { provider: \"unclosed } } };\n",
-            "export default { test: { coverage: { exclude: ['it\\'s'] } } };\n",
-            "export default { test: { coverage: { lines: 80\n",
-            "export default { test: { coverage: { [lines: 80 } } };\n",
-            "config.test.coverage[lines = 80;\n",
-            "config.test.coverage.lines == 80;\n",
-            "config.test.coverage.lines => 80;\n",
-            "config.test.coverage. = 80;\n",
-            "const functions = loadFunctions();\n",
-            "const lines = other;\n",
-            "let branches = other;\n",
-            "var statements = other;\n",
-            "const functions = 80;\n",
-            "const lines = 80;\nconst options = { lines };\n",
-            "const lines = 80;\nexport default { test: { coverage: { enabled: true } } };\n",
-            "const lines = 80;\nexport default { test: { coverage: { enabled: true, value: lines } } };\n",
-            "export default { test: { coverage: { functions: false, lines: true, statements: undefined, branches: null } } };\n",
-            "export default { test: { coverage: { maxLines: 80 } } };\n",
-            "export default { test: { coverage: { \"my-functions\": 80 } } };\n",
-            "export default { test: { coverage: { lines: \"80\" } } };\n",
-            "export default { test: { coverage: { functions: '70' } } };\n",
-            "// thresholds: { lines: 80 }\n/* coverageThreshold */\n * thresholds\nexport default {};\n",
-            "# thresholds\n",
-            "export default { test: { coverage } };\n",
-            "export default { test: { coverage: enabled } };\n",
-            "export default { test: { coverage: \"enabled\" } };\n",
-            "export default { test: { ['enabled']: true } };\n",
-            "export default { test: { coverage: process.env.CI ? { enabled: true } : {} } };\n",
-            "const coverage: CoverageOptions = { enabled: true, lines: false };\nexport default { test: { coverage } };\n",
-            "const coverage: CoverageOptions;\nexport default { test: { coverage } };\n",
-            "const coverageOptions: CoverageOptions;\nexport default { test: { coverage: coverageOptions } };\n",
-            "export default { test: { coverage: { enabled: true } } };\nexport const other = { lines: 80 };\n",
-            "export default { test: { coverage: enabled, other: { lines: 80 } } };\n",
-            "const coverage;\nexport default { test: { coverage } };\n",
-            "const coverage = 1;\nexport default { test: { coverage } };\n",
-            "const coverageOptions = { enabled: true };\nexport default { test: { coverage: coverageOptions } };\n",
-            "const limits = { enabled: true };\nexport default { test: { coverage: { enabled: true, ...limits } } };\n",
-            "const limits = { lines: false };\nexport default { test: { coverage: { ...limits } } };\n",
-            "const limits = { ...limits };\nexport default { test: { coverage: { ...limits } } };\n",
-            "config.test['coverage']['lines'] = \"80\";\n",
-            "config.test!.coverage!.lines = \"80\";\n",
-            "const same = coverage == { lines: 80 };\nexport default { test: {} };\n",
-            "const f = coverage => { lines: 80 };\nexport default { test: {} };\n",
-            "const x = config.test.coverage.lines?1:2;\nexport default { test: {} };\n",
-            "plugins: [{ name: \"q\", transform: (code) => code.replace(/'/g, \"\") }],\ninclude: ['**/*.test.ts'],\nexport default { test: {} };\n",
+        assert_eq!(
+            ts_refused(&sample, &argv(&["npm", "test"])),
+            "the configuration sets a coverage threshold"
+        );
+        for package in [
+                "{\"scripts\":{\"test\":\"vitest run\"},\"dependencies\":{\"@vitest/coverage-v8\":\"1.0.0\"}}",
+                "{\"scripts\":{\"test\":\"vitest run\"},\"coverage\":true,\"collectCoverage\":true}",
+                "{\"scripts\":{\"test\":\"vitest run\"},\"coveragethreshold\":{\"global\":{\"lines\":80}}}",
+                "{\"scripts\":{\"test\":\"vitest run\"},\"CoverageThreshold\":{\"global\":{\"lines\":80}}}",
+            ] {
+                let sample = ts_project(package, "pkg/foo.ts", &["pkg/foo.test.ts"]);
+                assert!(
+                    matches!(
+                        ts_narrow(&sample, &argv(&["npm", "test"])),
+                        Narrowed::Guess(_)
+                    ),
+                    "{package}"
+                );
+            }
+        // No config, a config without `coverage`, a sibling config, a config above the
+        // project root and a threshold only in an imported file all keep the guess.
+        for (path, text) in [
+            ("vitest.config.ts", "export default { test: {} };\n"),
+            (
+                "vitest.config.ts",
+                "export default { test: { thresholds: { lines: 80 } } };\n",
+            ),
+            (
+                "vitest.config.ts",
+                "import limits from './limits';\nexport default { test: limits };\n",
+            ),
+            (
+                "limits.ts",
+                "export default { coverageThreshold: { global: { lines: 80 } } };\n",
+            ),
+            (
+                "other.config.ts",
+                "export default { coverageThreshold: { global: { lines: 80 } } };\n",
+            ),
         ] {
             let sample = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
-            write(sample.root.path(), "vitest.config.ts", text);
+            write(sample.root.path(), path, text);
             assert!(
                 matches!(
                     ts_narrow(&sample, &argv(&["npm", "test"])),
                     Narrowed::Guess(_)
                 ),
-                "{text}"
+                "{path}: {text}"
             );
         }
+        let sibling = ts_fixture("vitest run", "pkg/foo.ts", &["pkg/foo.test.ts"]);
+        write(
+            sibling.root.path(),
+            "other/vitest.config.ts",
+            "export default { test: { coverage: {} } };\n",
+        );
+        assert!(
+            matches!(
+                ts_narrow(&sibling, &argv(&["npm", "test"])),
+                Narrowed::Guess(_)
+            ),
+            "a sibling config must not refuse"
+        );
         let outer = tempdir().expect("tempdir");
         write(
             outer.path(),
@@ -4065,6 +3249,37 @@ mod tests {
             &argv(&["npm", "test"]),
         );
         assert!(matches!(found, Narrowed::Guess(_)), "{found:?}");
+        let above = tempdir().expect("tempdir");
+        let root = above.path().join("root");
+        write(
+            &root,
+            "vitest.config.ts",
+            "export default { test: { coverage: {} } };\n",
+        );
+        write(
+            &root,
+            "package.json",
+            "{\"scripts\":{\"test\":\"vitest run\"}}",
+        );
+        write(&root, "pkg/foo.ts", "export const source = 1;\n");
+        write(&root, "pkg/foo.test.ts", "export {};\n");
+        let cwd = root.join("pkg");
+        write(
+            &cwd,
+            "package.json",
+            "{\"scripts\":{\"test\":\"vitest run\"}}",
+        );
+        let source = cwd.join("foo.ts");
+        assert_eq!(
+            narrow(
+                &root,
+                &cwd,
+                &source,
+                Language::TypeScript,
+                &argv(&["npm", "test"])
+            ),
+            Narrowed::Refused("the configuration sets a coverage threshold".to_owned())
+        );
     }
 
     // R81: a `.spec.` name, or a TypeScript extension, gives no guess with `node --test`,
