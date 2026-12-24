@@ -146,6 +146,13 @@ fn matching_files(cwd: &Path, accept: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     found
 }
 
+/// True when `check` holds for a folder from `cwd` up to `root`.
+fn ancestor_has(root: &Path, cwd: &Path, check: impl FnMut(&Path) -> bool) -> bool {
+    cwd.ancestors()
+        .take_while(|dir| dir.starts_with(root))
+        .any(check)
+}
+
 /// The command with the pytest collection check words at its end.
 pub fn collect_command(command: &Command) -> Command {
     const WORDS: [&str; 2] = ["--collect-only", "--verbosity=-1"];
@@ -1064,9 +1071,7 @@ mod python {
 
     /// True when a pytest or coverage config at `cwd` up to `root` sets a coverage threshold.
     fn coverage_threshold(root: &Path, cwd: &Path) -> bool {
-        cwd.ancestors()
-            .take_while(|dir| dir.starts_with(root))
-            .any(dir_sets_threshold)
+        ancestor_has(root, cwd, dir_sets_threshold)
     }
 
     fn dir_sets_threshold(dir: &Path) -> bool {
@@ -1345,9 +1350,7 @@ mod typescript {
 
     /// True when a runner config or `package.json` at `cwd` up to `root` mentions coverage.
     fn threshold_in_ancestors(root: &Path, cwd: &Path) -> bool {
-        cwd.ancestors()
-            .take_while(|dir| dir.starts_with(root))
-            .any(dir_mentions_coverage)
+        ancestor_has(root, cwd, dir_mentions_coverage)
     }
 
     fn dir_mentions_coverage(dir: &Path) -> bool {
