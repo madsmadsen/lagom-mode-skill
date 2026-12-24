@@ -1893,8 +1893,11 @@ mod typescript {
     fn declared_object_open(chars: &[char], after_name: usize) -> Option<usize> {
         let mut i = skip_space(chars, after_name);
         if chars.get(i) == Some(&':') {
-            while i < chars.len() && chars[i] != '=' {
-                if chars[i] == ';' {
+            while let Some(&c) = chars.get(i) {
+                if c == '=' {
+                    break;
+                }
+                if c == ';' {
                     return None;
                 }
                 i += 1;
