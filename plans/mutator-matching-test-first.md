@@ -75,6 +75,14 @@ The full command is `npm test`. The `test` script of `package.json` must be exac
 
 No guess when the configuration of the runner or `package.json` sets a coverage threshold.
 
+mutator uses a simple text rule for this. It does not parse the files and does not remove comments.
+
+1. The runner configuration files are `vitest.config.*` and `vite.config.*` with the endings `ts`, `mts`, `cts`, `js`, `mjs` and `cjs`, and `jest.config.*` with the same endings or `json`. mutator checks all of them for each runner, in the folder of the test command and in each folder above it, up to and including the project root.
+2. mutator makes no guess when the raw text of one of these files contains `coverage`. Upper and lower case count as the same. The text can be a part of a longer word, so `coverageThreshold` and `collectCoverage` match too. A match in a comment, a string, an import or a path also counts.
+3. `package.json` has its own rule, in the same folders. mutator makes no guess when its raw text contains `coverageThreshold`, the name of the Jest setting, in exactly this letter case. The word `coverage` alone does not count there, because a dependency such as `@vitest/coverage-v8` or a script can contain it.
+4. A runner configuration file that contains `coverage` but sets no threshold also gets no guess. This is accepted. Such a project runs the full command, as today.
+5. Limit: mutator does not follow imports, presets or paths to other configuration files. If only such a file sets the threshold, and no checked file contains the text of rule 2 or rule 3, mutator does not see the threshold.
+
 ## Go
 
 |Part|Rule|
