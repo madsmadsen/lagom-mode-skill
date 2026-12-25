@@ -437,6 +437,11 @@ fn mu_47_csharp_longer_name_ends_same() {
         "tests/App.Tests/Global.cs",
         "public class FooTest { }\n",
     );
+    write(
+        root.path(),
+        "tests/App.Tests/Alien.cs",
+        "namespace Alien;\n// Explicit\npublic class FooTest : System.IDisposable { }\n",
+    );
     assert!(matches!(
         csharp_narrow(
             root.path(),
@@ -836,6 +841,18 @@ fn mu_47_csharp_skipped_folders() {
             TEST,
         );
     }
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+    let root = sample();
+    fs::remove_file(root.path().join(TEST_PATH)).expect("remove test");
+    write(root.path(), "tests/App.Tests/Unit/FooTest.cs", TEST);
     assert!(matches!(
         csharp_narrow(
             root.path(),

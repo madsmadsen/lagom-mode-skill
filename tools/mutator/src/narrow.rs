@@ -2509,13 +2509,16 @@ mod csharp {
 
     /// The project paths of a `.slnx` solution file.
     fn slnx_projects(text: &str) -> Vec<String> {
-        text.split("Path=\"")
-            .skip(1)
-            .filter_map(|rest| {
-                rest.split_once('"')
-                    .map(|(path, _)| path.replace('\\', "/"))
-            })
-            .collect()
+        let mut paths = Vec::new();
+        let mut rest = text;
+        while let Some((_, after)) = rest.split_once("Path=\"") {
+            let Some((path, tail)) = after.split_once('"') else {
+                break;
+            };
+            paths.push(path.replace('\\', "/"));
+            rest = tail;
+        }
+        paths
     }
 
     /// The project paths of a `.sln` solution file.
