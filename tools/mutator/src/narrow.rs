@@ -2273,29 +2273,10 @@ mod csharp {
             .iter()
             .map(|project| crate::cover_run::is_test_project(project))
             .collect();
-        let test_projects: Vec<(usize, PathBuf)> = projects
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| flags[*index])
-            .map(|(index, project)| (index, project.clone()))
-            .collect();
-        let names: Vec<String> = SUFFIXES
-            .iter()
-            .map(|suffix| format!("{stem}{suffix}.cs"))
-            .collect();
-        let mut tests = Vec::new();
-        for (index, project) in &test_projects {
-            let folder = parent_dir(project);
-            tests.extend(
-                matching_test_files(folder, &names)
-                    .into_iter()
-                    .map(|path| (path, *index)),
-            );
-        }
-        let (test_file, project_index) = match tests.len() {
-            0 => return Ok(None),
-            1 => tests.remove(0),
-            count => return Err(format!("{count} matching test files")),
+        let test_projects = test_projects(&projects, &flags);
+        let candidates = candidate_tests(&test_projects, &test_names(stem));
+        let Some((test_file, project_index)) = choose_test(candidates)? else {
+            return Ok(None);
         };
         let parsed = parse_command(command)?;
         let wanted = test_file
@@ -2303,54 +2284,157 @@ mod csharp {
             .and_then(OsStr::to_str)
             .unwrap_or_default();
         let decls = solution_declarations(&projects, wanted);
+        let namespace = test_namespace(&decls, &test_file, wanted)?;
+        check_class(&decls, &flags, project_index, &namespace, wanted)?;
+        check_files(root, &solution, &projects, &test_projects)?;
+        Ok(Some(build_guess(
+            command, &parsed, cwd, &test_file, &namespace, wanted,
+        )))
+    }
+
+    fn test_projects(projects: &[PathBuf], flags: &[bool]) -> Vec<(usize, PathBuf)> {
+        projects
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| flags[*index])
+            .map(|(index, project)| (index, project.clone()))
+            .collect()
+    }
+
+    fn test_names(stem: &str) -> Vec<String> {
+        SUFFIXES
+            .iter()
+            .map(|suffix| format!("{stem}{suffix}.cs"))
+            .collect()
+    }
+
+    fn candidate_tests(
+        test_projects: &[(usize, PathBuf)],
+        names: &[String],
+    ) -> Vec<(PathBuf, usize)> {
+        let mut tests = Vec::new();
+        for (index, project) in test_projects {
+            tests.extend(
+                matching_test_files(parent_dir(project), names)
+                    .into_iter()
+                    .map(|path| (path, *index)),
+            );
+        }
+        tests
+    }
+
+    fn choose_test(mut tests: Vec<(PathBuf, usize)>) -> Result<Option<(PathBuf, usize)>, String> {
+        match tests.len() {
+            0 => Ok(None),
+            1 => Ok(Some(tests.remove(0))),
+            count => Err(format!("{count} matching test files")),
+        }
+    }
+
+    fn test_namespace(decls: &[Decl], test_file: &Path, wanted: &str) -> Result<String, String> {
         let own: Vec<&Decl> = decls.iter().filter(|decl| decl.file == test_file).collect();
         if own.is_empty() {
             return Err(format!("the matching test file declares no class {wanted}"));
         }
-        let namespace = class_namespace(&own)?;
+        class_namespace(&own)
+    }
+
+    fn check_class(
+        decls: &[Decl],
+        flags: &[bool],
+        project_index: usize,
+        namespace: &str,
+        wanted: &str,
+    ) -> Result<(), String> {
         let parts: Vec<&Decl> = decls
             .iter()
             .filter(|decl| decl.project == project_index && decl.namespace == namespace)
             .collect();
+        check_parts(&parts)?;
+        check_other_project(decls, flags, project_index, namespace)?;
+        check_longer_name(decls, project_index, namespace, wanted)
+    }
+
+    fn check_parts(parts: &[&Decl]) -> Result<(), String> {
         if parts.iter().any(|decl| decl.has_base) {
             return Err("the test class has a base class".to_owned());
         }
         if parts.iter().any(|decl| decl.explicit) {
             return Err("a file that declares the test class holds Explicit".to_owned());
         }
-        if decls.iter().any(|decl| {
+        Ok(())
+    }
+
+    fn check_other_project(
+        decls: &[Decl],
+        flags: &[bool],
+        project_index: usize,
+        namespace: &str,
+    ) -> Result<(), String> {
+        let other = decls.iter().any(|decl| {
             decl.project != project_index && flags[decl.project] && decl.namespace == namespace
-        }) {
+        });
+        if other {
             return Err(
                 "another test project of the solution holds the same namespace and class name"
                     .to_owned(),
             );
         }
+        Ok(())
+    }
+
+    fn check_longer_name(
+        decls: &[Decl],
+        project_index: usize,
+        namespace: &str,
+        wanted: &str,
+    ) -> Result<(), String> {
         let suffix = format!("{namespace}.{wanted}");
-        if decls.iter().any(|decl| {
+        let other = decls.iter().any(|decl| {
             !(decl.project == project_index && decl.namespace == namespace)
                 && full_name(&decl.namespace, wanted).ends_with(&suffix)
-        }) {
+        });
+        if other {
             return Err(format!(
                 "another class in the solution has a full name that ends in {suffix}"
             ));
         }
-        if has_runsettings(&solution, &test_projects) {
+        Ok(())
+    }
+
+    fn check_files(
+        root: &Path,
+        solution: &Path,
+        projects: &[PathBuf],
+        test_projects: &[(usize, PathBuf)],
+    ) -> Result<(), String> {
+        if has_runsettings(solution, test_projects) {
             return Err("the project has a .runsettings file".to_owned());
         }
-        if has_filter_property(root, &projects) {
+        if has_filter_property(root, projects) {
             return Err("a project file sets a test filter or run settings property".to_owned());
         }
+        Ok(())
+    }
+
+    fn build_guess(
+        command: &Command,
+        parsed: &Parsed,
+        cwd: &Path,
+        test_file: &Path,
+        namespace: &str,
+        wanted: &str,
+    ) -> Guess {
         let filter = format!("FullyQualifiedName~{namespace}.{wanted}.");
-        Ok(Some(Guess {
-            command: guessed_command(command, &parsed, &filter),
+        Guess {
+            command: guessed_command(command, parsed, &filter),
             check: TestCheck::Dotnet,
             test_path: test_file
                 .strip_prefix(cwd)
-                .unwrap_or(&test_file)
+                .unwrap_or(test_file)
                 .to_path_buf(),
             surefire: None,
-        }))
+        }
     }
 
     /// The parent folder of a path, or the empty path for a name without one.
@@ -2639,39 +2723,68 @@ mod csharp {
         let words = command_words(command)?;
         let env = leading_env(&words);
         let rest = &words[env..];
-        if rest.first().map(String::as_str) != Some("dotnet")
-            || rest.get(1).map(String::as_str) != Some("test")
-        {
+        if !is_dotnet_test(rest) {
             return Err("the test command is not dotnet test".to_owned());
         }
         let mut args = rest[2..].iter();
         let mut solution: Option<String> = None;
         while let Some(word) = args.next() {
-            if word == "-c" {
-                let Some(value) = args.next() else {
-                    return Err("-c needs a value".to_owned());
-                };
-                if value.starts_with('-') {
-                    return Err("-c needs a value".to_owned());
-                }
-            } else if word == "--filter"
-                || word == "--settings"
-                || word.starts_with("--filter=")
-                || word.starts_with("--settings=")
-            {
-                return Err("the command has --filter or --settings".to_owned());
-            } else if is_solution_word(word) {
-                if solution.replace(word.clone()).is_some() {
-                    return Err("the command has more than one solution path".to_owned());
-                }
-            } else if FLAGS.contains(&word.as_str()) {
-            } else if word.starts_with('-') {
-                return Err(format!("the flag {word} is not allowed"));
-            } else {
-                return Err(format!("the argument {word} is not allowed"));
-            }
+            parse_arg(word, &mut args, &mut solution)?;
         }
         Ok(Parsed { words, env })
+    }
+
+    fn is_dotnet_test(rest: &[String]) -> bool {
+        rest.first().map(String::as_str) == Some("dotnet")
+            && rest.get(1).map(String::as_str) == Some("test")
+    }
+
+    fn parse_arg<'a>(
+        word: &str,
+        args: &mut std::slice::Iter<'a, String>,
+        solution: &mut Option<String>,
+    ) -> Result<(), String> {
+        if word == "-c" {
+            return check_c_value(args.next());
+        }
+        if is_filter_word(word) {
+            return Err("the command has --filter or --settings".to_owned());
+        }
+        if is_solution_word(word) {
+            return set_solution(word, solution);
+        }
+        if FLAGS.contains(&word) {
+            return Ok(());
+        }
+        Err(unknown_word(word))
+    }
+
+    fn check_c_value(value: Option<&String>) -> Result<(), String> {
+        match value {
+            Some(text) if !text.starts_with('-') => Ok(()),
+            _ => Err("-c needs a value".to_owned()),
+        }
+    }
+
+    fn is_filter_word(word: &str) -> bool {
+        matches!(word, "--filter" | "--settings")
+            || word.starts_with("--filter=")
+            || word.starts_with("--settings=")
+    }
+
+    fn set_solution(word: &str, solution: &mut Option<String>) -> Result<(), String> {
+        if solution.replace(word.to_owned()).is_some() {
+            return Err("the command has more than one solution path".to_owned());
+        }
+        Ok(())
+    }
+
+    fn unknown_word(word: &str) -> String {
+        if word.starts_with('-') {
+            format!("the flag {word} is not allowed")
+        } else {
+            format!("the argument {word} is not allowed")
+        }
     }
 
     /// The full command with the dotnet language and the class filter at its end.

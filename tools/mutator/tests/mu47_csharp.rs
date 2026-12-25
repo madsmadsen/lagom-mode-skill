@@ -213,6 +213,35 @@ fn check_output_dotnet(output: &str) -> CheckResult {
     narrow::check_output(TestCheck::Dotnet, output)
 }
 
+// R31: check_output reads each test check of MU-47.
+#[test]
+fn mu_47_csharp_check_output_dispatch() {
+    assert_eq!(
+        narrow::check_output(TestCheck::RunningTests, "running 1 test"),
+        CheckResult::Ran
+    );
+    assert_eq!(
+        narrow::check_output(TestCheck::Pytest, "1 passed"),
+        CheckResult::Ran
+    );
+    assert_eq!(
+        narrow::check_output(TestCheck::Unittest, "Ran 1 test"),
+        CheckResult::Ran
+    );
+    assert_eq!(
+        narrow::check_output(TestCheck::Summary, "Tests: 1 passed, 1 total"),
+        CheckResult::Ran
+    );
+    assert_eq!(
+        narrow::check_output(TestCheck::Go, "ok pkg 0.1s"),
+        CheckResult::Ran
+    );
+    assert_eq!(
+        narrow::check_output(TestCheck::Maven, "ignored"),
+        CheckResult::NoTest
+    );
+}
+
 // R97, R100: the class has no namespace, the file declares no such class, or it declares the
 // class in two namespaces, and the guess is refused.
 #[test]
