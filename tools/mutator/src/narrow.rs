@@ -1994,30 +1994,36 @@ mod java {
         if !fs::symlink_metadata(&test).ok()?.file_type().is_file() {
             return None;
         }
-        let test_relative = test.strip_prefix(cwd).ok()?;
-        let (test_module, test_package, test_file) =
-            split_at_marker(test_relative, &["src", "test", "java"])?;
-        let name = test_file.strip_suffix(".java")?;
-        let folder = test_package.to_str()?;
-        let (class_path, class_name) = if folder.is_empty() {
-            (name.to_owned(), name.to_owned())
-        } else {
-            (
-                format!("{folder}/{name}"),
-                format!("{}.{}", folder.replace('/', "."), name),
-            )
-        };
         Some(Match {
+            details: test_details(&test, cwd)?,
             test,
-            details: Details {
-                class_path,
-                class_name,
-                reports: test_module.join("target/surefire-reports"),
-                suffix: Path::new("src/test/java")
-                    .join(&test_package)
-                    .join(&test_file),
-            },
         })
+    }
+
+    /// The report details of a matching test file below `src/test/java`.
+    fn test_details(test: &Path, cwd: &Path) -> Option<Details> {
+        let relative = test.strip_prefix(cwd).ok()?;
+        let (module, package, file) = split_at_marker(relative, &["src", "test", "java"])?;
+        let name = file.strip_suffix(".java")?;
+        let folder = package.to_str()?;
+        let (class_path, class_name) = class_names(folder, name);
+        Some(Details {
+            class_path,
+            class_name,
+            reports: module.join("target/surefire-reports"),
+            suffix: Path::new("src/test/java").join(&package).join(&file),
+        })
+    }
+
+    /// The `-Dtest` class path and the fully qualified class name.
+    fn class_names(folder: &str, name: &str) -> (String, String) {
+        if folder.is_empty() {
+            return (name.to_owned(), name.to_owned());
+        }
+        (
+            format!("{folder}/{name}"),
+            format!("{}.{}", folder.replace('/', "."), name),
+        )
     }
 
     /// The module prefix, package folder and file name after a marker of a relative path.
@@ -2058,32 +2064,13 @@ mod java {
     /// Parses the `mvn test` command against the Java table of MU-47.
     fn parse_command(command: &Command) -> Result<Vec<String>, String> {
         let words = command_words(command)?;
-        let env = words
-            .iter()
-            .take_while(|word| rust::env_name(word).is_some())
-            .count();
-        let rest = &words[env..];
+        let rest = &words[leading_env(&words)..];
         if rest.first().map(String::as_str) != Some("mvn") {
             return Err("the test command is not mvn test".to_owned());
         }
         let mut goal = false;
         for word in &rest[1..] {
-            if word == "test" {
-                if goal {
-                    return Err("the command has more than one test goal".to_owned());
-                }
-                goal = true;
-            } else if FLAGS.contains(&word.as_str()) {
-                continue;
-            } else if let Some(value) = word.strip_prefix("-DexcludeTags=") {
-                if value.is_empty() {
-                    return Err("-DexcludeTags needs a value".to_owned());
-                }
-            } else if word == "-Dtest" || word.starts_with("-Dtest=") {
-                return Err("the command has -Dtest".to_owned());
-            } else {
-                return Err(format!("the flag {word} is not allowed"));
-            }
+            parse_word(word, &mut goal)?;
         }
         if !goal {
             return Err("the test command is not mvn test".to_owned());
@@ -2091,12 +2078,46 @@ mod java {
         Ok(words)
     }
 
-    /// Why `MAVEN_ARGS`, `MAVEN_OPTS` or `.mvn/maven.config` refuses a guess.
-    fn environment_refusal(root: &Path, cwd: &Path, words: &[String]) -> Option<String> {
-        let env = words
+    /// The number of `NAME=value` words before the runner of a command.
+    fn leading_env(words: &[String]) -> usize {
+        words
             .iter()
             .take_while(|word| rust::env_name(word).is_some())
-            .count();
+            .count()
+    }
+
+    /// Parses one word of the `mvn test` command.
+    fn parse_word(word: &str, goal: &mut bool) -> Result<(), String> {
+        if word == "test" {
+            if *goal {
+                return Err("the command has more than one test goal".to_owned());
+            }
+            *goal = true;
+            return Ok(());
+        }
+        if FLAGS.contains(&word) {
+            return Ok(());
+        }
+        if let Some(value) = word.strip_prefix("-DexcludeTags=") {
+            return if value.is_empty() {
+                Err("-DexcludeTags needs a value".to_owned())
+            } else {
+                Ok(())
+            };
+        }
+        if dtest_word(word) {
+            return Err("the command has -Dtest".to_owned());
+        }
+        Err(format!("the flag {word} is not allowed"))
+    }
+
+    fn dtest_word(word: &str) -> bool {
+        word == "-Dtest" || word.starts_with("-Dtest=")
+    }
+
+    /// Why `MAVEN_ARGS`, `MAVEN_OPTS` or `.mvn/maven.config` refuses a guess.
+    fn environment_refusal(root: &Path, cwd: &Path, words: &[String]) -> Option<String> {
+        let env = leading_env(words);
         for (name, reason) in [
             ("MAVEN_ARGS", "MAVEN_ARGS has -Dtest"),
             ("MAVEN_OPTS", "MAVEN_OPTS has -Dtest"),
@@ -2109,9 +2130,7 @@ mod java {
     }
 
     fn has_dtest(value: &str) -> bool {
-        value
-            .split_whitespace()
-            .any(|word| word == "-Dtest" || word.starts_with("-Dtest="))
+        value.split_whitespace().any(dtest_word)
     }
 
     /// Why a `.mvn/maven.config` at or above `cwd` refuses a guess.
