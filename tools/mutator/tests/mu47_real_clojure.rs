@@ -5,7 +5,8 @@
 
 mod common;
 
-use common::{Out, project, run, run_env};
+use common::{Out, project, run_env};
+use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -34,8 +35,19 @@ fn sample(fixture: &str) -> tempfile::TempDir {
     dir
 }
 
+/// Homebrew's openjdk is keg-only, so macOS `/usr/bin/java` cannot find it without
+/// `JAVA_HOME`. The clojure launcher honors `JAVA_CMD`.
+fn java_env() -> Vec<(&'static str, &'static str)> {
+    const HOMEBREW_JAVA: &str = "/opt/homebrew/opt/openjdk/bin/java";
+    if env::var_os("JAVA_HOME").is_none() && Path::new(HOMEBREW_JAVA).is_file() {
+        vec![("JAVA_CMD", HOMEBREW_JAVA)]
+    } else {
+        vec![]
+    }
+}
+
 fn mutate(dir: &Path) -> Out {
-    run(
+    run_env(
         dir,
         &[
             "--no-coverage",
@@ -44,6 +56,7 @@ fn mutate(dir: &Path) -> Out {
             "1",
             "src/a/foo.clj",
         ],
+        &java_env(),
     )
 }
 
