@@ -1697,6 +1697,9 @@ fn mu_47_csharp_import_unresolved() {
         "..\\Shared\\Shared?.projitems",
         "..\\Shared\\$(Dir)\\Directory.Build.props",
         "$([MSBuild]::GetPathOfFileAbove('Other.props', '$(MSBuildThisFileDirectory)../'))",
+        "$([MSBuild]::GetPathOfFileAbove('Directory.Build.props)",
+        "$([MSBuild]::GetPathOfFileAbove(Directory.Build.props))",
+        "$([MSBuild]::GetPathOfFileAbove())",
     ] {
         let root = sample();
         write(
@@ -1762,6 +1765,84 @@ fn mu_47_csharp_import_above_chain() {
             "{name}"
         );
     }
+}
+
+// R97, R100: an unresolved GetPathOfFileAbove import is skipped only when the project file or
+// a Directory.Build.props or Directory.Build.targets file above the project holds it, and the
+// file name argument is exactly Directory.Build.props or Directory.Build.targets (F120).
+#[test]
+fn mu_47_csharp_import_shared_build_closed() {
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Project=\"..\\..\\build\\sub\\common.props\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "build/sub/common.props",
+        "<Project>\n  <Import Project=\"$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))\" />\n</Project>\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a project file has an Import value that cannot be resolved"
+    );
+    for name in [
+        "My.Directory.Build.props",
+        "Directory.Build.props.extra",
+        "Directory.Build.targets.extra",
+    ] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Project=\"$([MSBuild]::GetPathOfFileAbove('{name}', '$(MSBuildThisFileDirectory)../'))\" />\n  </ItemGroup>\n</Project>\n"
+            ),
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a project file has an Import value that cannot be resolved",
+            "{name}"
+        );
+    }
+    for name in ["Directory.Build.props", "Directory.Build.targets"] {
+        let root = sample();
+        write(
+            root.path(),
+            &format!("tests/{name}"),
+            &format!(
+                "<Project>\n  <Import Project=\"$([MSBuild]::GetPathOfFileAbove('{name}', '$(MSBuildThisFileDirectory)../'))\" />\n</Project>\n"
+            ),
+        );
+        assert!(
+            matches!(
+                csharp_narrow(
+                    root.path(),
+                    root.path(),
+                    SOURCE_PATH,
+                    &argv(&["dotnet", "test"])
+                ),
+                Narrowed::Guess(_)
+            ),
+            "the shared build file {name} above the project refuses the guess"
+        );
+    }
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Project='$([MSBuild]::GetPathOfFileAbove( \"Directory.Build.props\", \"$(MSBuildThisFileDirectory)../\"))' />\n  </ItemGroup>\n</Project>\n",
+    );
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
 }
 
 // R97, R100: a Compile Include wildcard finds a source file that is a link (F117).

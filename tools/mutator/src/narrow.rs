@@ -2645,10 +2645,11 @@ mod csharp {
     /// build files add.
     fn compile_includes(project: &Path) -> Result<Vec<PathBuf>, String> {
         let folder = parent_dir(project);
+        let build_files = project_build_files(project);
         let mut visited = HashSet::new();
         let mut files = Vec::new();
-        for file in project_build_files(project) {
-            collect_build_includes(&file, folder, &mut visited, &mut files)?;
+        for file in &build_files {
+            collect_build_includes(file, folder, &build_files, &mut visited, &mut files)?;
         }
         files.retain(|path| path.extension().and_then(OsStr::to_str) == Some("cs"));
         files.sort();
@@ -2680,6 +2681,7 @@ mod csharp {
     fn collect_build_includes(
         file: &Path,
         folder: &Path,
+        build_files: &[PathBuf],
         visited: &mut HashSet<PathBuf>,
         files: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
@@ -2703,15 +2705,16 @@ mod csharp {
                 files.extend(expand_pattern(folder, &pattern));
             }
         }
+        let holder_read = build_files.iter().any(|path| path == file);
         for import in import_paths(&text) {
             if unresolved_pattern(&import) {
-                if shared_build_import(&import) {
+                if shared_build_import(&import, holder_read) {
                     continue;
                 }
                 return Err("a project file has an Import value that cannot be resolved".to_owned());
             }
             for path in expand_pattern(&parent_dir(file), &import) {
-                collect_build_includes(&path, folder, visited, files)?;
+                collect_build_includes(&path, folder, build_files, visited, files)?;
             }
         }
         Ok(())
@@ -2728,11 +2731,23 @@ mod csharp {
     }
 
     /// True for the documented `GetPathOfFileAbove` import of a shared build file above the
-    /// project, which `project_build_files` already reads.
-    fn shared_build_import(pattern: &str) -> bool {
-        pattern.contains("GetPathOfFileAbove")
-            && (pattern.contains("Directory.Build.props")
-                || pattern.contains("Directory.Build.targets"))
+    /// project, which `project_build_files` already reads. Only that file may hold the import,
+    /// and it must look up exactly `Directory.Build.props` or `Directory.Build.targets`.
+    fn shared_build_import(pattern: &str, holder_read: bool) -> bool {
+        holder_read
+            && lookup_file_name(pattern).is_some_and(|name| {
+                name == "Directory.Build.props" || name == "Directory.Build.targets"
+            })
+    }
+
+    /// The first string argument of a `GetPathOfFileAbove` call, or `None` when the value does
+    /// not hold such a call.
+    fn lookup_file_name(pattern: &str) -> Option<&str> {
+        let rest = pattern.split_once("GetPathOfFileAbove(")?.1.trim_start();
+        let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+        let rest = &rest[quote.len_utf8()..];
+        let end = rest.find(quote)?;
+        Some(&rest[..end])
     }
 
     /// True for an MSBuild value that holds a property or item reference, or a `?` wildcard,
@@ -2868,7 +2883,8 @@ mod csharp {
         }
     }
 
-    /// The files below `dir`, including those in its subfolders, without following links.
+    /// The files below `dir`, including those in its subfolders. It returns a file that is a
+    /// link, and it does not follow a link to a folder.
     fn collect_files(dir: &Path, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
             return;

@@ -1479,3 +1479,13 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml --test mu47_csharp -- mu_47_csharp_` (36 passed) and the item gate of W6.
 - Not run: a real dotnet run.
 
+## 2026-12-25: C# shared build import rule and review fixes (MU-47, W9 round 1, R18, R31, R32, R97 to R101)
+
+- Why: the round 7 review findings F120, F118 and F119 stayed open. The `GetPathOfFileAbove` exception skipped any unresolved import whose text held the function and a shared build file name, also when a sibling build file held the lookup or the looked-up name had a prefix, so source files that the skipped file adds could be missed. The comment of `collect_files` still said that it skips links, and the PRD did not state that the source search does not follow a folder link.
+- `src/narrow.rs`: `compile_includes` passes the files that `project_build_files` reads into `collect_build_includes`. An unresolved `Import` is skipped only when such a file holds it and `lookup_file_name` returns exactly `Directory.Build.props` or `Directory.Build.targets`. Each other unresolved `Import` refuses with `a project file has an Import value that cannot be resolved` (F120). The comment of `collect_files` now says that it returns a link to a file and does not follow a link to a folder (F118).
+- `tests/mu47_csharp.rs`: `mu_47_csharp_import_shared_build_closed` covers an import from a sibling folder, prefixed and suffixed file names, a shared build file above the project, double quotes and whitespace. `mu_47_csharp_import_unresolved` covers a missing closing quote, a missing quote and an empty call.
+- `docs/prd/mutator.md`: C# rule 4 states the closed `GetPathOfFileAbove` rule and that the search for included source files does not follow a link to a folder. AC-45 item 20 names the closed rule and the folder link (F119, F120).
+- F98 stays open: the message of the old commit c5dad43 is already on the plan branch and this round cannot rewrite history. The question for its acceptance goes to the user.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (71 passed).
+- Not run: a real dotnet run.
+
