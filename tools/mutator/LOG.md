@@ -1505,3 +1505,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `src/narrow.rs`: `source_files` calls `matching_files_inner` with file links enabled, so the duplicate wrapper is gone.
 - `tests/mu47_csharp.rs`: the `GetPathOfFileAbove` refusal list also covers a start folder that does not begin with `$(MSBuildThisFileDirectory)`.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (72 passed).
+
+## 2026-12-25: C# linked source coverage mapping fix (MU-47, W9 round 2, R18, R31, R32, R97 to R101)
+
+- Why: the one-file item gate reported the `true` start value of the source walk on an unmapped line as one uncovered site.
+- `src/narrow.rs`: `source_files` now holds the source-file predicate in a local closure and passes the file link flag with the walk call on one covered line.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (72 passed) and a coverage check of `mu_47_csharp_guessed_command`.

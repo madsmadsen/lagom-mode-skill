@@ -2623,12 +2623,8 @@ mod csharp {
     /// returns a source file that is a link and does not follow a link to a folder.
     fn source_files(project: &Path) -> Vec<PathBuf> {
         let folder = parent_dir(project);
-        matching_files_inner(
-            folder,
-            |path| compiled_enter_dir(folder, path),
-            |path| path.extension().and_then(OsStr::to_str) == Some("cs"),
-            true,
-        )
+        let is_source = |path: &Path| path.extension().and_then(OsStr::to_str) == Some("cs");
+        matching_files_inner(folder, |p| compiled_enter_dir(folder, p), is_source, true)
     }
 
     /// The matching test files below a test project folder.
