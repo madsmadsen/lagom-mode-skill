@@ -1586,15 +1586,8 @@ fn prove_worker(
     pool: &MemoryPool,
     slot: usize,
 ) -> Result<Proof, Halt> {
-    let first = proof_guess_checked(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
-    let guess_seconds = first.result.seconds;
-    let mut drop = first.drop;
-    let mut guesses: Vec<BTreeSet<TestCase>> = first.cases.into_iter().collect();
-    if drop.is_none() {
-        let second = proof_guess_checked(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
-        drop = second.drop;
-        guesses.extend(second.cases);
-    }
+    let (guess_seconds, mut drop, guesses) =
+        first_two_guesses(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
     let (full, full_cases) =
         proof_full_checked(runner, command, cwd, timeout, pool, slot, surefire)?;
     let full_seconds = full.seconds;
@@ -1606,18 +1599,13 @@ fn prove_worker(
             full_seconds,
         });
     }
-    let mut full_set = None;
-    if drop.is_none() {
-        match full_cases {
-            Some(Ok(cases)) => {
-                if let Some(reason) = guesses.iter().find_map(|g| missing_case(g, &cases)) {
-                    drop = Some(reason);
-                }
-                full_set = Some(cases);
-            }
-            Some(Err(reason)) => drop = Some(reason),
-            None => {}
-        }
+    let (compare, full_set) = if drop.is_none() {
+        full_drop(full_cases, &guesses)
+    } else {
+        (None, None)
+    };
+    if compare.is_some() {
+        drop = compare;
     }
     if drop.is_none() {
         let third = proof_guess_checked(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
@@ -1632,6 +1620,45 @@ fn prove_worker(
         guess_seconds,
         full_seconds,
     })
+}
+
+/// Runs the first guessed proof run and, when it passes, the second.
+#[allow(clippy::too_many_arguments)]
+fn first_two_guesses(
+    runner: &CommandRunner,
+    guess: &Command,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    pool: &MemoryPool,
+    slot: usize,
+    check: TestCheck,
+    surefire: Option<&Surefire>,
+) -> Result<(f64, Option<String>, Vec<BTreeSet<TestCase>>), Halt> {
+    let first = proof_guess_checked(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
+    let seconds = first.result.seconds;
+    let mut drop = first.drop;
+    let mut guesses: Vec<BTreeSet<TestCase>> = first.cases.into_iter().collect();
+    if drop.is_none() {
+        let second = proof_guess_checked(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
+        drop = second.drop;
+        guesses.extend(second.cases);
+    }
+    Ok((seconds, drop, guesses))
+}
+
+/// The full Surefire cases and the drop when a guessed case is missing.
+fn full_drop(
+    full_cases: FullCases,
+    guesses: &[BTreeSet<TestCase>],
+) -> (Option<String>, Option<BTreeSet<TestCase>>) {
+    match full_cases {
+        Some(Ok(cases)) => {
+            let drop = guesses.iter().find_map(|g| missing_case(g, &cases));
+            (drop, Some(cases))
+        }
+        Some(Err(reason)) => (Some(reason), None),
+        None => (None, None),
+    }
 }
 
 /// One checked guessed proof run, including the Surefire reports of a Java guess.
@@ -1815,16 +1842,21 @@ fn delete_surefire_reports(cwd: &Path, surefire: &Surefire) -> io::Result<()> {
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !is_surefire_report(name, &surefire.class) {
-            continue;
+        if name
+            .to_str()
+            .is_some_and(|name| is_surefire_report(name, &surefire.class))
+        {
+            delete_report_file(entry.path())?;
         }
-        let meta = fs::symlink_metadata(entry.path())?;
-        if meta.file_type().is_file() {
-            fs::remove_file(entry.path())?;
-        }
+    }
+    Ok(())
+}
+
+/// Deletes one Surefire report file when it is a real file, never a link.
+fn delete_report_file(path: PathBuf) -> io::Result<()> {
+    let meta = fs::symlink_metadata(&path)?;
+    if meta.file_type().is_file() {
+        fs::remove_file(path)?;
     }
     Ok(())
 }
