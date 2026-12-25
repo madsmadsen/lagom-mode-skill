@@ -878,3 +878,157 @@ fn mu_47_csharp_skipped_folders() {
         Narrowed::Guess(_)
     ));
 }
+
+// R97: a loose solution item in a .slnx file is not a project, so it adds no second reading
+// of the test file and no second test project (F81).
+#[test]
+fn mu_47_csharp_solution_loose_items() {
+    let root = sample();
+    let slnx = "<Solution>\n  <Folder Name=\"/Solution Items/\">\n    <File Path=\"README.md\" />\n    <File Path=\"Directory.Packages.props\" />\n  </Folder>\n  <Project Path=\"src/App/App.csproj\" />\n  <Project Path=\"tests/App.Tests/App.Tests.csproj\" />\n</Solution>\n";
+    write(root.path(), "Demo.slnx", slnx);
+    write(root.path(), "README.md", "# Demo\n");
+    write(
+        root.path(),
+        "Directory.Packages.props",
+        "<Project><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" /></ItemGroup></Project>\n",
+    );
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}
+
+// R97: a project folder that contains a nested test project reads each source file once, for
+// the deepest project (F82).
+#[test]
+fn mu_47_csharp_nested_project_folders() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let slnx = "<Solution>\n  <Project Path=\"App.csproj\" />\n  <Project Path=\"Tests/App.Tests.csproj\" />\n</Solution>\n";
+    write(root.path(), "Demo.slnx", slnx);
+    write(root.path(), "App.csproj", APP_PROJECT);
+    write(root.path(), "Tests/App.Tests.csproj", TEST_PROJECT);
+    write(root.path(), "src/App/Foo.cs", SOURCE);
+    write(root.path(), "Tests/FooTest.cs", TEST);
+    let found = matching(root.path(), &argv(&["dotnet", "test"]));
+    assert_eq!(found.test_path, PathBuf::from("Tests/FooTest.cs"));
+    assert_eq!(found.command, Command::Argv(guess_words()));
+
+    write(
+        root.path(),
+        "Tests/Other.cs",
+        "namespace MyApp;\npublic class FooTest { }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "another class in the solution has a full name that ends in App.FooTest"
+    );
+}
+
+// R46, R100: a filter or run settings property in the environment of the command refuses the
+// guess (F89).
+#[test]
+fn mu_47_csharp_environment_filter_property() {
+    let root = sample();
+    for command in [
+        argv(&["VSTestTestCaseFilter=TestCategory=Fast", "dotnet", "test"]),
+        argv(&["RunSettingsFilePath=x.runsettings", "dotnet", "test"]),
+        argv(&["RunSettingsFile=x.runsettings", "dotnet", "test"]),
+        argv(&["vstesttestcasefilter=TestCategory=Fast", "dotnet", "test"]),
+        Command::Shell("VSTestTestCaseFilter=TestCategory=Fast dotnet test".to_owned()),
+    ] {
+        assert_eq!(
+            refused(root.path(), &command),
+            "the environment sets a test filter or run settings property",
+            "{command:?}"
+        );
+    }
+}
+
+// R100: the filter ignores letter case, so another class whose full name ends in the suffix
+// with other capital letters refuses the guess (F90).
+#[test]
+fn mu_47_csharp_case_insensitive_filter() {
+    for (namespace, class) in [
+        ("Webapp", "FooTest"),
+        ("App", "Footest"),
+        ("app", "FooTest"),
+    ] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/Other.cs",
+            &format!("namespace {namespace};\npublic class {class} {{ }}\n"),
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "another class in the solution has a full name that ends in App.FooTest",
+            "{namespace}.{class}"
+        );
+    }
+}
+
+// R46, R100: a source file, part file or build file with bytes that are not UTF-8 still
+// refuses the guess (F91).
+#[test]
+fn mu_47_csharp_non_utf8_files() {
+    let root = sample();
+    write(
+        root.path(),
+        TEST_PATH,
+        "namespace App;\npublic partial class FooTest\n{\n}\n",
+    );
+    let part = root.path().join("tests/App.Tests/Part.cs");
+    fs::write(
+        &part,
+        b"namespace App;\n// caf\xe9\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    )
+    .expect("write part");
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
+
+    let root = sample();
+    let props = root.path().join("Directory.Build.props");
+    fs::write(
+        &props,
+        b"<Project><PropertyGroup><VSTestTestCaseFilter>x</VSTestTestCaseFilter><!-- caf\xe9 --></PropertyGroup></Project>\n",
+    )
+    .expect("write props");
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a project file sets a test filter or run settings property"
+    );
+}
+
+// R100: the property names of the build tool ignore letter case (F92).
+#[test]
+fn mu_47_csharp_filter_property_case() {
+    for (file, text) in [
+        (
+            "tests/App.Tests/App.Tests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <vstesttestcasefilter>x</vstesttestcasefilter>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n  </ItemGroup>\n</Project>\n",
+        ),
+        (
+            "Directory.Build.props",
+            "<Project><PropertyGroup><RUNSETTINGSFILEPATH>x</RUNSETTINGSFILEPATH></PropertyGroup></Project>\n",
+        ),
+        (
+            "Directory.Build.targets",
+            "<Project><PropertyGroup><RunSettingsFile>x</RunSettingsFile></PropertyGroup></Project>\n",
+        ),
+    ] {
+        let root = sample();
+        write(root.path(), file, text);
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a project file sets a test filter or run settings property",
+            "{file}"
+        );
+    }
+}

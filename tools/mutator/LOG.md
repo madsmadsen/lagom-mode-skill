@@ -1420,3 +1420,13 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Hand check with dotnet 11.0.101 on a copy of `tools/mutator/tests/fixtures/mu47/csharp`: `dotnet test Demo.slnx` passed 2 tests and wrote `Passed! - Failed: 0, Passed: 2, Total: 2`; `dotnet test Demo.slnx --no-restore --filter "FullyQualifiedName~Demo.FooTest."` passed 1 test; a filter for no test said `No test matches the given testcase filter` and wrote no summary line.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (50 passed), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_csharp_` (16 passed), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_real_csharp_ -- --ignored` (3 passed), and the item gate of W6.
 - Not run: a wider multi-project C# solution.
+
+## 2026-12-25: C# narrow rules review fixes (MU-47, W6 round 2, R46, R97, R100)
+
+- Why: the review found that the C# guess could be lost or made unsafe in common layouts and encodings (F81, F82, F89, F90, F91, F92).
+- `src/narrow.rs`: a `.slnx` solution now takes only `.csproj` paths as projects, so a loose solution item such as a readme or `Directory.Packages.props` is not read as a project (F81). A source file belongs to the deepest project folder that holds it, so a project at the root with a nested test project reads each file once (F82).
+- `src/narrow.rs`: a leading `NAME=value` word whose name is `VSTestTestCaseFilter`, `RunSettingsFilePath` or `RunSettingsFile`, in any letter case, refuses the guess (F89). The longer-name check and the class lookup compare names without letter case, because the test filter does (F90).
+- `src/narrow.rs`: source files, part files and build files are read as bytes and decoded lossily, so a file that is not UTF-8 still refuses the guess (F91). The property search ignores letter case, as MSBuild does (F92).
+- Tests: `mu_47_csharp_solution_loose_items`, `mu_47_csharp_nested_project_folders`, `mu_47_csharp_environment_filter_property`, `mu_47_csharp_case_insensitive_filter`, `mu_47_csharp_non_utf8_files` and `mu_47_csharp_filter_property_case` cover the fixes.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (56 passed) and the item gate of W6.
+- Not run: a real dotnet run.

@@ -2240,6 +2240,7 @@ mod csharp {
         project: usize,
         file: PathBuf,
         namespace: String,
+        class: String,
         has_base: bool,
         explicit: bool,
     }
@@ -2284,8 +2285,8 @@ mod csharp {
             .and_then(OsStr::to_str)
             .unwrap_or_default();
         let decls = solution_declarations(&projects, wanted);
-        let namespace = test_namespace(&decls, &test_file, wanted)?;
-        check_class(&decls, &flags, project_index, &namespace, wanted)?;
+        let (namespace, class) = test_namespace(&decls, &test_file, wanted)?;
+        check_class(&decls, &flags, project_index, &namespace, &class, wanted)?;
         check_files(root, &solution, &projects, &test_projects)?;
         Ok(Some(build_guess(
             command, &parsed, cwd, &test_file, &namespace, wanted,
@@ -2312,15 +2313,27 @@ mod csharp {
         test_projects: &[(usize, PathBuf)],
         names: &[String],
     ) -> Vec<(PathBuf, usize)> {
+        let folders: Vec<PathBuf> = test_projects
+            .iter()
+            .map(|(_, project)| parent_dir(project).to_path_buf())
+            .collect();
         let mut tests = Vec::new();
-        for (index, project) in test_projects {
-            tests.extend(
-                matching_test_files(parent_dir(project), names)
-                    .into_iter()
-                    .map(|path| (path, *index)),
-            );
+        for (position, (index, project)) in test_projects.iter().enumerate() {
+            for path in matching_test_files(parent_dir(project), names) {
+                if owns_file(&folders, position, &path) {
+                    tests.push((path, *index));
+                }
+            }
         }
         tests
+    }
+
+    /// True when project folder `index` is the deepest project folder that holds `file`.
+    fn owns_file(folders: &[PathBuf], index: usize, file: &Path) -> bool {
+        let own = &folders[index];
+        !folders.iter().enumerate().any(|(other, folder)| {
+            other != index && folder != own && folder.starts_with(own) && file.starts_with(folder)
+        })
     }
 
     fn choose_test(mut tests: Vec<(PathBuf, usize)>) -> Result<Option<(PathBuf, usize)>, String> {
@@ -2331,12 +2344,23 @@ mod csharp {
         }
     }
 
-    fn test_namespace(decls: &[Decl], test_file: &Path, wanted: &str) -> Result<String, String> {
+    fn test_namespace(
+        decls: &[Decl],
+        test_file: &Path,
+        wanted: &str,
+    ) -> Result<(String, String), String> {
         let own: Vec<&Decl> = decls.iter().filter(|decl| decl.file == test_file).collect();
         if own.is_empty() {
             return Err(format!("the matching test file declares no class {wanted}"));
         }
-        class_namespace(&own)
+        let namespace = class_namespace(&own)?;
+        let class = own
+            .iter()
+            .find(|decl| decl.class == wanted)
+            .unwrap_or(&own[0])
+            .class
+            .clone();
+        Ok((namespace, class))
     }
 
     fn check_class(
@@ -2344,15 +2368,18 @@ mod csharp {
         flags: &[bool],
         project_index: usize,
         namespace: &str,
+        class: &str,
         wanted: &str,
     ) -> Result<(), String> {
         let parts: Vec<&Decl> = decls
             .iter()
-            .filter(|decl| decl.project == project_index && decl.namespace == namespace)
+            .filter(|decl| {
+                decl.project == project_index && decl.namespace == namespace && decl.class == class
+            })
             .collect();
         check_parts(&parts)?;
-        check_other_project(decls, flags, project_index, namespace)?;
-        check_longer_name(decls, project_index, namespace, wanted)
+        check_other_project(decls, flags, project_index, namespace, class)?;
+        check_longer_name(decls, project_index, namespace, class, wanted)
     }
 
     fn check_parts(parts: &[&Decl]) -> Result<(), String> {
@@ -2370,9 +2397,13 @@ mod csharp {
         flags: &[bool],
         project_index: usize,
         namespace: &str,
+        class: &str,
     ) -> Result<(), String> {
         let other = decls.iter().any(|decl| {
-            decl.project != project_index && flags[decl.project] && decl.namespace == namespace
+            decl.project != project_index
+                && flags[decl.project]
+                && decl.namespace == namespace
+                && decl.class == class
         });
         if other {
             return Err(
@@ -2387,16 +2418,19 @@ mod csharp {
         decls: &[Decl],
         project_index: usize,
         namespace: &str,
+        class: &str,
         wanted: &str,
     ) -> Result<(), String> {
-        let suffix = format!("{namespace}.{wanted}");
+        let suffix = format!("{namespace}.{wanted}").to_lowercase();
         let other = decls.iter().any(|decl| {
-            !(decl.project == project_index && decl.namespace == namespace)
-                && full_name(&decl.namespace, wanted).ends_with(&suffix)
+            !(decl.project == project_index && decl.namespace == namespace && decl.class == class)
+                && full_name(&decl.namespace, &decl.class)
+                    .to_lowercase()
+                    .ends_with(&suffix)
         });
         if other {
             return Err(format!(
-                "another class in the solution has a full name that ends in {suffix}"
+                "another class in the solution has a full name that ends in {namespace}.{wanted}"
             ));
         }
         Ok(())
@@ -2507,7 +2541,9 @@ mod csharp {
             let Some((path, tail)) = after.split_once('"') else {
                 break;
             };
-            paths.push(path.replace('\\', "/"));
+            if path.to_ascii_lowercase().ends_with(".csproj") {
+                paths.push(path.replace('\\', "/"));
+            }
             rest = tail;
         }
         paths
@@ -2555,10 +2591,16 @@ mod csharp {
 
     /// The declarations of class `wanted` in every project of the solution.
     fn solution_declarations(projects: &[PathBuf], wanted: &str) -> Vec<Decl> {
+        let folders: Vec<PathBuf> = projects
+            .iter()
+            .map(|project| parent_dir(project).to_path_buf())
+            .collect();
         let mut found = Vec::new();
         for (index, project) in projects.iter().enumerate() {
             for file in source_files(parent_dir(project)) {
-                found.extend(class_declarations(index, &file, wanted));
+                if owns_file(&folders, index, &file) {
+                    found.extend(class_declarations(index, &file, wanted));
+                }
             }
         }
         found
@@ -2566,10 +2608,11 @@ mod csharp {
 
     /// The declarations of class `wanted` in one file.
     fn class_declarations(project: usize, file: &Path, wanted: &str) -> Vec<Decl> {
-        let Ok(text) = fs::read_to_string(file) else {
+        let Ok(bytes) = fs::read(file) else {
             return Vec::new();
         };
-        if !text.contains(wanted) {
+        let text = String::from_utf8_lossy(&bytes);
+        if !text.to_lowercase().contains(&wanted.to_lowercase()) {
             return Vec::new();
         }
         let Some(tree) = crate::ts::parse(&text, "csharp") else {
@@ -2600,13 +2643,14 @@ mod csharp {
         explicit: bool,
     ) -> Option<Decl> {
         let name = crate::ts::node_text(data, node.child_by_field_name("name")?);
-        if name != wanted {
+        if !name.eq_ignore_ascii_case(wanted) {
             return None;
         }
         Some(Decl {
             project,
             file: file.to_path_buf(),
             namespace: namespace_of(data, node),
+            class: name.to_owned(),
             has_base: crate::ts::child_of_type(node, &["base_list"]).is_some(),
             explicit,
         })
@@ -2699,8 +2743,20 @@ mod csharp {
     }
 
     fn file_has_filter_property(path: &Path) -> bool {
-        fs::read_to_string(path)
-            .is_ok_and(|text| FILTER_PROPERTIES.iter().any(|name| text.contains(name)))
+        let Ok(bytes) = fs::read(path) else {
+            return false;
+        };
+        let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+        FILTER_PROPERTIES
+            .iter()
+            .any(|name| text.contains(&name.to_ascii_lowercase()))
+    }
+
+    /// True when `name` is one of the filter or run settings properties, ignoring letter case.
+    fn is_filter_property_name(name: &str) -> bool {
+        FILTER_PROPERTIES
+            .iter()
+            .any(|property| property.eq_ignore_ascii_case(name))
     }
 
     /// True when `text` holds `word` between characters that are not part of a word.
@@ -2717,6 +2773,12 @@ mod csharp {
     fn parse_command(command: &Command) -> Result<Parsed, String> {
         let words = command_words(command)?;
         let env = leading_env(&words);
+        if words[..env]
+            .iter()
+            .any(|word| rust::env_name(word).is_some_and(is_filter_property_name))
+        {
+            return Err("the environment sets a test filter or run settings property".to_owned());
+        }
         let rest = &words[env..];
         if !is_dotnet_test(rest) {
             return Err("the test command is not dotnet test".to_owned());
