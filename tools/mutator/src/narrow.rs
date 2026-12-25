@@ -2088,10 +2088,10 @@ mod java {
     /// True when the search enters a folder below the command folder. A folder named like
     /// build output can be a Maven module or part of a Java package, so it is entered.
     fn java_enter_dir(path: &Path) -> bool {
-        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
-            return false;
-        };
-        !name.starts_with('.') && name != "node_modules" && !rust::virtual_env(path)
+        path.file_name().is_some_and(|name| {
+            let name = name.as_encoded_bytes();
+            !name.starts_with(b".") && name != b"node_modules" && !rust::virtual_env(path)
+        })
     }
 
     /// True for a relative `<prefix>/src/test/java/<folder>/<file>` file whose folder ends in
