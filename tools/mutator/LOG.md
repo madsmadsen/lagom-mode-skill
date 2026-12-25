@@ -1372,3 +1372,17 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Tests: `mu_47_typescript_coverage_threshold` expects the new reason for a runner configuration file, keeps the threshold reason for `package.json`, and adds a runner configuration file with a byte that is not UTF-8.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_typescript_` and the item gate of W8.
 - Not run: a real Vitest, Jest or `node --test` run.
+
+## 2026-12-25: Go narrow rules and review fixes (MU-47, W4 round 3, R27, R28, R84 to R88)
+
+- Why: a Go project gets a narrow run only when the guessed command runs only tests that the full command runs. The plan says that a guess runs no test when mutator cannot be sure (MU-47 rule 1).
+- `src/narrow.rs`: the Go guess now refuses `GOFLAGS` with `-run` or `-skip` in one-dash, two-dash and `test.`-prefixed forms. It refuses a quoted `GOFLAGS` and a `GOFLAGS` value in the Go environment file of the user, and it refuses another flag that it cannot check (F56).
+- `src/narrow.rs`: a `./...` target now refuses a package path with a component named `testdata` or `vendor`, and a module whose `go.mod` holds an `ignore` directive (F57).
+- `src/narrow.rs`: `-count=0` and a non-positive count refuse a guess, because the full command then runs no test (F58).
+- `src/narrow.rs`: a test name now passes the Rust `safe_test_name` check, and a `./...` package path passes the Python `safe_argument` check, so a space of a folder or a quote or shell sign in a name makes no guess (F59).
+- `src/narrow.rs`: the module folder is in the folder of the command for a file in the top folder of the module. Tests in `mu_47_go_guessed_command` cover the default `go test -count=1 .` command and the command with no target at the top folder (F60).
+- Tests: `mu_47_go_guessed_command`, `mu_47_go_run_or_skip`, `mu_47_go_goflags`, `mu_47_go_underscore_folder` and `mu_47_go_refused_form` cover the new refusals. The tests use a temp `GOENV` file for the Go environment file.
+- `docs/prd/mutator.md`: AC-45 names `tools/mutator/tests/mu47_real_go.rs`, the Go unit tests of `src/narrow.rs` and the Go cases (F61).
+- Hand check with `go1.27.5` on a copy of `tools/mutator/tests/fixtures/mu47/go`: `go test -count=1 ./pkg` printed `ok  	example.com/demo/pkg	0.065s` and returned 0 with two tests. `go test -count=1 ./pkg -run '^(TestLt)$'` printed `ok  	example.com/demo/pkg	0.068s` and returned 0 with only `TestLt`, which the full command runs. `go test -count=1 ./pkg -run '^(NoSuchTest)$'` printed `ok  	example.com/demo/pkg	0.074s [no tests to run]` and returned 0, the output that the Go check reads as no test. On a copy of `go_left_out`, the full command runs only `TestEq`, and the suite method named `TestLt` does not count, so the narrow guess is refused with `the test file has no top level Test function`.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_go_`, `cargo test --manifest-path tools/mutator/Cargo.toml --test mu47_real_go mu_47_real_go_ -- --ignored --nocapture` (both real Go tests pass), and the item gate of W4.
+- Not run: a wider Go project with a vendor tree, a `go.mod` ignore directive and a filtered `GOFLAGS`.

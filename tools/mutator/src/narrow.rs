@@ -449,7 +449,7 @@ mod rust {
     }
 
     /// A test name that is safe as a flag value and adds nothing to a shell command.
-    fn safe_test_name(name: &str) -> bool {
+    pub(super) fn safe_test_name(name: &str) -> bool {
         !name.starts_with('-')
             && name
                 .bytes()
@@ -976,7 +976,7 @@ mod python {
 
     /// True when `argument` is a plain relative path or test name that a shell keeps as one word,
     /// and does not start like a flag.
-    fn safe_argument(argument: &str) -> bool {
+    pub(super) fn safe_argument(argument: &str) -> bool {
         !argument.starts_with('-')
             && argument.bytes().all(|byte| {
                 byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'/')
@@ -1449,6 +1449,9 @@ mod golang {
         if names.is_empty() {
             return Err("the test file has no top level Test function".to_owned());
         }
+        if !names.iter().all(|name| rust::safe_test_name(name)) {
+            return Err("the test name is not safe in a command".to_owned());
+        }
         let source_dir = source.parent().unwrap_or(cwd);
         let parsed = parse_command(command, root, cwd, source_dir)?;
         let pattern = format!("^({})$", names.join("|"));
@@ -1532,8 +1535,8 @@ mod golang {
         {
             return Err("the test command is not go test".to_owned());
         }
-        if goflags_refusal(&words[..env]) {
-            return Err("GOFLAGS has -run or -skip".to_owned());
+        if let Some(reason) = goflags_refusal(&words[..env]) {
+            return Err(reason);
         }
         let mut parsed = Parsed {
             words,
@@ -1545,22 +1548,107 @@ mod golang {
         Ok(parsed)
     }
 
-    fn goflags_refusal(env: &[String]) -> bool {
-        let in_words = env.iter().any(|word| {
-            rust::env_name(word) == Some("GOFLAGS")
-                && word
-                    .split_once('=')
-                    .is_some_and(|(_, value)| goflags_has_run_or_skip(value))
+    /// The value of an environment name in the command's leading assignments, over the process.
+    fn env_value(env: &[String], name: &str) -> Option<String> {
+        let from_words = env.iter().rev().find_map(|word| {
+            let (key, value) = word.split_once('=')?;
+            (key == name).then(|| value.to_owned())
         });
-        in_words || std::env::var("GOFLAGS").is_ok_and(|value| goflags_has_run_or_skip(&value))
+        from_words.or_else(|| std::env::var(name).ok())
     }
 
-    pub(super) fn goflags_has_run_or_skip(value: &str) -> bool {
-        value.split_whitespace().any(|word| {
-            matches!(word, "-run" | "-skip")
-                || word.starts_with("-run=")
-                || word.starts_with("-skip=")
-        })
+    /// Why GOFLAGS refuses a guess, from the command environment or the Go environment file.
+    fn goflags_refusal(env: &[String]) -> Option<String> {
+        if let Some(value) = env_value(env, "GOFLAGS").filter(|value| !value.is_empty()) {
+            return goflags_refusal_reason(&value);
+        }
+        let text = fs::read_to_string(goenv_file(env)?).ok()?;
+        let mut refusal = None;
+        for line in text.lines() {
+            let Some(value) = line.strip_prefix("GOFLAGS=") else {
+                continue;
+            };
+            let value = value.trim_end_matches('\r');
+            if !value.is_empty() {
+                refusal = goflags_refusal_reason(value);
+            }
+        }
+        refusal
+    }
+
+    /// The Go environment file of the user, or none when GOENV is `off`.
+    fn goenv_file(env: &[String]) -> Option<PathBuf> {
+        match env_value(env, "GOENV") {
+            Some(value) if value == "off" => None,
+            Some(value) if !value.is_empty() => Some(PathBuf::from(value)),
+            _ => user_config_dir(env).map(|dir| dir.join("go").join("env")),
+        }
+    }
+
+    fn user_config_dir(env: &[String]) -> Option<PathBuf> {
+        #[cfg(target_os = "macos")]
+        {
+            env_value(env, "HOME")
+                .filter(|home| !home.is_empty())
+                .map(|home| {
+                    PathBuf::from(home)
+                        .join("Library")
+                        .join("Application Support")
+                })
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            env_value(env, "XDG_CONFIG_HOME")
+                .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    env_value(env, "HOME")
+                        .filter(|home| !home.is_empty())
+                        .map(|home| PathBuf::from(home).join(".config"))
+                })
+        }
+        #[cfg(not(any(target_os = "macos", unix)))]
+        {
+            let _ = env;
+            None
+        }
+    }
+
+    /// Why a GOFLAGS value refuses a guess. Quoted and unknown flags are refused, so a flag
+    /// that the rule cannot read never makes a guess.
+    pub(super) fn goflags_refusal_reason(value: &str) -> Option<String> {
+        if value.contains(['\'', '"', '\\']) {
+            return Some("GOFLAGS has a quoted form that cannot be checked".to_owned());
+        }
+        for word in value.split_whitespace() {
+            if matches!(goflag_name(word), Some("run" | "skip")) {
+                return Some("GOFLAGS has -run or -skip".to_owned());
+            }
+            if !goflag_allowed(word) {
+                return Some(format!("GOFLAGS has the flag {word}, which is not allowed"));
+            }
+        }
+        None
+    }
+
+    fn goflag_name(word: &str) -> Option<&str> {
+        let flag = word.strip_prefix('-')?;
+        let flag = flag.strip_prefix('-').unwrap_or(flag);
+        let flag = flag.strip_prefix("test.").unwrap_or(flag);
+        Some(flag.split_once('=').map_or(flag, |(name, _)| name))
+    }
+
+    fn goflag_allowed(word: &str) -> bool {
+        if matches!(word, "-race" | "-failfast") {
+            return true;
+        }
+        if let Some(value) = word.strip_prefix("-count=") {
+            return positive_count(value);
+        }
+        if let Some(value) = word.strip_prefix("-tags=") {
+            return !value.is_empty() && !value.starts_with('-');
+        }
+        false
     }
 
     fn parse_flags(parsed: &mut Parsed, start: usize) -> Result<(), String> {
@@ -1626,11 +1714,17 @@ mod golang {
     }
 
     fn count_value(parsed: &mut Parsed, value: &str) -> Result<(), String> {
-        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err("-count needs a number".to_owned());
+        if !positive_count(value) {
+            return Err("`-count` must be a number above 0".to_owned());
         }
         parsed.count_one = value == "1";
         Ok(())
+    }
+
+    fn positive_count(value: &str) -> bool {
+        !value.is_empty()
+            && value.bytes().all(|byte| byte.is_ascii_digit())
+            && value.bytes().any(|byte| byte != b'0')
     }
 
     fn tags_value(value: &str) -> Result<(), String> {
@@ -1712,14 +1806,21 @@ mod golang {
         cwd: &Path,
         source_dir: &Path,
     ) -> Result<(), String> {
-        if module_dir(root, source_dir) != Some(cwd.to_path_buf()) {
+        let Some(module) = module_dir(root, source_dir) else {
+            return Err("the module of the file is not in the folder of the command".to_owned());
+        };
+        if module != cwd {
             return Err("the module of the file is not in the folder of the command".to_owned());
         }
         let relative = source_dir.strip_prefix(cwd).unwrap_or(Path::new(""));
-        if hidden_component(relative) {
-            return Err(
-                "a folder of the package starts with _ or ., so ./... leaves it out".to_owned(),
-            );
+        if left_out_by_glob(relative) {
+            return Err("a folder of the package is left out by ./...".to_owned());
+        }
+        if go_mod_has_ignore(&module) {
+            return Err("the module file has an ignore directive".to_owned());
+        }
+        if !relative.to_str().is_some_and(python::safe_argument) {
+            return Err("the package path is not safe in a command".to_owned());
         }
         parsed.words[index] = package_arg(relative);
         Ok(())
@@ -1733,11 +1834,41 @@ mod golang {
             .map(Path::to_path_buf)
     }
 
-    fn hidden_component(relative: &Path) -> bool {
+    fn left_out_by_glob(relative: &Path) -> bool {
         relative.components().any(|part| {
             let name = part.as_os_str().to_string_lossy();
-            name.starts_with('_') || name.starts_with('.')
+            name.starts_with('_') || name.starts_with('.') || name == "testdata" || name == "vendor"
         })
+    }
+
+    /// Whether go.mod holds an `ignore` directive. A module that cannot be read counts as
+    /// having one, because the rule cannot then be sure that ./... runs the package.
+    fn go_mod_has_ignore(module: &Path) -> bool {
+        let Ok(text) = fs::read_to_string(module.join("go.mod")) else {
+            return true;
+        };
+        go_mod_text_has_ignore(&text)
+    }
+
+    fn go_mod_text_has_ignore(text: &str) -> bool {
+        let mut depth = 0i32;
+        for line in text.lines() {
+            let line = line.split("//").next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            if depth == 0
+                && (line == "ignore"
+                    || line.starts_with("ignore ")
+                    || line.starts_with("ignore\t")
+                    || line.starts_with("ignore("))
+            {
+                return true;
+            }
+            depth += line.matches('(').count() as i32;
+            depth -= line.matches(')').count() as i32;
+        }
+        false
     }
 
     fn package_arg(relative: &Path) -> String {
@@ -3994,6 +4125,28 @@ mod tests {
             found.command,
             Command::Shell("go test -count=1 ./pkg -run '^(TestA|TestB)$'".to_owned())
         );
+        let flat = tempdir().expect("tempdir");
+        fs::write(flat.path().join("go.mod"), "module example.com/demo\n").expect("write");
+        fs::write(flat.path().join("foo.go"), GO_SOURCE).expect("write");
+        fs::write(flat.path().join("foo_test.go"), GO_TEST_ONE).expect("write");
+        let flat_source = flat.path().join("foo.go");
+        for (command, wanted) in [
+            (
+                argv(&["go", "test", "-count=1", "."]),
+                argv(&["go", "test", "-count=1", ".", "-run", "^(TestLt)$"]),
+            ),
+            (
+                argv(&["go", "test", "-count=1"]),
+                argv(&["go", "test", "-count=1", "-run", "^(TestLt)$"]),
+            ),
+        ] {
+            let found = match go_narrow_at(flat.path(), flat.path(), &flat_source, &command) {
+                Narrowed::Guess(found) => found,
+                other => panic!("{command:?}: expected a guess, got {other:?}"),
+            };
+            assert_eq!(found.command, wanted, "{command:?}");
+            assert_eq!(found.test_path, PathBuf::from("foo_test.go"));
+        }
     }
 
     // R85, R86: a ./... target becomes the package of the file, keeps the allowed flags, and
@@ -4118,6 +4271,19 @@ mod tests {
                 "{command:?}"
             );
         }
+        for command in [
+            argv(&["go", "test", "--run", "TestLt", "./pkg"]),
+            argv(&["go", "test", "--run=TestLt", "./pkg"]),
+            argv(&["go", "test", "-test.run=TestLt", "./pkg"]),
+            argv(&["go", "test", "-test.skip", "TestLt", "./pkg"]),
+            argv(&["go", "test", "--skip=TestLt", "./pkg"]),
+        ] {
+            let result = go_narrow_at(root.path(), root.path(), &source, &command);
+            assert!(
+                matches!(result, Narrowed::Refused(_)),
+                "{command:?}: {result:?}"
+            );
+        }
     }
 
     // R87: GOFLAGS with -run or -skip refuses a guess, and other environment values stay.
@@ -4138,6 +4304,71 @@ mod tests {
                 "{command:?}"
             );
         }
+        for value in [
+            "--run=TestLt",
+            "--skip=TestLt",
+            "-test.run=TestLt",
+            "-test.skip=TestLt",
+        ] {
+            let command = Command::Argv(vec![
+                format!("GOFLAGS={value}"),
+                "go".to_owned(),
+                "test".to_owned(),
+                "./pkg".to_owned(),
+            ]);
+            assert_eq!(
+                go_narrow_at(root.path(), root.path(), &source, &command),
+                Narrowed::Refused("GOFLAGS has -run or -skip".to_owned()),
+                "{value:?}"
+            );
+        }
+        for value in ["'-run=TestLt'", "\"-run=TestLt\"", "-count=0", "-short"] {
+            let command = Command::Argv(vec![
+                format!("GOFLAGS={value}"),
+                "go".to_owned(),
+                "test".to_owned(),
+                "./pkg".to_owned(),
+            ]);
+            let result = go_narrow_at(root.path(), root.path(), &source, &command);
+            assert!(
+                matches!(result, Narrowed::Refused(_)),
+                "{value:?}: {result:?}"
+            );
+        }
+        let config = tempdir().expect("tempdir");
+        let goenv = config.path().join("env");
+        let command_for = |env_path: &Path| {
+            Command::Argv(vec![
+                format!("GOENV={}", env_path.display()),
+                "go".to_owned(),
+                "test".to_owned(),
+                "./pkg".to_owned(),
+            ])
+        };
+        fs::write(&goenv, "GOFLAGS=-run=TestLt\n").expect("write");
+        let command = command_for(&goenv);
+        assert_eq!(
+            go_narrow_at(root.path(), root.path(), &source, &command),
+            Narrowed::Refused("GOFLAGS has -run or -skip".to_owned())
+        );
+        fs::write(&goenv, "GOFLAGS='-run=TestLt'\n").expect("write");
+        let result = go_narrow_at(root.path(), root.path(), &source, &command_for(&goenv));
+        assert!(matches!(result, Narrowed::Refused(_)), "{result:?}");
+        fs::write(&goenv, "GOFLAGS=-race\n").expect("write");
+        let command = command_for(&goenv);
+        let found = match go_narrow_at(root.path(), root.path(), &source, &command) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        let Command::Argv(mut wanted) = command.clone() else {
+            unreachable!()
+        };
+        wanted.extend([
+            "-run".to_owned(),
+            "^(TestLt)$".to_owned(),
+            "-count=1".to_owned(),
+        ]);
+        assert_eq!(found.command, Command::Argv(wanted));
         let found = match go_narrow_at(
             root.path(),
             root.path(),
@@ -4180,16 +4411,30 @@ mod tests {
                 "-count=1"
             ])
         );
-        for (value, wanted) in [
+        for (value, refused) in [
             ("", false),
             ("-race", false),
-            ("-tags integration", false),
+            ("-failfast", false),
+            ("-tags=integration", false),
+            ("-count=2", false),
+            ("-count=0", true),
+            ("-tags integration", true),
             ("-run", true),
             ("-run=TestLt", true),
+            ("--run=TestLt", true),
+            ("-test.run=TestLt", true),
+            ("'-run=TestLt'", true),
             ("-skip", true),
             ("-skip=TestLt", true),
+            ("--skip=TestLt", true),
+            ("-test.skip=TestLt", true),
+            ("-short", true),
         ] {
-            assert_eq!(golang::goflags_has_run_or_skip(value), wanted, "{value:?}");
+            assert_eq!(
+                golang::goflags_refusal_reason(value).is_some(),
+                refused,
+                "{value:?}"
+            );
         }
     }
 
@@ -4199,23 +4444,31 @@ mod tests {
     fn mu_47_go_underscore_folder() {
         let root = tempdir().expect("tempdir");
         fs::write(root.path().join("go.mod"), "module example.com/demo\n").expect("write");
-        for folder in ["_hidden", ".hidden", "normal"] {
+        for folder in ["_hidden", ".hidden", "testdata", "vendor", "normal"] {
             let folder_path = root.path().join("pkg").join(folder);
             fs::create_dir_all(&folder_path).expect("mkdir");
             fs::write(folder_path.join("foo.go"), GO_SOURCE).expect("write");
             fs::write(folder_path.join("foo_test.go"), GO_TEST_ONE).expect("write");
         }
-        let hidden = root.path().join("pkg/_hidden/foo.go");
-        let glob = go_narrow_at(root.path(), root.path(), &hidden, &command_glob());
-        assert_eq!(
-            glob,
-            Narrowed::Refused(
-                "a folder of the package starts with _ or ., so ./... leaves it out".to_owned()
-            )
-        );
-        let dot = root.path().join("pkg/.hidden/foo.go");
-        let result = go_narrow_at(root.path(), root.path(), &dot, &command_glob());
-        assert!(matches!(result, Narrowed::Refused(_)), "{result:?}");
+        for folder in ["_hidden", ".hidden", "testdata", "vendor"] {
+            let file = root.path().join("pkg").join(folder).join("foo.go");
+            assert_eq!(
+                go_narrow_at(root.path(), root.path(), &file, &command_glob()),
+                Narrowed::Refused("a folder of the package is left out by ./...".to_owned()),
+                "{folder:?}"
+            );
+            let target = format!("./pkg/{folder}");
+            let direct = go_narrow_at(
+                root.path(),
+                root.path(),
+                &file,
+                &argv(&["go", "test", "-count=1", target.as_str()]),
+            );
+            assert!(
+                matches!(direct, Narrowed::Guess(_)),
+                "{folder:?}: {direct:?}"
+            );
+        }
         let normal = root.path().join("pkg/normal/foo.go");
         let found = match go_narrow_at(root.path(), root.path(), &normal, &command_glob()) {
             Narrowed::Guess(found) => found,
@@ -4225,13 +4478,35 @@ mod tests {
             found.command,
             Command::Shell("go test ./pkg/normal -run '^(TestLt)$' -count=1".to_owned())
         );
-        let direct = go_narrow_at(
-            root.path(),
-            root.path(),
-            &hidden,
-            &argv(&["go", "test", "-count=1", "./pkg/_hidden"]),
-        );
-        assert!(matches!(direct, Narrowed::Guess(_)), "{direct:?}");
+        let ignored = tempdir().expect("tempdir");
+        fs::write(
+            ignored.path().join("go.mod"),
+            "module example.com/demo\n\ngo 1.21\n\nignore ./pkg/secret\n",
+        )
+        .expect("write");
+        for folder in ["secret", "normal"] {
+            let folder_path = ignored.path().join("pkg").join(folder);
+            fs::create_dir_all(&folder_path).expect("mkdir");
+            fs::write(folder_path.join("foo.go"), GO_SOURCE).expect("write");
+            fs::write(folder_path.join("foo_test.go"), GO_TEST_ONE).expect("write");
+            let file = folder_path.join("foo.go");
+            assert_eq!(
+                go_narrow_at(ignored.path(), ignored.path(), &file, &command_glob()),
+                Narrowed::Refused("the module file has an ignore directive".to_owned()),
+                "{folder:?}"
+            );
+            let target = format!("./pkg/{folder}");
+            let direct = go_narrow_at(
+                ignored.path(),
+                ignored.path(),
+                &file,
+                &argv(&["go", "test", "-count=1", target.as_str()]),
+            );
+            assert!(
+                matches!(direct, Narrowed::Guess(_)),
+                "{folder:?}: {direct:?}"
+            );
+        }
     }
 
     fn command_glob() -> Command {
@@ -4256,6 +4531,9 @@ mod tests {
             argv(&["go", "test", "-count=", "./pkg"]),
             argv(&["go", "test", "-count", "x", "./pkg"]),
             argv(&["go", "test", "-count", "-1", "./pkg"]),
+            argv(&["go", "test", "-count=0", "./pkg"]),
+            argv(&["go", "test", "-count", "0", "./pkg"]),
+            argv(&["go", "test", "-count=00", "./pkg"]),
             argv(&["go", "test", "-countx"]),
             argv(&["go", "test", "-tags", "./pkg"]),
             argv(&["go", "test", "-tags=", "./pkg"]),
@@ -4272,6 +4550,46 @@ mod tests {
             assert!(
                 matches!(result, Narrowed::Refused(_)),
                 "{command:?}: {result:?}"
+            );
+        }
+        for name in ["TestLt'q", "TestLt;id", "TestLt x"] {
+            let text =
+                format!("package pkg\n\nimport \"testing\"\n\nfunc {name}(t *testing.T) {{}}\n");
+            fs::write(root.path().join("pkg/foo_test.go"), text).expect("write");
+            let result = go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &argv(&["go", "test", "-count=1", "./pkg"]),
+            );
+            assert_eq!(
+                result,
+                Narrowed::Refused("the test name is not safe in a command".to_owned()),
+                "{name:?}"
+            );
+        }
+        fs::write(root.path().join("pkg/foo_test.go"), GO_TEST_ONE).expect("write");
+        for folder in ["a;id", "a b"] {
+            let unsafe_root = tempdir().expect("tempdir");
+            fs::write(
+                unsafe_root.path().join("go.mod"),
+                "module example.com/demo\n",
+            )
+            .expect("write");
+            let folder_path = unsafe_root.path().join("pkg").join(folder);
+            fs::create_dir_all(&folder_path).expect("mkdir");
+            fs::write(folder_path.join("foo.go"), GO_SOURCE).expect("write");
+            fs::write(folder_path.join("foo_test.go"), GO_TEST_ONE).expect("write");
+            let file = folder_path.join("foo.go");
+            assert_eq!(
+                go_narrow_at(
+                    unsafe_root.path(),
+                    unsafe_root.path(),
+                    &file,
+                    &command_glob()
+                ),
+                Narrowed::Refused("the package path is not safe in a command".to_owned()),
+                "{folder:?}"
             );
         }
         let root_project = tempdir().expect("tempdir");
