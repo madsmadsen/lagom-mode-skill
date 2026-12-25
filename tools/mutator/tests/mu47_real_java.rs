@@ -16,6 +16,7 @@ const DROPPED: &str =
 const FOO: &str = "src/main/java/com/example/Foo.java";
 const POM_VERSION: &str = "        <version>3.2.5</version>\n";
 const EXCLUDE_CONFIG: &str = "        <configuration>\n          <excludes>\n            <exclude>**/FooTest.java</exclude>\n          </excludes>\n        </configuration>\n";
+const OTHER_EXCLUDE_CONFIG: &str = "        <configuration>\n          <excludes>\n            <exclude>**/org/other/FooTest.java</exclude>\n          </excludes>\n        </configuration>\n";
 const TWO_METHOD_TEST: &str = r#"package com.example;
 
 import static org.junit.Assert.assertFalse;
@@ -210,8 +211,9 @@ fn mu_47_real_java_left_out_test() {
     );
 }
 
-// MU-47 real Maven: two test classes have the same name in two packages. The full command runs
-// both, and the guess with the package path runs only com.example.FooTest.
+// MU-47 real Maven: two test classes have the same name in two packages. The full command leaves
+// out org.other.FooTest through the pom, and the guess with the package path does not run it
+// either, so eq survives.
 #[test]
 #[ignore]
 fn mu_47_real_java_same_class_name_in_two_packages() {
@@ -219,15 +221,22 @@ fn mu_47_real_java_same_class_name_in_two_packages() {
     let other = dir.path().join("src/test/java/org/other/FooTest.java");
     fs::create_dir_all(other.parent().expect("parent")).expect("create package");
     fs::write(other, OTHER_PACKAGE_TEST).expect("write other package test");
+    fs::remove_file(dir.path().join("src/test/java/com/example/OtherTest.java"))
+        .expect("remove OtherTest");
+    let pom_path = dir.path().join("pom.xml");
+    let clean_pom = fs::read_to_string(&pom_path).expect("pom");
+    let excluded = clean_pom.replace(POM_VERSION, &format!("{POM_VERSION}{OTHER_EXCLUDE_CONFIG}"));
+    assert_ne!(excluded, clean_pom, "pom has no surefire version");
+    fs::write(&pom_path, excluded).expect("write pom");
     let out = mutate(dir.path());
     assert_eq!(
-        out.code, 0,
+        out.code, 3,
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
     for wanted in [
         "KILLED    src/main/java/com/example/Foo.java:5 < -> <=",
-        "KILLED    src/main/java/com/example/Foo.java:9 == -> !=",
+        "SURVIVED  src/main/java/com/example/Foo.java:9 == -> !=",
     ] {
         assert!(
             has_line(&out.stdout, wanted),

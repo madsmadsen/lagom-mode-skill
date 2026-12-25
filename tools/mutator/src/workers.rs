@@ -1759,59 +1759,207 @@ struct TestCase {
     method: String,
 }
 
-static TESTCASE_SELF: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?s)<testcase\b(?P<attrs>[^>]*)/>"#).expect("testcase pattern is valid")
-});
+/// One XML start or end tag with its attribute pairs.
+struct Tag<'a> {
+    name: &'a str,
+    closing: bool,
+    self_closed: bool,
+    attrs: Vec<(&'a str, &'a str)>,
+    end: usize,
+}
 
-static TESTCASE_PAIRED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?s)<testcase\b(?P<attrs>[^>]*)>(?P<content>.*?)</testcase>"#)
-        .expect("testcase pattern is valid")
-});
-
-static CLASSNAME_ATTR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?:\s|^)classname="([^"]*)""#).expect("classname pattern is valid")
-});
-
-static NAME_ATTR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?:\s|^)name="([^"]*)""#).expect("name pattern is valid"));
+impl<'a> Tag<'a> {
+    /// The value of the attribute `wanted`, if the tag has it.
+    fn attr(&self, wanted: &str) -> Option<&'a str> {
+        self.attrs
+            .iter()
+            .find(|(name, _)| *name == wanted)
+            .map(|(_, value)| *value)
+    }
+}
 
 /// The non-skipped test cases of a Surefire report XML text.
 fn report_cases(text: &str) -> Result<BTreeSet<TestCase>, String> {
     let mut cases = BTreeSet::new();
-    collect_cases(&TESTCASE_SELF, text, &mut cases)?;
-    collect_cases(&TESTCASE_PAIRED, text, &mut cases)?;
+    let mut pos = 0;
+    while let Some(tag) = next_tag(text, pos) {
+        pos = tag.end;
+        if tag.closing || tag.name != "testcase" {
+            continue;
+        }
+        let (skipped, end) = testcase_span(text, &tag);
+        pos = end;
+        if !skipped {
+            cases.insert(test_case(&tag)?);
+        }
+    }
     Ok(cases)
 }
 
-/// Adds the test cases of one testcase regex to `cases`.
-fn collect_cases(
-    pattern: &Regex,
-    text: &str,
-    cases: &mut BTreeSet<TestCase>,
-) -> Result<(), String> {
-    for capture in pattern.captures_iter(text) {
-        let attrs = capture.name("attrs").map_or("", |found| found.as_str());
-        let content = capture.name("content").map_or("", |found| found.as_str());
-        if attrs.contains("skipped=") || content.contains("<skipped") {
-            continue;
+/// Whether a test case is skipped, and the index after its closing tag.
+fn testcase_span(text: &str, tag: &Tag<'_>) -> (bool, usize) {
+    let skipped = tag.attr("skipped").is_some();
+    if tag.self_closed {
+        return (skipped, tag.end);
+    }
+    let (child_skipped, end) = content_span(text, tag.end);
+    (skipped || child_skipped, end)
+}
+
+/// Whether the content of a paired test case holds a skipped child, and the index after the
+/// closing test case tag.
+fn content_span(text: &str, start: usize) -> (bool, usize) {
+    let mut skipped = false;
+    let mut depth = 0usize;
+    let mut pos = start;
+    while let Some(inner) = next_tag(text, pos) {
+        pos = inner.end;
+        if inner.closing {
+            if depth == 0 {
+                break;
+            }
+            depth -= 1;
+        } else {
+            if depth == 0 && inner.name == "skipped" {
+                skipped = true;
+            }
+            if !inner.self_closed {
+                depth += 1;
+            }
         }
-        let class = CLASSNAME_ATTR
-            .captures(attrs)
-            .and_then(|found| found.get(1))
-            .map(|found| found.as_str());
-        let method = NAME_ATTR
-            .captures(attrs)
-            .and_then(|found| found.get(1))
-            .map(|found| found.as_str());
-        let (Some(class), Some(method)) = (class, method) else {
-            return Err("a Surefire test case has no class or method name".to_owned());
-        };
-        cases.insert(TestCase {
-            class: class.to_owned(),
-            method: method.to_owned(),
+    }
+    (skipped, pos)
+}
+
+/// The class and method of a test case tag.
+fn test_case(tag: &Tag<'_>) -> Result<TestCase, String> {
+    let (Some(class), Some(method)) = (tag.attr("classname"), tag.attr("name")) else {
+        return Err("a Surefire test case has no class or method name".to_owned());
+    };
+    Ok(TestCase {
+        class: class.to_owned(),
+        method: method.to_owned(),
+    })
+}
+
+/// The next tag in `text` at or after `from`, skipping comments, CDATA and declarations.
+fn next_tag(text: &str, from: usize) -> Option<Tag<'_>> {
+    let mut start = from + text[from..].find('<')?;
+    while let Some(end) = special_end(text, start) {
+        start = end + text[end..].find('<')?;
+    }
+    parse_tag(text, start)
+}
+
+/// The index after a comment, CDATA or declaration that starts at `text[start]`, or `None`
+/// for an element tag.
+fn special_end(text: &str, start: usize) -> Option<usize> {
+    let rest = &text[start..];
+    if let Some(after) = rest.strip_prefix("<!--") {
+        return after.find("-->").map(|end| start + 4 + end + 3);
+    }
+    if let Some(after) = rest.strip_prefix("<![CDATA[") {
+        return after.find("]]>").map(|end| start + 9 + end + 3);
+    }
+    if rest.starts_with("<?") || rest.starts_with("<!") {
+        return rest[2..].find('>').map(|end| start + 2 + end + 1);
+    }
+    None
+}
+
+/// Parses the tag that starts at `text[start]` (a `<`), with its attribute pairs.
+fn parse_tag(text: &str, start: usize) -> Option<Tag<'_>> {
+    let mut pos = start + 1;
+    let closing = text.as_bytes().get(pos) == Some(&b'/');
+    if closing {
+        pos += 1;
+    }
+    let name_start = pos;
+    while let Some(byte) = text.as_bytes().get(pos) {
+        if byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/') {
+            break;
+        }
+        pos += 1;
+    }
+    let name = &text[name_start..pos];
+    if name.is_empty() {
+        return None;
+    }
+    if closing {
+        let end = pos + text[pos..].find('>')? + 1;
+        return Some(Tag {
+            name,
+            closing,
+            self_closed: false,
+            attrs: Vec::new(),
+            end,
         });
     }
-    Ok(())
+    let (attrs, self_closed, end) = parse_attrs(text, pos)?;
+    Some(Tag {
+        name,
+        closing,
+        self_closed,
+        attrs,
+        end,
+    })
+}
+
+/// Reads the attributes of a start tag from `pos` up to its closing `>`.
+fn parse_attrs<'a>(
+    text: &'a str,
+    mut pos: usize,
+) -> Option<(Vec<(&'a str, &'a str)>, bool, usize)> {
+    let mut attrs = Vec::new();
+    loop {
+        pos = skip_ws(text, pos);
+        if text.as_bytes().get(pos) == Some(&b'>') {
+            return Some((attrs, false, pos + 1));
+        }
+        if text.as_bytes().get(pos..pos + 2) == Some(b"/>") {
+            return Some((attrs, true, pos + 2));
+        }
+        let (name, value, next) = parse_attr(text, pos)?;
+        attrs.push((name, value));
+        pos = next;
+    }
+}
+
+/// Reads one `name="value"` attribute of a start tag and the index after it.
+fn parse_attr<'a>(text: &'a str, mut pos: usize) -> Option<(&'a str, &'a str, usize)> {
+    let name_start = pos;
+    while text
+        .as_bytes()
+        .get(pos)
+        .is_some_and(|byte| !byte.is_ascii_whitespace() && !matches!(byte, b'=' | b'>' | b'/'))
+    {
+        pos += 1;
+    }
+    let name = &text[name_start..pos];
+    pos = skip_ws(text, pos);
+    if name.is_empty() || text.as_bytes().get(pos) != Some(&b'=') {
+        return None;
+    }
+    pos = skip_ws(text, pos + 1);
+    let quote = *text.as_bytes().get(pos)?;
+    if quote != b'"' && quote != b'\'' {
+        return None;
+    }
+    let value_start = pos + 1;
+    let value_end = value_start + text[value_start..].find(quote as char)?;
+    Some((name, &text[value_start..value_end], value_end + 1))
+}
+
+/// The index of the first byte at or after `pos` that is not XML whitespace.
+fn skip_ws(text: &str, mut pos: usize) -> usize {
+    while text
+        .as_bytes()
+        .get(pos)
+        .is_some_and(u8::is_ascii_whitespace)
+    {
+        pos += 1;
+    }
+    pos
 }
 
 /// The report folder below `cwd`, only when every folder on the way is a real folder.
@@ -3895,14 +4043,23 @@ mod tests {
     }
 
     // MU-47 R93, R94: Surefire report XML gives test cases by class and method name, including
-    // nested classes, and a skipped test case does not count.
+    // nested classes, and a skipped test case does not count. A passing entry with output is
+    // not joined with a self-closed entry before it (F69), and output or a name that looks like
+    // a skipped tag does not mark a test case as skipped (F76).
     #[test]
     fn mu_47_java_surefire_report_cases() {
-        let text = r#"<testsuite name="com.example.FooTest">
+        let text = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE testsuite>
+<!-- comment -->
+<testsuite name="com.example.FooTest">
   <testcase name="lt" classname="com.example.FooTest" time="0.0"/>
-  <testcase classname="com.example.FooTest$Inner" name="nested"/>
+  <testcase name="prints" classname="com.example.FooTest" time="0.1"><system-out><![CDATA[<skipped message="fake"/>]]></system-out></testcase>
+  <testcase name="prints2" classname="com.example.FooTest" time="0.1"><system-out><skipped message="fake"/>out</system-out></testcase>
+  <testcase name="skipped='x'" classname="com.example.FooTest"><system-out>ok</system-out></testcase>
+  <testcase classname="com.example.FooTest$Inner" name='nested'/>
   <testcase name="skip" classname="com.example.FooTest"><skipped message="x"/></testcase>
   <testcase name="skip2" classname="com.example.FooTest" skipped="true"/>
+  <testcase name="skip3" classname="com.example.FooTest" skipped="true"></testcase>
   <testcase name="other" classname="com.example.OtherTest"/>
 </testsuite>"#;
         let cases = report_cases(text).expect("report cases");
@@ -3910,6 +4067,9 @@ mod tests {
             cases,
             BTreeSet::from([
                 java_case("com.example.FooTest", "lt"),
+                java_case("com.example.FooTest", "prints"),
+                java_case("com.example.FooTest", "prints2"),
+                java_case("com.example.FooTest", "skipped='x'"),
                 java_case("com.example.FooTest$Inner", "nested"),
                 java_case("com.example.OtherTest", "other"),
             ])
@@ -3919,9 +4079,31 @@ mod tests {
             BTreeSet::new()
         );
         assert_eq!(
+            report_cases("<testcase name=\"a\" classname=\"b\">open").expect("unclosed"),
+            BTreeSet::from([java_case("b", "a")])
+        );
+        assert_eq!(
             report_cases("<testcase name=\"lt\"/>").expect_err("missing classname"),
             "a Surefire test case has no class or method name"
         );
+        for malformed in [
+            "<testcase",
+            "<>",
+            "<testcase =\"x\" name=\"a\" classname=\"b\"/>",
+            "<testcase name classname=\"b\"/>",
+            "<testcase name=a classname=\"b\"/>",
+            "<testcase name=\"a classname=\"b\"/>",
+            "<!-- open",
+            "<!-- x -->",
+            "<![CDATA[ open",
+            "<?xml",
+        ] {
+            assert_eq!(
+                report_cases(malformed).expect(malformed),
+                BTreeSet::new(),
+                "{malformed}"
+            );
+        }
     }
 
     // MU-47 R93, R95: the report folder must be a real folder, and only the reports of the class

@@ -183,6 +183,16 @@ fn absolute(path: &Path) -> PathBuf {
 /// Files below `cwd` that `accept` takes, in sorted order. The walk does not enter skipped
 /// folders or links.
 fn matching_files(cwd: &Path, accept: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+    matching_files_with(cwd, |path| rust::dir_to_visit(path).is_some(), accept)
+}
+
+/// Files below `cwd` that `accept` takes, in sorted order. The walk enters a folder only when
+/// `enter` says so, and never follows links.
+fn matching_files_with(
+    cwd: &Path,
+    enter: impl Fn(&Path) -> bool,
+    accept: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![cwd.to_path_buf()];
     while let Some(current) = pending.pop() {
@@ -195,7 +205,9 @@ fn matching_files(cwd: &Path, accept: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
                 continue;
             };
             if kind.is_dir() {
-                pending.extend(rust::dir_to_visit(&path));
+                if enter(&path) {
+                    pending.push(path);
+                }
             } else if kind.is_file() && accept(&path) {
                 found.push(path);
             }
@@ -560,7 +572,7 @@ mod rust {
     }
 
     /// True for a folder that holds a Python virtual environment or a conda environment.
-    fn virtual_env(path: &Path) -> bool {
+    pub(super) fn virtual_env(path: &Path) -> bool {
         path.join("pyvenv.cfg").is_file() || path.join("conda-meta/history").is_file()
     }
 
@@ -1939,7 +1951,8 @@ mod java {
         class_path: String,
         class_name: String,
         reports: PathBuf,
-        suffix: PathBuf,
+        package: PathBuf,
+        file: String,
     }
 
     pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
@@ -1959,7 +1972,12 @@ mod java {
         let Some(found) = find_test(source, cwd) else {
             return Ok(None);
         };
-        if let Some(reason) = other_module(cwd, &found.test, &found.details.suffix) {
+        if let Some(reason) = other_module(
+            cwd,
+            &found.test,
+            &found.details.package,
+            &found.details.file,
+        ) {
             return Err(reason);
         }
         let words = parse_command(command)?;
@@ -2014,7 +2032,8 @@ mod java {
             class_path,
             class_name,
             reports: module.join("target/surefire-reports"),
-            suffix: Path::new("src/test/java").join(&package).join(&file),
+            package,
+            file: file.to_owned(),
         })
     }
 
@@ -2052,16 +2071,36 @@ mod java {
         Some((module, package, file.to_str()?.to_owned()))
     }
 
-    /// Why another module below `cwd` holds a test class with the same package and name.
-    fn other_module(cwd: &Path, test: &Path, suffix: &Path) -> Option<String> {
-        let others = matching_files(cwd, |path| path.ends_with(suffix));
-        others
-            .iter()
-            .any(|path| path != test)
-            .then(|| {
-                "another module below the command folder holds a test class with the same package and name"
-                    .to_owned()
-            })
+    /// Why another test class below `cwd` matches the `-Dtest` path. Surefire puts `**/` in
+    /// front of the class path, so a class whose package path ends in the package of the
+    /// matching test also runs, and for the default package every class with that name runs.
+    fn other_module(cwd: &Path, test: &Path, package: &Path, file: &str) -> Option<String> {
+        let others = matching_files_with(cwd, java_enter_dir, |path| {
+            let relative = path.strip_prefix(cwd).unwrap_or(path);
+            java_test_matches(relative, package, file)
+        });
+        others.iter().any(|path| path != test).then(|| {
+            "another module below the command folder holds a test class with the same package and name"
+                .to_owned()
+        })
+    }
+
+    /// True when the search enters a folder below the command folder. A folder named like
+    /// build output can be a Maven module or part of a Java package, so it is entered.
+    fn java_enter_dir(path: &Path) -> bool {
+        let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+            return false;
+        };
+        !name.starts_with('.') && name != "node_modules" && !rust::virtual_env(path)
+    }
+
+    /// True for a relative `<prefix>/src/test/java/<folder>/<file>` file whose folder ends in
+    /// `package`.
+    fn java_test_matches(relative: &Path, package: &Path, file: &str) -> bool {
+        let Some((_, folder, name)) = split_at_marker(relative, &["src", "test", "java"]) else {
+            return false;
+        };
+        name == file && (package.as_os_str().is_empty() || folder.ends_with(package))
     }
 
     /// Parses the `mvn test` command against the Java table of MU-47.

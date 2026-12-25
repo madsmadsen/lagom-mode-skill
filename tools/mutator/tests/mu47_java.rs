@@ -417,6 +417,100 @@ fn mu_47_java_same_class_in_another_module() {
         java_narrow(root.path(), root.path(), source, &mvn(&["mvn", "test"])),
         Narrowed::NoMatch
     );
+    let same_class =
+        "another module below the command folder holds a test class with the same package and name";
+    let tree = java_tree(&[
+        ("mod-a/src/main/java/com/example/Foo.java", SOURCE),
+        ("mod-a/src/test/java/com/example/FooTest.java", TEST),
+    ]);
+    let nested = |path: &str| format!("{path}/src/test/java/com/example/FooTest.java");
+    for path in [
+        nested("mod-b/.hidden"),
+        nested("mod-b/node_modules"),
+        nested("mod-b/venv"),
+    ] {
+        write(tree.path(), &path, TEST);
+    }
+    write(tree.path(), "mod-b/venv/pyvenv.cfg", "home = /usr/bin\n");
+    assert!(matches!(
+        java_narrow(tree.path(), tree.path(), source, &mvn(&["mvn", "test"])),
+        Narrowed::Guess(_)
+    ));
+    write(
+        tree.path(),
+        "mod-b/src/test/java/org/com/example/FooTest.java",
+        TEST,
+    );
+    assert_eq!(
+        java_narrow(tree.path(), tree.path(), source, &mvn(&["mvn", "test"])),
+        Narrowed::Refused(same_class.to_owned())
+    );
+    let tree = java_tree(&[
+        ("mod-a/src/main/java/com/example/Foo.java", SOURCE),
+        ("mod-a/src/test/java/com/example/FooTest.java", TEST),
+        ("build/src/test/java/com/example/FooTest.java", TEST),
+        ("out/src/test/java/com/example/FooTest.java", TEST),
+    ]);
+    assert_eq!(
+        java_narrow(tree.path(), tree.path(), source, &mvn(&["mvn", "test"])),
+        Narrowed::Refused(same_class.to_owned())
+    );
+    let tree = java_tree(&[
+        ("mod-a/src/main/java/com/example/build/Foo.java", SOURCE),
+        ("mod-a/src/test/java/com/example/build/FooTest.java", TEST),
+        ("mod-b/src/test/java/com/example/build/FooTest.java", TEST),
+    ]);
+    let source = "mod-a/src/main/java/com/example/build/Foo.java";
+    assert_eq!(
+        java_narrow(tree.path(), tree.path(), source, &mvn(&["mvn", "test"])),
+        Narrowed::Refused(same_class.to_owned())
+    );
+    let tree = java_tree(&[
+        ("src/main/java/Plain.java", "class Plain {}\n"),
+        ("src/test/java/PlainTest.java", "class PlainTest {}\n"),
+    ]);
+    assert!(matches!(
+        java_narrow(
+            tree.path(),
+            tree.path(),
+            "src/main/java/Plain.java",
+            &mvn(&["mvn", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+    write(
+        tree.path(),
+        "src/test/java/org/PlainTest.java",
+        "class PlainTest {}\n",
+    );
+    assert_eq!(
+        java_narrow(
+            tree.path(),
+            tree.path(),
+            "src/main/java/Plain.java",
+            &mvn(&["mvn", "test"])
+        ),
+        Narrowed::Refused(same_class.to_owned())
+    );
+    let tree = java_tree(&[
+        (FOO, SOURCE),
+        (FOO_TEST, TEST),
+        ("src/test/java/com/example/FooTestExtra.java", TEST),
+        ("src/test/java/org/other/FooTest.java", TEST),
+    ]);
+    assert!(matches!(
+        java_narrow(tree.path(), tree.path(), FOO, &mvn(&["mvn", "test"])),
+        Narrowed::Guess(_)
+    ));
+}
+
+fn java_tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("tempdir");
+    write(root.path(), "pom.xml", POM);
+    for (path, text) in files {
+        write(root.path(), path, text);
+    }
+    root
 }
 
 // R92: -Dtest in the command, MAVEN_ARGS, MAVEN_OPTS or .mvn/maven.config makes no guess.
