@@ -2212,6 +2212,7 @@ mod java {
 mod csharp {
     use super::*;
     use regex::Regex;
+    use std::collections::HashSet;
     use std::sync::LazyLock;
 
     /// The suffixes of the matching test file name.
@@ -2228,13 +2229,20 @@ mod csharp {
         "RunSettingsFilePath",
         "RunSettingsFile",
     ];
-    /// The folders that the `.runsettings` walk does not enter.
+    /// The folders that the build output, the package tools and the test runner write, and
+    /// that the `.runsettings` and matching test walks do not enter.
     const SKIP_DIRS: [&str; 4] = ["bin", "obj", "node_modules", "TestResults"];
     /// The output folders that the build leaves out directly in a project folder.
     const OUTPUT_DIRS: [&str; 2] = ["bin", "obj"];
-    /// The `<Compile ...>` elements of a project file.
+    /// The `<Compile ...>` elements of a project file or shared build file.
     static COMPILE_TAG: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?is)<compile\b(?P<attributes>[^>]*)>").expect("compile tag regex")
+        Regex::new(r#"(?is)<compile\b(?P<attributes>(?:[^>"']|"[^"]*"|'[^']*')*)>"#)
+            .expect("compile tag regex")
+    });
+    /// The `<Import ...>` elements of a project file or shared build file.
+    static IMPORT_TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?is)<import\b(?P<attributes>(?:[^>"']|"[^"]*"|'[^']*')*)>"#)
+            .expect("import tag regex")
     });
     /// The attributes of an MSBuild element.
     static TAG_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
@@ -2287,7 +2295,7 @@ mod csharp {
             .file_stem()
             .and_then(OsStr::to_str)
             .unwrap_or_default();
-        let decls = solution_declarations(&projects, wanted);
+        let decls = solution_declarations(&projects, wanted)?;
         let (namespace, class) = test_namespace(&decls, &test_file, wanted)?;
         check_class(&decls, &flags, project_index, &namespace, &class, wanted)?;
         check_files(&solution, &projects, &test_projects)?;
@@ -2585,7 +2593,9 @@ mod csharp {
     fn walk_enter_dir(path: &Path) -> bool {
         path.file_name().is_some_and(|name| {
             let name = name.as_encoded_bytes();
-            !name.starts_with(b".") && !SKIP_DIRS.iter().any(|dir| name == dir.as_bytes())
+            !name.starts_with(b".")
+                && !SKIP_DIRS.iter().any(|dir| name == dir.as_bytes())
+                && !rust::virtual_env(path)
         })
     }
 
@@ -2621,33 +2631,111 @@ mod csharp {
     }
 
     /// The `.cs` files that a project compiles: the files below its folder and the files that
-    /// its `Compile Include` items add from other folders, in sorted order.
-    fn project_source_files(project: &Path) -> Vec<PathBuf> {
+    /// its `Compile Include` items and its shared build files add, in sorted order. It fails
+    /// when a pattern or an import cannot be resolved.
+    fn project_source_files(project: &Path) -> Result<Vec<PathBuf>, String> {
         let mut files = source_files(project);
-        files.extend(compile_includes(project));
+        files.extend(compile_includes(project)?);
         files.sort();
         files.dedup();
-        files
+        Ok(files)
     }
 
-    /// The existing `.cs` files that the `Compile Include` items of a project file add.
-    fn compile_includes(project: &Path) -> Vec<PathBuf> {
-        let Ok(bytes) = fs::read(project) else {
-            return Vec::new();
-        };
-        let text = decoded_text(&bytes);
+    /// The existing `.cs` files that the `Compile Include` items of a project and its shared
+    /// build files add.
+    fn compile_includes(project: &Path) -> Result<Vec<PathBuf>, String> {
         let folder = parent_dir(project);
+        let mut visited = HashSet::new();
         let mut files = Vec::new();
-        for tag in COMPILE_TAG.captures_iter(&text) {
-            let tag = tag.name("attributes").map_or("", |name| name.as_str());
-            for pattern in compile_patterns(tag) {
-                files.extend(expand_compile_pattern(folder, &pattern));
-            }
+        for file in project_build_files(project) {
+            collect_build_includes(&file, folder, &mut visited, &mut files)?;
         }
         files.retain(|path| path.extension().and_then(OsStr::to_str) == Some("cs"));
         files.sort();
         files.dedup();
+        Ok(files)
+    }
+
+    /// The project file, the `Directory.Build.props` and `Directory.Build.targets` files above
+    /// it, and the files they import, in evaluation order.
+    fn project_build_files(project: &Path) -> Vec<PathBuf> {
+        let folder = parent_dir(project);
+        let ancestors = || folder.ancestors();
+        let shared = |name: &str| {
+            let mut paths: Vec<PathBuf> = ancestors()
+                .map(|dir| dir.join(name))
+                .filter(|path| path.is_file())
+                .collect();
+            paths.reverse();
+            paths
+        };
+        let mut files = shared("Directory.Build.props");
+        files.push(project.to_path_buf());
+        files.extend(shared("Directory.Build.targets"));
         files
+    }
+
+    /// The `.cs` files that the `Compile Include` items of one build file add, and those of
+    /// every file that it imports.
+    fn collect_build_includes(
+        file: &Path,
+        folder: &Path,
+        visited: &mut HashSet<PathBuf>,
+        files: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        let key = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        if !visited.insert(key) {
+            return Ok(());
+        }
+        let Ok(bytes) = fs::read(file) else {
+            return Ok(());
+        };
+        let text = decoded_text(&bytes);
+        for tag in COMPILE_TAG.captures_iter(&text) {
+            let tag = tag.name("attributes").map_or("", |name| name.as_str());
+            for pattern in compile_patterns(tag) {
+                if unresolved_pattern(&pattern) {
+                    return Err(
+                        "a project file has a Compile Include value that cannot be resolved"
+                            .to_owned(),
+                    );
+                }
+                files.extend(expand_compile_pattern(folder, &pattern));
+            }
+        }
+        for import in import_paths(&text) {
+            if unresolved_pattern(&import) {
+                return Err("a project file has an Import value that cannot be resolved".to_owned());
+            }
+            let path = normalized_path(&parent_dir(file).join(import.replace('\\', "/")));
+            if path.is_file() {
+                collect_build_includes(&path, folder, visited, files)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The `Project` paths of the `Import` elements of one build file.
+    fn import_paths(text: &str) -> Vec<String> {
+        let mut paths = Vec::new();
+        for tag in IMPORT_TAG.captures_iter(text) {
+            let tag = tag.name("attributes").map_or("", |name| name.as_str());
+            for capture in TAG_ATTRIBUTE.captures_iter(tag) {
+                if !capture[1].eq_ignore_ascii_case("project") {
+                    continue;
+                }
+                if let Some(value) = capture.get(2).or_else(|| capture.get(3)) {
+                    paths.push(value.as_str().trim().to_owned());
+                }
+            }
+        }
+        paths
+    }
+
+    /// True for an MSBuild value that holds a property or item reference, or a `?` wildcard,
+    /// that this search cannot resolve.
+    fn unresolved_pattern(pattern: &str) -> bool {
+        pattern.contains("$(") || pattern.contains("@(") || pattern.contains('?')
     }
 
     /// The `Include` patterns of one MSBuild element, split on semicolons.
@@ -2668,9 +2756,6 @@ mod csharp {
 
     /// The files that one `Compile Include` pattern names, relative to the project folder.
     fn expand_compile_pattern(folder: &Path, pattern: &str) -> Vec<PathBuf> {
-        if pattern.contains("$(") {
-            return Vec::new();
-        }
         let joined = folder.join(pattern.replace('\\', "/"));
         let path = normalized_path(&joined);
         if !has_wildcard(&path) {
@@ -2721,6 +2806,7 @@ mod csharp {
     }
 
     /// Collects the files below `dir` that match `pattern`, one part per path segment.
+    /// It does not follow folder links, so a link cycle cannot repeat the search.
     fn collect_glob(dir: &Path, pattern: &[&str], found: &mut Vec<PathBuf>) {
         let Some((first, rest)) = pattern.split_first() else {
             if dir.is_file() {
@@ -2729,9 +2815,13 @@ mod csharp {
             return;
         };
         if *first == "**" {
-            collect_glob(dir, rest, found);
-            for child in subdirectories(dir) {
-                collect_glob(&child, pattern, found);
+            if rest.is_empty() {
+                collect_files(dir, found);
+            } else {
+                collect_glob(dir, rest, found);
+                for child in subdirectories(dir) {
+                    collect_glob(&child, pattern, found);
+                }
             }
             return;
         }
@@ -2744,22 +2834,50 @@ mod csharp {
                 if !segment_matches(first, &name.to_string_lossy()) {
                     continue;
                 }
-                collect_glob(&entry.path(), rest, found);
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let path = entry.path();
+                if rest.is_empty() {
+                    if kind.is_file() {
+                        found.push(path);
+                    }
+                } else if kind.is_dir() {
+                    collect_glob(&path, rest, found);
+                }
             }
             return;
         }
         collect_glob(&dir.join(first), rest, found);
     }
 
-    /// The folders directly in `dir`.
+    /// The files below `dir`, including those in its subfolders, without following links.
+    fn collect_files(dir: &Path, found: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                collect_files(&path, found);
+            } else if kind.is_file() {
+                found.push(path);
+            }
+        }
+    }
+
+    /// The folders directly in `dir`, without following links.
     fn subdirectories(dir: &Path) -> Vec<PathBuf> {
         let Ok(entries) = fs::read_dir(dir) else {
             return Vec::new();
         };
         entries
             .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
             .collect()
     }
 
@@ -2786,20 +2904,20 @@ mod csharp {
 
     /// The top level class declarations in every project of the solution, from each file that
     /// holds the word `wanted`.
-    fn solution_declarations(projects: &[PathBuf], wanted: &str) -> Vec<Decl> {
+    fn solution_declarations(projects: &[PathBuf], wanted: &str) -> Result<Vec<Decl>, String> {
         let folders: Vec<PathBuf> = projects
             .iter()
             .map(|project| parent_dir(project).to_path_buf())
             .collect();
         let mut found = Vec::new();
         for (index, project) in projects.iter().enumerate() {
-            for file in project_source_files(project) {
+            for file in project_source_files(project)? {
                 if owns_file(&folders, index, &file) {
                     found.extend(class_declarations(index, &file, wanted));
                 }
             }
         }
-        found
+        Ok(found)
     }
 
     /// The declarations of the classes in one file, when the file holds the word `wanted`.

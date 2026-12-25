@@ -842,8 +842,9 @@ fn mu_47_csharp_mstest_sdk_project() {
     ));
 }
 
-// R97, R100: the walk skips hidden folders and the direct bin and obj folders of a project, and
-// it enters node_modules, TestResults and deeper bin and obj folders, as the build does (F100).
+// R42, R97, R100: the matching test and .runsettings walks skip hidden folders, virtual
+// environments, node_modules, TestResults and the output folders; the conflicting class search
+// skips hidden folders and only the direct bin and obj folders of a project (F100, F105).
 #[test]
 fn mu_47_csharp_skipped_folders() {
     let root = sample();
@@ -1428,4 +1429,162 @@ fn mu_47_csharp_compile_include() {
         ),
         Narrowed::Guess(_)
     ));
+}
+
+// R97, R100: a Compile Include value with a property reference, an item reference or a `?`
+// wildcard cannot be resolved, so it refuses the guess (F104).
+#[test]
+fn mu_47_csharp_compile_include_unresolved() {
+    for pattern in [
+        "..\\Shared\\$(SharedDir)\\Part.cs",
+        "..\\Shared\\@(SharedTests)",
+        "..\\Shared\\Foo?.cs",
+    ] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"{pattern}\" />\n  </ItemGroup>\n</Project>\n"
+            ),
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a project file has a Compile Include value that cannot be resolved",
+            "{pattern}"
+        );
+    }
+}
+
+// R97, R100: a Compile Include pattern that ends in `**` takes every file below that folder,
+// and a `>` inside an attribute value before Include does not hide the Include (F104).
+#[test]
+fn mu_47_csharp_compile_include_glob_and_condition() {
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"..\\Shared\\**\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Deep/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Condition=\"'$(N)' > '1'\" Include=\"..\\Extra\\Only.cs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Extra/Only.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
+}
+
+// R97, R100: a Directory.Build.props or an imported shared items file that adds C# files from
+// another folder is searched, and an import cycle stops (F108).
+#[test]
+fn mu_47_csharp_shared_build_compile_includes() {
+    for file in ["tests/Directory.Build.props", "tests/Directory.Build.targets"] {
+        let root = sample();
+        write(
+            root.path(),
+            file,
+            "<Project>\n  <ItemGroup>\n    <Compile Include=\"..\\Shared\\Part.cs\" />\n  </ItemGroup>\n</Project>\n",
+        );
+        write(
+            root.path(),
+            "tests/Shared/Part.cs",
+            "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a file that declares the test class holds Explicit",
+            "{file}"
+        );
+    }
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Condition=\"'1'=='1'\" Project='..\\Shared\\Shared.projitems' />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Shared.projitems",
+        "<Project>\n  <Import Project=\"Shared.projitems\" />\n  <ItemGroup>\n    <Compile Include=\"..\\Shared\\Part.cs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Project=\"..\\Shared\\Shared.projitems\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Shared.projitems",
+        "<Project>\n  <ItemGroup>\n    <Compile Include=\"$(MSBuildThisFileDirectory)Part.cs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a project file has a Compile Include value that cannot be resolved"
+    );
+}
+
+// R42: a Python virtual environment folder below a test project is not searched for the
+// matching test or a `.runsettings` file (F105).
+#[test]
+fn mu_47_csharp_virtualenv_folder() {
+    let root = sample();
+    write(root.path(), "tests/App.Tests/venv/pyvenv.cfg", "home = /usr/bin\n");
+    write(
+        root.path(),
+        "tests/App.Tests/venv/FooTest.cs",
+        "namespace App;\npublic class FooTest { }\n",
+    );
+    write(root.path(), "tests/App.Tests/venv/test.runsettings", "<RunSettings/>\n");
+    let found = matching(root.path(), &argv(&["dotnet", "test"]));
+    assert_eq!(found.test_path, PathBuf::from(TEST_PATH));
+}
+
+// R97, R100: a Compile Include recursive glob does not follow a folder link cycle (F109).
+#[test]
+fn mu_47_csharp_compile_include_link_cycle() {
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"..\\Shared\\**\\*.cs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    let loop_path = root.path().join("tests/Shared/loop");
+    std::os::unix::fs::symlink(root.path().join("tests/Shared"), &loop_path).expect("link dir");
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
 }
