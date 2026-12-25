@@ -1365,7 +1365,7 @@ mod typescript {
         }
     }
 
-    fn extra_problem(word: &str) -> String {
+    pub(super) fn extra_problem(word: &str) -> String {
         if word == "--" {
             "`--` is not allowed".to_owned()
         } else if word.starts_with('-') {
@@ -2411,7 +2411,7 @@ mod clojure {
         match runner {
             Runner::Speclj => speclj_flags(flags),
             Runner::Cognitect => match flags.first() {
-                Some(word) => Err(flag_refusal(word)),
+                Some(word) => Err(typescript::extra_problem(word)),
                 None => Ok(()),
             },
         }
@@ -2440,17 +2440,7 @@ mod clojure {
                 _ => Err("--tag must be followed by ~no-mutate".to_owned()),
             };
         }
-        Err(flag_refusal(word))
-    }
-
-    fn flag_refusal(word: &str) -> String {
-        if word == "--" {
-            "`--` is not allowed".to_owned()
-        } else if word.starts_with('-') {
-            format!("the flag {word} is not allowed")
-        } else {
-            format!("the test filter {word} is not allowed")
-        }
+        Err(typescript::extra_problem(word))
     }
 
     /// Why the `:main-opts` of the runner alias in `deps.edn` refuses a guess.
