@@ -26,6 +26,8 @@ pub enum TestCheck {
     Go,
     /// Maven: a Surefire report of the matching class has a test case that was not skipped.
     Maven,
+    /// dotnet: the summary has a total above 0.
+    Dotnet,
 }
 
 /// What mutator saw in the output of a checked run.
@@ -87,6 +89,7 @@ pub fn narrow(
         Language::TypeScript => typescript::narrow(root, cwd, source, command),
         Language::Go => golang::narrow(root, cwd, source, command),
         Language::Java => java::narrow(root, cwd, source, command),
+        Language::CSharp => csharp::narrow(root, cwd, source, command),
         _ => Narrowed::NoMatch,
     }
 }
@@ -111,6 +114,14 @@ fn command_words(command: &Command) -> Result<Vec<String>, String> {
     }
 }
 
+/// The number of `NAME=value` words before the runner of a command.
+fn leading_env(words: &[String]) -> usize {
+    words
+        .iter()
+        .take_while(|word| rust::env_name(word).is_some())
+        .count()
+}
+
 /// Reads the output of a checked guessed run.
 pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
     match check {
@@ -120,6 +131,7 @@ pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
         TestCheck::Summary => summary_tests(output),
         TestCheck::Go => go_ran(output),
         TestCheck::Maven => CheckResult::NoTest,
+        TestCheck::Dotnet => dotnet_ran(output),
     }
 }
 
@@ -2120,14 +2132,6 @@ mod java {
         Ok(words)
     }
 
-    /// The number of `NAME=value` words before the runner of a command.
-    fn leading_env(words: &[String]) -> usize {
-        words
-            .iter()
-            .take_while(|word| rust::env_name(word).is_some())
-            .count()
-    }
-
     /// Parses one word of the `mvn test` command.
     fn parse_word(word: &str, goal: &mut bool) -> Result<(), String> {
         if word == "test" {
@@ -2202,6 +2206,526 @@ mod java {
             }
         }
     }
+}
+
+/// The C# rules of MU-47.
+mod csharp {
+    use super::*;
+
+    /// The suffixes of the matching test file name.
+    const SUFFIXES: [&str; 2] = ["Test", "Tests"];
+    /// The flags of a `dotnet test` command besides the runner and the solution path.
+    const FLAGS: [&str; 3] = [
+        "--no-restore",
+        "-p:TreatWarningsAsErrors=false",
+        "-p:WarningsAsErrors=",
+    ];
+    /// The MSBuild properties that set a test filter or run settings.
+    const FILTER_PROPERTIES: [&str; 3] = [
+        "VSTestTestCaseFilter",
+        "RunSettingsFilePath",
+        "RunSettingsFile",
+    ];
+    /// The folders that the walk does not enter.
+    const SKIP_DIRS: [&str; 4] = ["bin", "obj", "node_modules", "TestResults"];
+
+    /// A parsed `dotnet test` command.
+    struct Parsed {
+        words: Vec<String>,
+        env: usize,
+    }
+
+    /// A declaration of the matching test class in one source file.
+    struct Decl {
+        project: usize,
+        file: PathBuf,
+        namespace: String,
+        has_base: bool,
+        explicit: bool,
+    }
+
+    pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
+        narrowed_result(guess(
+            &absolute(root),
+            &absolute(cwd),
+            &absolute(source),
+            command,
+        ))
+    }
+
+    fn guess(
+        root: &Path,
+        cwd: &Path,
+        source: &Path,
+        command: &Command,
+    ) -> Result<Option<Guess>, String> {
+        let Some(stem) = source.file_stem().and_then(OsStr::to_str) else {
+            return Ok(None);
+        };
+        let requested = command_words(command)
+            .ok()
+            .and_then(|words| solution_arg(&words));
+        let Some(solution) = solution_file(cwd, requested.as_deref()) else {
+            return Ok(None);
+        };
+        let projects = solution_projects(&solution);
+        let flags: Vec<bool> = projects
+            .iter()
+            .map(|project| crate::cover_run::is_test_project(project))
+            .collect();
+        let test_projects: Vec<(usize, PathBuf)> = projects
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| flags[*index])
+            .map(|(index, project)| (index, project.clone()))
+            .collect();
+        let names: Vec<String> = SUFFIXES
+            .iter()
+            .map(|suffix| format!("{stem}{suffix}.cs"))
+            .collect();
+        let mut tests = Vec::new();
+        for (index, project) in &test_projects {
+            let folder = parent_dir(project);
+            tests.extend(
+                matching_test_files(folder, &names)
+                    .into_iter()
+                    .map(|path| (path, *index)),
+            );
+        }
+        let (test_file, project_index) = match tests.len() {
+            0 => return Ok(None),
+            1 => tests.remove(0),
+            count => return Err(format!("{count} matching test files")),
+        };
+        let parsed = parse_command(command)?;
+        let wanted = test_file
+            .file_stem()
+            .and_then(OsStr::to_str)
+            .unwrap_or_default();
+        let decls = solution_declarations(&projects, wanted);
+        let own: Vec<&Decl> = decls.iter().filter(|decl| decl.file == test_file).collect();
+        if own.is_empty() {
+            return Err(format!("the matching test file declares no class {wanted}"));
+        }
+        let namespace = class_namespace(&own)?;
+        let parts: Vec<&Decl> = decls
+            .iter()
+            .filter(|decl| decl.project == project_index && decl.namespace == namespace)
+            .collect();
+        if parts.iter().any(|decl| decl.has_base) {
+            return Err("the test class has a base class".to_owned());
+        }
+        if parts.iter().any(|decl| decl.explicit) {
+            return Err("a file that declares the test class holds Explicit".to_owned());
+        }
+        if decls.iter().any(|decl| {
+            decl.project != project_index && flags[decl.project] && decl.namespace == namespace
+        }) {
+            return Err(
+                "another test project of the solution holds the same namespace and class name"
+                    .to_owned(),
+            );
+        }
+        let suffix = format!("{namespace}.{wanted}");
+        if decls.iter().any(|decl| {
+            !(decl.project == project_index && decl.namespace == namespace)
+                && full_name(&decl.namespace, wanted).ends_with(&suffix)
+        }) {
+            return Err(format!(
+                "another class in the solution has a full name that ends in {suffix}"
+            ));
+        }
+        if has_runsettings(&solution, &test_projects) {
+            return Err("the project has a .runsettings file".to_owned());
+        }
+        if has_filter_property(root, &projects) {
+            return Err("a project file sets a test filter or run settings property".to_owned());
+        }
+        let filter = format!("FullyQualifiedName~{namespace}.{wanted}.");
+        Ok(Some(Guess {
+            command: guessed_command(command, &parsed, &filter),
+            check: TestCheck::Dotnet,
+            test_path: test_file
+                .strip_prefix(cwd)
+                .unwrap_or(&test_file)
+                .to_path_buf(),
+            surefire: None,
+        }))
+    }
+
+    /// The parent folder of a path, or the empty path for a name without one.
+    fn parent_dir(path: &Path) -> &Path {
+        path.parent().unwrap_or(Path::new(""))
+    }
+
+    /// True for a `.sln` or `.slnx` path.
+    fn is_solution_path(path: &Path) -> bool {
+        matches!(
+            path.extension().and_then(OsStr::to_str),
+            Some("sln" | "slnx")
+        )
+    }
+
+    /// True for a word that names a solution file.
+    fn is_solution_word(word: &str) -> bool {
+        is_solution_path(Path::new(word))
+    }
+
+    /// The solution path word of a command, after its runner words.
+    fn solution_arg(words: &[String]) -> Option<String> {
+        let env = leading_env(words);
+        words
+            .iter()
+            .skip(env + 2)
+            .find(|word| is_solution_word(word))
+            .cloned()
+    }
+
+    /// The solution of a command: its path argument, else the one solution in `cwd`.
+    fn solution_file(cwd: &Path, requested: Option<&str>) -> Option<PathBuf> {
+        if let Some(relative) = requested {
+            let path = cwd.join(relative);
+            return path.is_file().then_some(path);
+        }
+        let mut found = solutions_in(cwd);
+        (found.len() == 1).then(|| found.remove(0))
+    }
+
+    /// The `.sln` and `.slnx` files directly in `folder`.
+    fn solutions_in(folder: &Path) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        let mut found: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file() && is_solution_path(path))
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// The projects of a `.sln` or `.slnx` solution file, in sorted order.
+    fn solution_projects(solution: &Path) -> Vec<PathBuf> {
+        let Ok(text) = fs::read_to_string(solution) else {
+            return Vec::new();
+        };
+        let folder = parent_dir(solution);
+        let relative = if solution.extension() == Some(OsStr::new("slnx")) {
+            slnx_projects(&text)
+        } else {
+            sln_projects(&text)
+        };
+        let mut projects: Vec<PathBuf> =
+            relative.into_iter().map(|path| folder.join(path)).collect();
+        projects.sort();
+        projects.dedup();
+        projects
+    }
+
+    /// The project paths of a `.slnx` solution file.
+    fn slnx_projects(text: &str) -> Vec<String> {
+        text.split("Path=\"")
+            .skip(1)
+            .filter_map(|rest| {
+                rest.split_once('"')
+                    .map(|(path, _)| path.replace('\\', "/"))
+            })
+            .collect()
+    }
+
+    /// The project paths of a `.sln` solution file.
+    fn sln_projects(text: &str) -> Vec<String> {
+        text.lines()
+            .filter(|line| line.trim_start().starts_with("Project("))
+            .filter_map(sln_project_path)
+            .collect()
+    }
+
+    /// The `.csproj` path of one `.sln` `Project` line.
+    fn sln_project_path(line: &str) -> Option<String> {
+        let path = line.split('"').nth(5)?;
+        path.to_ascii_lowercase()
+            .ends_with(".csproj")
+            .then(|| path.replace('\\', "/"))
+    }
+
+    /// True when the walk enters a folder below the solution or a project.
+    fn csharp_enter_dir(path: &Path) -> bool {
+        path.file_name().is_some_and(|name| {
+            let name = name.as_encoded_bytes();
+            !name.starts_with(b".") && !SKIP_DIRS.iter().any(|dir| name == dir.as_bytes())
+        })
+    }
+
+    /// The `.cs` files below a folder, in sorted order.
+    fn source_files(folder: &Path) -> Vec<PathBuf> {
+        matching_files_with(folder, csharp_enter_dir, |path| {
+            path.extension().and_then(OsStr::to_str) == Some("cs")
+        })
+    }
+
+    /// The files below a test project folder with one of the matching test names.
+    fn matching_test_files(folder: &Path, names: &[String]) -> Vec<PathBuf> {
+        matching_files_with(folder, csharp_enter_dir, |path| {
+            path.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| names.iter().any(|wanted| wanted == name))
+        })
+    }
+
+    /// The declarations of class `wanted` in every project of the solution.
+    fn solution_declarations(projects: &[PathBuf], wanted: &str) -> Vec<Decl> {
+        let mut found = Vec::new();
+        for (index, project) in projects.iter().enumerate() {
+            for file in source_files(parent_dir(project)) {
+                found.extend(class_declarations(index, &file, wanted));
+            }
+        }
+        found
+    }
+
+    /// The declarations of class `wanted` in one file.
+    fn class_declarations(project: usize, file: &Path, wanted: &str) -> Vec<Decl> {
+        let Ok(text) = fs::read_to_string(file) else {
+            return Vec::new();
+        };
+        if !text.contains(wanted) {
+            return Vec::new();
+        }
+        let Some(tree) = crate::ts::parse(&text, "csharp") else {
+            return Vec::new();
+        };
+        let data = text.as_bytes();
+        let explicit = holds_word(&text, "Explicit");
+        crate::ts::descendants(tree.root_node())
+            .into_iter()
+            .filter(|node| node.kind() == "class_declaration" && !in_class(*node))
+            .filter_map(|node| declaration(project, file, data, node, wanted, explicit))
+            .collect()
+    }
+
+    /// True when a class declaration is nested in another class.
+    fn in_class(node: tree_sitter::Node<'_>) -> bool {
+        std::iter::successors(node.parent(), |parent| parent.parent())
+            .any(|ancestor| ancestor.kind() == "class_declaration")
+    }
+
+    /// The declaration of class `wanted` that a class node holds, if it has that name.
+    fn declaration(
+        project: usize,
+        file: &Path,
+        data: &[u8],
+        node: tree_sitter::Node<'_>,
+        wanted: &str,
+        explicit: bool,
+    ) -> Option<Decl> {
+        let name = crate::ts::node_text(data, node.child_by_field_name("name")?);
+        if name != wanted {
+            return None;
+        }
+        Some(Decl {
+            project,
+            file: file.to_path_buf(),
+            namespace: namespace_of(data, node),
+            has_base: crate::ts::child_of_type(node, &["base_list"]).is_some(),
+            explicit,
+        })
+    }
+
+    /// The namespace of a class declaration, or the empty string for the global namespace.
+    fn namespace_of(data: &[u8], node: tree_sitter::Node<'_>) -> String {
+        let mut parts = Vec::new();
+        let mut current = node.parent();
+        let mut root = node;
+        while let Some(parent) = current {
+            if parent.kind() == "namespace_declaration" {
+                let name = parent
+                    .child_by_field_name("name")
+                    .map_or("", |node| crate::ts::node_text(data, node));
+                parts.push(name.to_owned());
+            }
+            root = parent;
+            current = parent.parent();
+        }
+        if parts.is_empty() {
+            if let Some(name) = file_scoped_namespace(data, root) {
+                parts.push(name);
+            }
+        }
+        parts.reverse();
+        parts.join(".")
+    }
+
+    /// The name of the file-scoped namespace of a compilation unit, if it has one.
+    fn file_scoped_namespace(data: &[u8], root: tree_sitter::Node<'_>) -> Option<String> {
+        (0..root.child_count())
+            .filter_map(|index| root.child(index))
+            .find(|child| child.kind() == "file_scoped_namespace_declaration")
+            .and_then(|decl| decl.child_by_field_name("name"))
+            .map(|name| crate::ts::node_text(data, name).to_owned())
+    }
+
+    /// The one namespace of the class declarations in the matching test file.
+    fn class_namespace(decls: &[&Decl]) -> Result<String, String> {
+        let mut namespaces: Vec<&str> = decls.iter().map(|decl| decl.namespace.as_str()).collect();
+        namespaces.sort_unstable();
+        namespaces.dedup();
+        match namespaces.as_slice() {
+            [""] => Err("the test class has no namespace".to_owned()),
+            [only] => Ok((*only).to_owned()),
+            _ => Err(
+                "the matching test file declares the class in more than one namespace".to_owned(),
+            ),
+        }
+    }
+
+    /// The full name of a class in a namespace.
+    fn full_name(namespace: &str, class: &str) -> String {
+        if namespace.is_empty() {
+            class.to_owned()
+        } else {
+            format!("{namespace}.{class}")
+        }
+    }
+
+    /// True when a file below the solution or a test project has the `.runsettings` suffix.
+    fn has_runsettings(solution: &Path, projects: &[(usize, PathBuf)]) -> bool {
+        has_runsettings_below(parent_dir(solution))
+            || projects
+                .iter()
+                .any(|(_, project)| has_runsettings_below(parent_dir(project)))
+    }
+
+    fn has_runsettings_below(folder: &Path) -> bool {
+        !matching_files_with(folder, csharp_enter_dir, |path| {
+            path.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| name.ends_with(".runsettings"))
+        })
+        .is_empty()
+    }
+
+    /// True when a project file, `Directory.Build.props` or `Directory.Build.targets` sets a
+    /// test filter or run settings property.
+    fn has_filter_property(root: &Path, projects: &[PathBuf]) -> bool {
+        projects.iter().any(|project| {
+            file_has_filter_property(project)
+                || ancestor_has(root, parent_dir(project), |dir| {
+                    ["Directory.Build.props", "Directory.Build.targets"]
+                        .iter()
+                        .any(|name| file_has_filter_property(&dir.join(name)))
+                })
+        })
+    }
+
+    fn file_has_filter_property(path: &Path) -> bool {
+        fs::read_to_string(path)
+            .is_ok_and(|text| FILTER_PROPERTIES.iter().any(|name| text.contains(name)))
+    }
+
+    /// True when `text` holds `word` between characters that are not part of a word.
+    fn holds_word(text: &str, word: &str) -> bool {
+        text.split(|character: char| !is_word_char(character))
+            .any(|token| token == word)
+    }
+
+    fn is_word_char(character: char) -> bool {
+        character.is_alphanumeric() || character == '_'
+    }
+
+    /// Parses a `dotnet test` command against the C# table of MU-47.
+    fn parse_command(command: &Command) -> Result<Parsed, String> {
+        let words = command_words(command)?;
+        let env = leading_env(&words);
+        let rest = &words[env..];
+        if rest.first().map(String::as_str) != Some("dotnet")
+            || rest.get(1).map(String::as_str) != Some("test")
+        {
+            return Err("the test command is not dotnet test".to_owned());
+        }
+        let mut args = rest[2..].iter();
+        let mut solution: Option<String> = None;
+        while let Some(word) = args.next() {
+            if word == "-c" {
+                let Some(value) = args.next() else {
+                    return Err("-c needs a value".to_owned());
+                };
+                if value.starts_with('-') {
+                    return Err("-c needs a value".to_owned());
+                }
+            } else if word == "--filter"
+                || word == "--settings"
+                || word.starts_with("--filter=")
+                || word.starts_with("--settings=")
+            {
+                return Err("the command has --filter or --settings".to_owned());
+            } else if is_solution_word(word) {
+                if solution.replace(word.clone()).is_some() {
+                    return Err("the command has more than one solution path".to_owned());
+                }
+            } else if FLAGS.contains(&word.as_str()) {
+            } else if word.starts_with('-') {
+                return Err(format!("the flag {word} is not allowed"));
+            } else {
+                return Err(format!("the argument {word} is not allowed"));
+            }
+        }
+        Ok(Parsed { words, env })
+    }
+
+    /// The full command with the dotnet language and the class filter at its end.
+    fn guessed_command(command: &Command, parsed: &Parsed, filter: &str) -> Command {
+        let mut out: Vec<String> = parsed.words[..parsed.env]
+            .iter()
+            .filter(|word| rust::env_name(word) != Some("DOTNET_CLI_UI_LANGUAGE"))
+            .cloned()
+            .collect();
+        out.push("DOTNET_CLI_UI_LANGUAGE=en".to_owned());
+        out.extend(parsed.words[parsed.env..].iter().cloned());
+        out.push("--filter".to_owned());
+        out.push(filter.to_owned());
+        match command {
+            Command::Shell(_) => Command::Shell(out.join(" ")),
+            Command::Argv(_) => {
+                let mut argv = vec!["env".to_owned()];
+                argv.extend(out);
+                Command::Argv(argv)
+            }
+        }
+    }
+}
+
+/// Reads the summary total of a `dotnet test` run.
+fn dotnet_ran(output: &str) -> CheckResult {
+    let mut ran = false;
+    let mut unreadable = false;
+    for line in output.lines() {
+        let Some(rest) = summary_rest(line) else {
+            continue;
+        };
+        let Some(index) = rest.find("Total:") else {
+            continue;
+        };
+        let word = rest[index + 6..]
+            .trim_start()
+            .split(|character: char| !character.is_ascii_digit())
+            .next()
+            .unwrap_or("");
+        match word.parse::<usize>() {
+            Ok(count) if count > 0 => ran = true,
+            Ok(_) => {}
+            Err(_) => unreadable = true,
+        }
+    }
+    check_result(ran, unreadable)
+}
+
+/// The text after the `Passed!` or `Failed!` word of a summary line.
+fn summary_rest(line: &str) -> Option<&str> {
+    let line = line.trim();
+    line.strip_prefix("Passed!")
+        .or_else(|| line.strip_prefix("Failed!"))
 }
 
 /// Reads the test count from the summary line of Vitest, Jest or `node --test`.

@@ -1,0 +1,833 @@
+// Copyright (C) 2026 Mads Madsen <mads@onmadsen.com>
+// SPDX-License-Identifier: MIT
+//! MU-47 C# checks (AC-45): the matching dotnet test, the filter, and the refusal conditions.
+
+mod common;
+
+use common::write;
+use mutator::model::Language;
+use mutator::narrow::{self, CheckResult, Guess, Narrowed, TestCheck};
+use mutator::runner::Command;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const APP_PROJECT: &str = "<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n";
+const TEST_PROJECT: &str = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n  </ItemGroup>\n</Project>\n";
+const MSTEST_PROJECT: &str = "<Project Sdk=\"MSTest.Sdk/4.5.2\">\n</Project>\n";
+const SLNX: &str = "<Solution>\n  <Project Path=\"src/App/App.csproj\" />\n  <Project Path=\"tests/App.Tests/App.Tests.csproj\" />\n</Solution>\n";
+const SOURCE: &str =
+    "namespace App;\npublic class Foo\n{\n    public static bool Lt(int a, int b) => a < b;\n}\n";
+const TEST: &str = "namespace App;\npublic class FooTest\n{\n}\n";
+const SOURCE_PATH: &str = "src/App/Foo.cs";
+const TEST_PATH: &str = "tests/App.Tests/FooTest.cs";
+const FILTER_TEST: &str = "FullyQualifiedName~App.FooTest.";
+
+fn argv(words: &[&str]) -> Command {
+    Command::Argv(words.iter().map(|word| (*word).to_owned()).collect())
+}
+
+fn sample() -> tempfile::TempDir {
+    let root = tempfile::tempdir().expect("tempdir");
+    write(root.path(), "Demo.slnx", SLNX);
+    write(root.path(), "src/App/App.csproj", APP_PROJECT);
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        TEST_PROJECT,
+    );
+    write(root.path(), SOURCE_PATH, SOURCE);
+    write(root.path(), TEST_PATH, TEST);
+    root
+}
+
+fn csharp_narrow(root: &Path, cwd: &Path, source: &str, command: &Command) -> Narrowed {
+    narrow::narrow(root, cwd, &root.join(source), Language::CSharp, command)
+}
+
+fn matching(root: &Path, command: &Command) -> Guess {
+    match csharp_narrow(root, root, SOURCE_PATH, command) {
+        Narrowed::Guess(guess) => guess,
+        other => panic!("expected a guess, got {other:?}"),
+    }
+}
+
+fn refused(root: &Path, command: &Command) -> String {
+    match csharp_narrow(root, root, SOURCE_PATH, command) {
+        Narrowed::Refused(reason) => reason,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn guess_words() -> Vec<String> {
+    [
+        "env",
+        "DOTNET_CLI_UI_LANGUAGE=en",
+        "dotnet",
+        "test",
+        "--filter",
+        FILTER_TEST,
+    ]
+    .iter()
+    .map(|word| (*word).to_owned())
+    .collect()
+}
+
+// R97, R98, R99: FooTest.cs in a test project of the solution matches, and the guess adds
+// --filter "FullyQualifiedName~Ns.FooTest." and sets DOTNET_CLI_UI_LANGUAGE=en. The allowed
+// command words stay. FooTests.cs matches with the other class name.
+#[test]
+fn mu_47_csharp_guessed_command() {
+    let root = sample();
+    let found = matching(root.path(), &argv(&["dotnet", "test"]));
+    assert_eq!(found.command, Command::Argv(guess_words()));
+    assert_eq!(found.check, TestCheck::Dotnet);
+    assert_eq!(found.test_path, PathBuf::from(TEST_PATH));
+    assert_eq!(found.surefire, None);
+
+    let full = argv(&[
+        "dotnet",
+        "test",
+        "Demo.slnx",
+        "-c",
+        "Release",
+        "--no-restore",
+        "-p:TreatWarningsAsErrors=false",
+        "-p:WarningsAsErrors=",
+    ]);
+    let found = matching(root.path(), &full);
+    let mut words = vec!["env", "DOTNET_CLI_UI_LANGUAGE=en"];
+    words.extend([
+        "dotnet",
+        "test",
+        "Demo.slnx",
+        "-c",
+        "Release",
+        "--no-restore",
+        "-p:TreatWarningsAsErrors=false",
+        "-p:WarningsAsErrors=",
+        "--filter",
+        FILTER_TEST,
+    ]);
+    assert_eq!(found.command, argv(&words));
+
+    let shell = Command::Shell("  dotnet test --no-restore  ".to_owned());
+    let found = matching(root.path(), &shell);
+    assert_eq!(
+        found.command,
+        Command::Shell(
+            "DOTNET_CLI_UI_LANGUAGE=en dotnet test --no-restore --filter FullyQualifiedName~App.FooTest."
+                .to_owned()
+        )
+    );
+
+    let shell =
+        Command::Shell("DOTNET_CLI_UI_LANGUAGE=fr FOO=bar dotnet test -c Release".to_owned());
+    let found = matching(root.path(), &shell);
+    assert_eq!(
+        found.command,
+        Command::Shell(
+            "FOO=bar DOTNET_CLI_UI_LANGUAGE=en dotnet test -c Release --filter FullyQualifiedName~App.FooTest."
+                .to_owned()
+        )
+    );
+
+    let env_argv = argv(&["FOO=bar", "dotnet", "test"]);
+    let found = matching(root.path(), &env_argv);
+    assert_eq!(
+        found.command,
+        argv(&[
+            "env",
+            "FOO=bar",
+            "DOTNET_CLI_UI_LANGUAGE=en",
+            "dotnet",
+            "test",
+            "--filter",
+            FILTER_TEST,
+        ])
+    );
+
+    write(
+        root.path(),
+        "tests/App.Tests/Extra.cs",
+        "namespace App;\npublic partial class FooTest\n{\n}\n",
+    );
+    fs::remove_file(root.path().join(TEST_PATH)).expect("remove FooTest");
+    write(
+        root.path(),
+        "tests/App.Tests/FooTests.cs",
+        "namespace NUnit.App {\n    public class FooTests { }\n}\n",
+    );
+    let found = matching(root.path(), &argv(&["dotnet", "test"]));
+    assert_eq!(
+        found.test_path,
+        PathBuf::from("tests/App.Tests/FooTests.cs")
+    );
+    let expected = [
+        "env",
+        "DOTNET_CLI_UI_LANGUAGE=en",
+        "dotnet",
+        "test",
+        "--filter",
+        "FullyQualifiedName~NUnit.App.FooTests.",
+    ];
+    assert_eq!(found.command, argv(&expected));
+
+    let root = sample();
+    write(
+        root.path(),
+        TEST_PATH,
+        "namespace Outer { namespace Inner { public class FooTest { } } }\n",
+    );
+    let found = matching(root.path(), &argv(&["dotnet", "test"]));
+    let expected = [
+        "env",
+        "DOTNET_CLI_UI_LANGUAGE=en",
+        "dotnet",
+        "test",
+        "--filter",
+        "FullyQualifiedName~Outer.Inner.FooTest.",
+    ];
+    assert_eq!(found.command, argv(&expected));
+}
+
+// R101: the port reads the dotnet test summary total. A total above 0 shows a test; zero,
+// missing or unreadable totals show no test or unreadable output.
+#[test]
+fn mu_47_csharp_summary_total() {
+    let passed = "Passed!  - Failed:     0, Passed:     2, Skipped:     0, Total:     2, Duration: 10 ms - Demo.dll (net11.0)\n";
+    assert_eq!(check_output_dotnet(passed), CheckResult::Ran);
+    let failed = "  Failed!  - Failed:     1, Passed:     0, Skipped:     0, Total:     1, Duration: 1 ms - Demo.dll\n";
+    assert_eq!(check_output_dotnet(failed), CheckResult::Ran);
+    let zero = "Passed!  - Failed:     0, Passed:     0, Skipped:     0, Total:     0, Duration: 1 ms - Demo.dll\n";
+    assert_eq!(check_output_dotnet(zero), CheckResult::NoTest);
+    let unreadable = "Passed!  - Failed:     0, Passed:     none, Total:     x, Duration: 1 ms\n";
+    assert_eq!(check_output_dotnet(unreadable), CheckResult::Unreadable);
+    let no_total = "Passed!  - Failed:     0, Passed:     1, Skipped:     0\n";
+    assert_eq!(check_output_dotnet(no_total), CheckResult::NoTest);
+    let bare = "Total: 3\n";
+    assert_eq!(check_output_dotnet(bare), CheckResult::NoTest);
+    assert_eq!(check_output_dotnet(""), CheckResult::NoTest);
+}
+
+fn check_output_dotnet(output: &str) -> CheckResult {
+    narrow::check_output(TestCheck::Dotnet, output)
+}
+
+// R97, R100: the class has no namespace, the file declares no such class, or it declares the
+// class in two namespaces, and the guess is refused.
+#[test]
+fn mu_47_csharp_no_namespace() {
+    let root = sample();
+    write(root.path(), TEST_PATH, "public class FooTest\n{\n}\n");
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "the test class has no namespace"
+    );
+
+    for text in [
+        "namespace App;\npublic class Other\n{\n}\n",
+        "namespace App;\npublic class Holder\n{\n    public class FooTest { }\n}\n",
+        "// FooTest\nnamespace App;\npublic class Other { }\n",
+        "",
+    ] {
+        write(root.path(), TEST_PATH, text);
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "the matching test file declares no class FooTest",
+            "{text:?}"
+        );
+    }
+
+    write(
+        root.path(),
+        TEST_PATH,
+        "namespace App { public class FooTest { } }\nnamespace Other { public class FooTest { } }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "the matching test file declares the class in more than one namespace"
+    );
+}
+
+// R100: the word Explicit in a file that declares the test class, or a part of it, refuses the
+// guess. A longer word that holds it keeps the guess.
+#[test]
+fn mu_47_csharp_explicit() {
+    let root = sample();
+    write(
+        root.path(),
+        TEST_PATH,
+        "namespace App;\n[Explicit]\npublic class FooTest\n{\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        TEST_PATH,
+        "namespace App;\npublic partial class FooTest\n{\n}\n",
+    );
+    write(
+        root.path(),
+        "tests/App.Tests/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    void Call() { var value = 1; /* Explicit */ }\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
+
+    let root = sample();
+    for text in [
+        "namespace App;\npublic class FooTest\n{\n    public bool Explicitly() => true;\n}\n",
+        "namespace App;\npublic class FooTest\n{\n    public bool MyExplicit() => true;\n}\n",
+        "namespace App;\npublic class FooTest\n{\n    public bool Explicit_() => true;\n}\n",
+    ] {
+        write(root.path(), TEST_PATH, text);
+        assert!(
+            matches!(
+                csharp_narrow(
+                    root.path(),
+                    root.path(),
+                    SOURCE_PATH,
+                    &argv(&["dotnet", "test"])
+                ),
+                Narrowed::Guess(_)
+            ),
+            "{text:?}"
+        );
+    }
+}
+
+// R100: a base class on the test class, or on a partial part of it, refuses the guess.
+#[test]
+fn mu_47_csharp_base_class() {
+    let root = sample();
+    write(
+        root.path(),
+        TEST_PATH,
+        "namespace App;\npublic class FooTest : Base\n{\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "the test class has a base class"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        TEST_PATH,
+        "namespace App;\npublic partial class FooTest\n{\n}\n",
+    );
+    write(
+        root.path(),
+        "tests/App.Tests/Part.cs",
+        "namespace App;\npublic partial class FooTest : System.IDisposable\n{\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "the test class has a base class"
+    );
+}
+
+// R100: another test project of the solution holds the same namespace and class name, and the
+// guess is refused. A class in another namespace keeps the guess.
+#[test]
+fn mu_47_csharp_same_name_in_another_test_project() {
+    let root = sample();
+    let other = "<Solution>\n  <Project Path=\"src/App/App.csproj\" />\n  <Project Path=\"tests/App.Tests/App.Tests.csproj\" />\n  <Project Path=\"tests/Other.Tests/Other.Tests.csproj\" />\n</Solution>\n";
+    write(root.path(), "Demo.slnx", other);
+    write(
+        root.path(),
+        "tests/Other.Tests/Other.Tests.csproj",
+        TEST_PROJECT,
+    );
+    write(
+        root.path(),
+        "tests/Other.Tests/Duplicate.cs",
+        "namespace App;\npublic class FooTest { }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "another test project of the solution holds the same namespace and class name"
+    );
+
+    write(
+        root.path(),
+        "tests/Other.Tests/Duplicate.cs",
+        "namespace Other;\npublic class FooTest { }\n",
+    );
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}
+
+// R100: another class in the solution has a full name that ends in App.FooTest. A class in a
+// different namespace or the global namespace keeps the guess.
+#[test]
+fn mu_47_csharp_longer_name_ends_same() {
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/Other.cs",
+        "namespace MyApp;\npublic class FooTest { }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "another class in the solution has a full name that ends in App.FooTest"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        "src/App/Other.cs",
+        "namespace MyApp;\npublic class FooTest { }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "another class in the solution has a full name that ends in App.FooTest"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/Other.cs",
+        "namespace Other;\npublic class FooTest { }\n",
+    );
+    write(
+        root.path(),
+        "tests/App.Tests/Global.cs",
+        "public class FooTest { }\n",
+    );
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}
+
+// R100: a .runsettings file in the solution or the test project refuses the guess.
+#[test]
+fn mu_47_csharp_runsettings() {
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/test.runsettings",
+        "<RunSettings/>\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "the project has a .runsettings file"
+    );
+
+    let root = sample();
+    write(root.path(), ".runsettings", "<RunSettings/>\n");
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "the project has a .runsettings file"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/bin/test.runsettings",
+        "<RunSettings/>\n",
+    );
+    write(
+        root.path(),
+        "tests/App.Tests/test.runsettings.txt",
+        "<RunSettings/>\n",
+    );
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}
+
+// R100: a project file, Directory.Build.props or Directory.Build.targets sets a test filter or
+// run settings property, and the guess is refused.
+#[test]
+fn mu_47_csharp_filter_property() {
+    for property in [
+        "VSTestTestCaseFilter",
+        "RunSettingsFilePath",
+        "RunSettingsFile",
+    ] {
+        let root = sample();
+        let project = format!(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <{property}>x</{property}>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n  </ItemGroup>\n</Project>\n"
+        );
+        write(root.path(), "tests/App.Tests/App.Tests.csproj", &project);
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a project file sets a test filter or run settings property",
+            "{property}"
+        );
+    }
+
+    let root = sample();
+    write(
+        root.path(),
+        "src/App/App.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <RunSettingsFilePath>x</RunSettingsFilePath>\n  </PropertyGroup>\n</Project>\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a project file sets a test filter or run settings property"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/Directory.Build.props",
+        "<Project><PropertyGroup><VSTestTestCaseFilter>x</VSTestTestCaseFilter></PropertyGroup></Project>\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a project file sets a test filter or run settings property"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        "Directory.Build.targets",
+        "<Project><PropertyGroup><RunSettingsFile>x</RunSettingsFile></PropertyGroup></Project>\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a project file sets a test filter or run settings property"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        "Directory.Build.props",
+        "<Project><PropertyGroup><Other>x</Other></PropertyGroup></Project>\n",
+    );
+    write(
+        root.path(),
+        "Directory.Build.targets",
+        "<Project><PropertyGroup><Other>x</Other></PropertyGroup></Project>\n",
+    );
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}
+
+// R100: the command has --filter or --settings, and the guess is refused.
+#[test]
+fn mu_47_csharp_command_filter_or_settings() {
+    let root = sample();
+    for command in [
+        argv(&["dotnet", "test", "--filter", "X"]),
+        argv(&["dotnet", "test", "--filter=X"]),
+        argv(&["dotnet", "test", "--settings", "x.runsettings"]),
+        argv(&["dotnet", "test", "Demo.slnx", "--settings=x.runsettings"]),
+    ] {
+        assert_eq!(
+            refused(root.path(), &command),
+            "the command has --filter or --settings",
+            "{command:?}"
+        );
+    }
+}
+
+// R99: refused command forms make no guess, and every allowed form is accepted.
+#[test]
+fn mu_47_csharp_refused_form() {
+    let root = sample();
+    for (command, reason) in [
+        (
+            argv(&["mvn", "test"]),
+            "the test command is not dotnet test",
+        ),
+        (argv(&["dotnet"]), "the test command is not dotnet test"),
+        (
+            argv(&["dotnet", "build"]),
+            "the test command is not dotnet test",
+        ),
+        (
+            argv(&["dotnet", "test", "-q"]),
+            "the flag -q is not allowed",
+        ),
+        (
+            argv(&["dotnet", "test", "-p:TreatWarningsAsErrors=true"]),
+            "the flag -p:TreatWarningsAsErrors=true is not allowed",
+        ),
+        (
+            argv(&["dotnet", "test", "-p:WarningsAsErrors=true"]),
+            "the flag -p:WarningsAsErrors=true is not allowed",
+        ),
+        (
+            argv(&["dotnet", "test", "--"]),
+            "the flag -- is not allowed",
+        ),
+        (
+            argv(&["dotnet", "test", "extra"]),
+            "the argument extra is not allowed",
+        ),
+        (argv(&["dotnet", "test", "-c"]), "-c needs a value"),
+        (
+            argv(&["dotnet", "test", "-c", "--no-restore"]),
+            "-c needs a value",
+        ),
+        (
+            argv(&["dotnet", "test", "Demo.slnx", "Other.slnx"]),
+            "the command has more than one solution path",
+        ),
+        (
+            Command::Shell("dotnet test \"x\"".to_owned()),
+            "a quote is not allowed",
+        ),
+        (
+            Command::Shell("dotnet test && true".to_owned()),
+            "a shell operator is not allowed",
+        ),
+    ] {
+        assert_eq!(refused(root.path(), &command), reason, "{command:?}");
+    }
+    let allowed = argv(&[
+        "dotnet",
+        "test",
+        "-c",
+        "Debug",
+        "--no-restore",
+        "-p:TreatWarningsAsErrors=false",
+        "-p:WarningsAsErrors=",
+    ]);
+    assert!(matches!(
+        csharp_narrow(root.path(), root.path(), SOURCE_PATH, &allowed),
+        Narrowed::Guess(_)
+    ));
+
+    let empty = tempfile::tempdir().expect("tempdir");
+    let no_stem = csharp_narrow(empty.path(), empty.path(), "/", &argv(&["dotnet", "test"]));
+    assert_eq!(no_stem, Narrowed::NoMatch);
+    let no_solution = csharp_narrow(
+        empty.path(),
+        empty.path(),
+        "Foo.cs",
+        &argv(&["dotnet", "test"]),
+    );
+    assert_eq!(no_solution, Narrowed::NoMatch);
+    let missing_solution = csharp_narrow(
+        empty.path(),
+        empty.path(),
+        "Foo.cs",
+        &argv(&["dotnet", "test", "Missing.slnx"]),
+    );
+    assert_eq!(missing_solution, Narrowed::NoMatch);
+    fs::write(empty.path().join("FooTest.cs"), TEST).expect("write test");
+    write(
+        empty.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        TEST_PROJECT,
+    );
+    write(empty.path(), "One.slnx", SLNX);
+    write(empty.path(), "Two.slnx", SLNX);
+    write(empty.path(), "src/App/Foo.cs", SOURCE);
+    write(empty.path(), TEST_PATH, TEST);
+    let two_solutions = csharp_narrow(
+        empty.path(),
+        empty.path(),
+        SOURCE_PATH,
+        &argv(&["dotnet", "test"]),
+    );
+    assert_eq!(two_solutions, Narrowed::NoMatch);
+    let two_solutions = csharp_narrow(
+        empty.path(),
+        empty.path(),
+        SOURCE_PATH,
+        &argv(&["dotnet", "test", "One.slnx"]),
+    );
+    assert!(matches!(two_solutions, Narrowed::Guess(_)));
+    let two_candidates = {
+        write(empty.path(), "tests/App.Tests/FooTests.cs", TEST);
+        csharp_narrow(
+            empty.path(),
+            empty.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test", "One.slnx"]),
+        )
+    };
+    assert_eq!(
+        two_candidates,
+        Narrowed::Refused("2 matching test files".to_owned())
+    );
+}
+
+// R97: both a .sln file and a .slnx file give the projects of the solution, and malformed
+// project entries are left out.
+#[test]
+fn mu_47_csharp_solution_formats() {
+    for (solution, text) in [
+        (
+            "Demo.slnx",
+            "<Solution>\n  <Project Path=\"tests/App.Tests/App.Tests.csproj\" />\n  <Project Path=\"broken>\n</Solution>\n",
+        ),
+        (
+            "Demo.sln",
+            "Microsoft Visual Studio Solution File, Format Version 12.00\n\
+             Project(\"{2150E333-8FDC-42A3-9474-1A3956D46DE8}\") = \"folder\", \"folder\", \"{00000000-0000-0000-0000-000000000001}\"\n\
+             EndProject\n\
+             Project(\"{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}\") = \"App.Tests\", \"tests\\App.Tests\\App.Tests.csproj\", \"{00000000-0000-0000-0000-000000000002}\"\n\
+             EndProject\n\
+             Project(\"malformed\n\
+             EndProject\n",
+        ),
+    ] {
+        let root = tempfile::tempdir().expect("tempdir");
+        write(root.path(), solution, text);
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            TEST_PROJECT,
+        );
+        write(root.path(), SOURCE_PATH, SOURCE);
+        write(root.path(), TEST_PATH, TEST);
+        assert!(
+            matches!(
+                csharp_narrow(
+                    root.path(),
+                    root.path(),
+                    SOURCE_PATH,
+                    &argv(&["dotnet", "test"])
+                ),
+                Narrowed::Guess(_)
+            ),
+            "{solution}"
+        );
+    }
+}
+
+// R97: the solution and its projects may lie below the folder of the source, and a solution path
+// argument is relative to the folder of the test command.
+#[test]
+fn mu_47_csharp_subfolder() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write(root.path(), "sub/Demo.slnx", SLNX);
+    write(root.path(), "sub/src/App/App.csproj", APP_PROJECT);
+    write(
+        root.path(),
+        "sub/tests/App.Tests/App.Tests.csproj",
+        TEST_PROJECT,
+    );
+    write(root.path(), "sub/src/App/Foo.cs", SOURCE);
+    write(root.path(), "sub/tests/App.Tests/FooTest.cs", TEST);
+    let sub = root.path().join("sub");
+    let source = "sub/src/App/Foo.cs";
+    let found = match narrow::narrow(
+        root.path(),
+        &sub,
+        &root.path().join(source),
+        Language::CSharp,
+        &argv(&["dotnet", "test"]),
+    ) {
+        Narrowed::Guess(guess) => guess,
+        other => panic!("expected a guess, got {other:?}"),
+    };
+    assert_eq!(found.test_path, PathBuf::from("tests/App.Tests/FooTest.cs"));
+    assert_eq!(found.command, Command::Argv(guess_words()));
+    let found = match narrow::narrow(
+        root.path(),
+        root.path(),
+        &root.path().join(source),
+        Language::CSharp,
+        &argv(&["dotnet", "test", "sub/Demo.slnx"]),
+    ) {
+        Narrowed::Guess(guess) => guess,
+        other => panic!("expected a guess, got {other:?}"),
+    };
+    assert_eq!(
+        found.test_path,
+        PathBuf::from("sub/tests/App.Tests/FooTest.cs")
+    );
+}
+
+// R97: a test project that names MSTest.Sdk is a test project, and a missing project file is not.
+#[test]
+fn mu_47_csharp_mstest_sdk_project() {
+    let root = tempfile::tempdir().expect("tempdir");
+    write(root.path(), "Demo.slnx", SLNX);
+    write(root.path(), "src/App/App.csproj", APP_PROJECT);
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        MSTEST_PROJECT,
+    );
+    write(root.path(), "src/App/Foo.cs", SOURCE);
+    write(root.path(), "tests/App.Tests/FooTest.cs", TEST);
+    write(root.path(), "tests/App.Tests/Missing.csproj", TEST_PROJECT);
+    let slnx = "<Solution>\n  <Project Path=\"src/App/App.csproj\" />\n  <Project Path=\"tests/App.Tests/App.Tests.csproj\" />\n  <Project Path=\"tests/Missing/Missing.csproj\" />\n</Solution>\n";
+    write(root.path(), "Demo.slnx", slnx);
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}
+
+// R97: the walk skips hidden folders, bin, obj, node_modules and TestResults, and it does not
+// follow links.
+#[test]
+fn mu_47_csharp_skipped_folders() {
+    let root = sample();
+    for folder in [".hidden", "bin", "obj", "node_modules", "TestResults"] {
+        write(
+            root.path(),
+            &format!("tests/App.Tests/{folder}/FooTest.cs"),
+            TEST,
+        );
+    }
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+    let root = sample();
+    let linked = root.path().join("tests/App.Tests/Linked");
+    fs::create_dir_all(&linked).expect("mkdir");
+    std::os::unix::fs::symlink(root.path().join("src/App"), linked.join("FooTest.cs"))
+        .expect("link file");
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}

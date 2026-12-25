@@ -1786,7 +1786,7 @@ fn is_project_file(path: &Path) -> bool {
     matches!(path.extension().and_then(OsStr::to_str), Some("csproj"))
 }
 
-fn is_test_project(path: &Path) -> bool {
+pub(crate) fn is_test_project(path: &Path) -> bool {
     let Ok(text) = fs::read_to_string(path) else {
         return false;
     };
