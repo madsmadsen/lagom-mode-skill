@@ -13,6 +13,7 @@ use crate::runner::Command;
 
 /// How mutator sees that a guessed run ran at least one test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
 pub enum TestCheck {
     /// Cargo: a `running N tests` line with N above 0.
     RunningTests,
@@ -126,19 +127,32 @@ fn leading_env(words: &[String]) -> usize {
         .count()
 }
 
+/// The check function of each `TestCheck`, in discriminant order.
+const CHECKS: [fn(&str) -> CheckResult; 9] = [
+    running_tests,
+    pytest_passed,
+    unittest_ran,
+    summary_tests,
+    go_ran,
+    maven_none,
+    dotnet_ran,
+    speclj_ran,
+    unittest_ran,
+];
+
+/// A Maven guess reads its proof from Surefire reports, so its output check has no test.
+fn maven_none(_output: &str) -> CheckResult {
+    CheckResult::NoTest
+}
+
+/// Reads Speclj's `N examples` count.
+fn speclj_ran(output: &str) -> CheckResult {
+    pytest_words(output, &["examples"])
+}
+
 /// Reads the output of a checked guessed run.
 pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
-    match check {
-        TestCheck::RunningTests => running_tests(output),
-        TestCheck::Pytest => pytest_passed(output),
-        TestCheck::Unittest => unittest_ran(output),
-        TestCheck::Summary => summary_tests(output),
-        TestCheck::Go => go_ran(output),
-        TestCheck::Maven => CheckResult::NoTest,
-        TestCheck::Dotnet => dotnet_ran(output),
-        TestCheck::Speclj => pytest_words(output, &["examples"]),
-        TestCheck::Cognitect => unittest_ran(output),
-    }
+    CHECKS[check as usize](output)
 }
 
 /// Reads Go's package result lines. A package line without a `[no tests to run]` or
@@ -2250,31 +2264,44 @@ mod clojure {
     }
 
     fn guess_for(cwd: &Path, source: &Path, command: &Command) -> Result<Option<Guess>, String> {
-        let Ok(relative) = source.strip_prefix(cwd) else {
+        let Some((found, directories, stem)) = candidate(cwd, source) else {
             return Ok(None);
         };
-        let Some((base, directories, stem)) = source_parts(relative) else {
-            return Ok(None);
-        };
-        let found = find_tests(cwd, &base, &directories, &stem);
-        if found.0.is_none() && found.1.is_none() {
-            return Ok(None);
-        }
         let parsed = parse_command(command)?;
         let Some(test) = pick_test(found, parsed.runner) else {
             return Ok(None);
         };
+        guess(cwd, &directories, &stem, &test, parsed, command).map(Some)
+    }
+
+    /// The matching test files and the namespace parts of the source.
+    fn candidate(cwd: &Path, source: &Path) -> Option<(Found, Vec<String>, String)> {
+        let relative = source.strip_prefix(cwd).ok()?;
+        let (base, directories, stem) = source_parts(relative)?;
+        let found = find_tests(cwd, &base, &directories, &stem);
+        (found.0.is_some() || found.1.is_some()).then_some((found, directories, stem))
+    }
+
+    /// Builds the guess after the command and the matching test are known.
+    fn guess(
+        cwd: &Path,
+        directories: &[String],
+        stem: &str,
+        test: &Path,
+        parsed: Parsed,
+        command: &Command,
+    ) -> Result<Guess, String> {
         check_alias(cwd, parsed.runner)?;
-        let test_path = relative_test_path(&test, cwd)?;
+        let test_path = relative_test_path(test, cwd)?;
         let argument = match parsed.runner {
             Runner::Speclj => test_path.clone(),
-            Runner::Cognitect => namespace_name(&directories, &stem),
+            Runner::Cognitect => namespace_name(directories, stem),
         };
         if !python::safe_argument(&argument) {
             return Err("the matching test is not safe in a command".to_owned());
         }
         let runner = parsed.runner;
-        Ok(Some(Guess {
+        Ok(Guess {
             command: guessed_command(command, parsed, &argument),
             check: match runner {
                 Runner::Speclj => TestCheck::Speclj,
@@ -2282,7 +2309,7 @@ mod clojure {
             },
             test_path: PathBuf::from(test_path),
             surefire: None,
-        }))
+        })
     }
 
     /// The module base, the namespace folders, and the stem of a source path below the command
@@ -7156,6 +7183,39 @@ mod tests {
             found.command,
             argv(&["clj", "-M:spec", "spec/app/foo_spec.clj"])
         );
+        for (check, text, wanted) in [
+            (
+                TestCheck::RunningTests,
+                "running 1 test\n",
+                CheckResult::Ran,
+            ),
+            (TestCheck::Pytest, "1 passed\n", CheckResult::Ran),
+            (TestCheck::Unittest, "Ran 1 test\n", CheckResult::Ran),
+            (
+                TestCheck::Summary,
+                "Tests: 1 passed, 1 total\n",
+                CheckResult::Ran,
+            ),
+            (TestCheck::Go, "ok pkg 0.1s\n", CheckResult::Ran),
+            (TestCheck::Maven, "ignored\n", CheckResult::NoTest),
+            (
+                TestCheck::Dotnet,
+                "Passed!  - Failed: 0, Passed: 1, Skipped: 0, Total: 1, Duration: 1 ms\n",
+                CheckResult::Ran,
+            ),
+            (
+                TestCheck::Speclj,
+                "2 examples, 0 failures\n",
+                CheckResult::Ran,
+            ),
+            (
+                TestCheck::Cognitect,
+                "Ran 1 tests containing 1 assertions.\n",
+                CheckResult::Ran,
+            ),
+        ] {
+            assert_eq!(check_output(check, text), wanted, "{check:?}: {text:?}");
+        }
         for (text, wanted) in [
             ("2 examples, 0 failures\n", CheckResult::Ran),
             (
@@ -7165,6 +7225,10 @@ mod tests {
             ("0 examples, 0 failures\n", CheckResult::NoTest),
             ("nothing here\n", CheckResult::NoTest),
             ("examples without number\n", CheckResult::Unreadable),
+        ] {
+            assert_eq!(check_output(TestCheck::Speclj, text), wanted, "{text:?}");
+        }
+        for (text, wanted) in [
             ("Ran 3 tests containing 3 assertions.\n", CheckResult::Ran),
             (
                 "Ran 0 tests containing 0 assertions.\n",
@@ -7174,12 +7238,41 @@ mod tests {
             ("Ran one tests\n", CheckResult::Unreadable),
             ("Ran\n", CheckResult::NoTest),
         ] {
-            let check = if text.starts_with("Ran") || text == "Ran\n" {
-                TestCheck::Cognitect
-            } else {
-                TestCheck::Speclj
-            };
-            assert_eq!(check_output(check, text), wanted, "{text:?}");
+            assert_eq!(check_output(TestCheck::Cognitect, text), wanted, "{text:?}");
         }
+        for relative in ["src/a/foo", "src/a/../foo.clj"] {
+            let root = tempdir().expect("tempdir");
+            write(root.path(), "deps.edn", SPEC_DEPS);
+            write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+            write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+            let base = root.path().canonicalize().expect("canonical");
+            let source = base.join(relative);
+            assert_eq!(
+                narrow(
+                    &base,
+                    &base,
+                    &source,
+                    Language::Clojure,
+                    &argv(&["clj", "-M:spec"])
+                ),
+                Narrowed::NoMatch,
+                "{relative}"
+            );
+        }
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "test/a/foo_test.clj", "(ns a.foo-test)\n");
+        let source = root.path().join("src/a/foo.clj");
+        assert_eq!(
+            narrow(
+                root.path(),
+                root.path(),
+                &source,
+                Language::Clojure,
+                &argv(&["clj", "-M:spec"])
+            ),
+            Narrowed::NoMatch
+        );
     }
 }
