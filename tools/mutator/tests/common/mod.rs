@@ -146,6 +146,27 @@ fn strip_tested_at(text: &str) -> String {
     out
 }
 
+/// A copy of `mutator/tests/fixtures/mu47/<fixture>` in a fresh git repository.
+pub fn copy_mu47(fixture: &str) -> tempfile::TempDir {
+    let dir = project();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mu47");
+    copy_tree(&root.join(fixture), dir.path());
+    dir
+}
+
+/// The `Matching test first:` line of a mutator run.
+pub fn guess_line(out: &Out) -> &str {
+    out.stderr
+        .lines()
+        .find(|line| line.starts_with("Matching test first: "))
+        .unwrap_or_else(|| panic!("no guess line:\n{}", out.stderr))
+}
+
+/// True when `text` holds `wanted` as a complete line.
+pub fn has_line(text: &str, wanted: &str) -> bool {
+    text.lines().any(|line| line == wanted)
+}
+
 /// A copy of `mutator/parity/fixtures/<lang>` in a fresh git repository with one commit.
 pub fn copy_fixture(lang: &str) -> tempfile::TempDir {
     let from = Path::new(env!("CARGO_MANIFEST_DIR"))

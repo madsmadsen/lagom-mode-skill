@@ -1575,3 +1575,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `tests/fixtures/mu47/rust`: the Rust sample lives with the other MU-47 fixtures, and `tests/mu47_real_rust.rs` copies it (F135). The Cargo, Go, Maven and dotnet real tests now name their runner in the test name (F136).
 - `README.md` and `skills/mutator/SKILL.md`: list the allowed full command forms and flags of each language, correct the Go `ignore` and Java skipped-case conditions, and state the Clojure focus and folder rules (F137).
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_clojure_`, `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_clojure_` (6 passed), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_real_clojure_ -- --ignored` (4 passed), `cargo test --manifest-path tools/mutator/Cargo.toml --test mu47_real_rust -- --ignored` (2 passed), and the full test suite.
+
+## 2026-12-25: share the MU-47 real test helpers (MU-47, W7 round 3, R1, R14 to R19, R33 to R37, R106, R107)
+
+- Why: the W7 round 3 item gate showed dryer pairs above the limit between the copied helpers of the real-runner tests, in files that the work item changed. The shared copy, guess-line and has-line helpers now live in `tests/common/mod.rs`, so the test files no longer copy the same shapes.
+- `tests/common/mod.rs` and `tests/mu47_real_{clojure,csharp,go,java,rust}.rs`: the real test files call `copy_mu47`, `guess_line` and `has_line`; the Go and C# samples only build their cache or home folder. No real test behavior changed.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml` (exit 0), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_real_clojure_ -- --ignored` (4 passed), `cargo test --manifest-path tools/mutator/Cargo.toml --test mu47_real_rust -- --ignored` (2 passed), and a dryer run on all changed source files (0 candidates).

@@ -5,33 +5,14 @@
 
 mod common;
 
-use common::{project, run};
-use std::path::Path;
-use std::process::Command;
-
-fn sample() -> tempfile::TempDir {
-    let dir = project();
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("mu47")
-        .join("rust");
-    let copied = Command::new("cp")
-        .arg("-R")
-        .arg(from.join("."))
-        .arg(dir.path())
-        .status()
-        .expect("spawn cp");
-    assert!(copied.success(), "could not copy the Rust fixture");
-    dir
-}
+use common::{copy_mu47, run};
 
 // MU-47 real Rust: the matching test kills one mutant, and another test kills the second one.
 // Both are KILLED, stderr names the guessed command, and it says the guess killed one mutant.
 #[test]
 #[ignore]
 fn mu_47_real_rust_cargo_both_mutants_killed() {
-    let dir = sample();
+    let dir = copy_mu47("rust");
     let out = run(
         dir.path(),
         &[
@@ -79,7 +60,7 @@ fn mu_47_real_rust_cargo_both_mutants_killed() {
 #[test]
 #[ignore]
 fn mu_47_real_rust_cargo_left_out_test_is_refused() {
-    let dir = sample();
+    let dir = copy_mu47("rust");
     let out = run(
         dir.path(),
         &[

@@ -4,10 +4,9 @@
 
 mod common;
 
-use common::{Out, project, run_env};
+use common::{Out, copy_mu47, guess_line, run_env};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const FOO_TEST: &str = "package pkg\n\nimport \"testing\"\n\nfunc TestLt(t *testing.T) {\n\tif !Lt(1, 2) {\n\t\tt.Fatal(\"lt\")\n\t}\n\tif Lt(1, 1) {\n\t\tt.Fatal(\"lt equal\")\n\t}\n}\n";
 
@@ -17,20 +16,8 @@ struct Sample {
 }
 
 fn sample(fixture: &str) -> Sample {
-    let dir = project();
+    let dir = copy_mu47(fixture);
     let cache = tempfile::tempdir().expect("go cache tempdir");
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("mu47")
-        .join(fixture);
-    let copied = Command::new("cp")
-        .arg("-R")
-        .arg(from.join("."))
-        .arg(dir.path())
-        .status()
-        .expect("spawn cp");
-    assert!(copied.success(), "could not copy fixture {fixture}");
     Sample { dir, cache }
 }
 
@@ -69,13 +56,6 @@ fn mutate(sample: &Sample) -> Out {
         ],
         sample.cache.path(),
     )
-}
-
-fn guess_line(out: &Out) -> &str {
-    out.stderr
-        .lines()
-        .find(|line| line.starts_with("Matching test first: "))
-        .unwrap_or_else(|| panic!("no guess line:\n{}", out.stderr))
 }
 
 // MU-47 real Go: the matching test kills one mutant, and another test kills the second one.

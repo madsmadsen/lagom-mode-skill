@@ -5,10 +5,8 @@
 
 mod common;
 
-use common::{Out, project, run_env};
+use common::{Out, copy_mu47, guess_line, has_line, run_env};
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 
 const FOO: &str = "src/Demo/Foo.cs";
 const TEST_PROJECT: &str = "tests/Demo.Tests/Demo.Tests.csproj";
@@ -21,20 +19,8 @@ struct Sample {
 }
 
 fn sample() -> Sample {
-    let dir = project();
+    let dir = copy_mu47("csharp");
     let home = tempfile::tempdir().expect("dotnet home tempdir");
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("mu47")
-        .join("csharp");
-    let copied = Command::new("cp")
-        .arg("-R")
-        .arg(from.join("."))
-        .arg(dir.path())
-        .status()
-        .expect("spawn cp");
-    assert!(copied.success(), "could not copy the C# fixture");
     Sample { dir, home }
 }
 
@@ -50,20 +36,6 @@ fn mutate(sample: &Sample) -> Out {
             ("DOTNET_NOLOGO", "1"),
         ],
     )
-}
-
-fn guess_line(out: &Out) -> String {
-    let found = out
-        .stderr
-        .lines()
-        .find(|line| line.starts_with("Matching test first: "));
-    found
-        .unwrap_or_else(|| panic!("no guess line:\n{}", out.stderr))
-        .to_owned()
-}
-
-fn has_line(text: &str, wanted: &str) -> bool {
-    text.lines().any(|line| line == wanted)
 }
 
 fn add_compile_remove(sample: &Sample, relative: &str) {

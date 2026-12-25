@@ -5,10 +5,9 @@
 
 mod common;
 
-use common::{Out, project, run};
+use common::{Out, copy_mu47, guess_line, has_line, run};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const GUESS_LINE: &str = "Matching test first: mvn -q test -DexcludeTags=no-mutate -Dtest=com/example/FooTest -Dsurefire.failIfNoSpecifiedTests=false";
 const DROPPED: &str =
@@ -78,42 +77,11 @@ const METHOD_PROFILE: &str = r#"  <profiles>
 </project>
 "#;
 
-fn sample() -> tempfile::TempDir {
-    let dir = project();
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("mu47")
-        .join("java");
-    let copied = Command::new("cp")
-        .arg("-R")
-        .arg(from.join("."))
-        .arg(dir.path())
-        .status()
-        .expect("spawn cp");
-    assert!(copied.success(), "could not copy the Java fixture");
-    dir
-}
-
 fn mutate(dir: &Path) -> Out {
     run(
         dir,
         &["--no-coverage", "--mutate-all", "--max-workers", "1", FOO],
     )
-}
-
-fn guess_line(out: &Out) -> String {
-    let found = out
-        .stderr
-        .lines()
-        .find(|line| line.starts_with("Matching test first: "));
-    found
-        .unwrap_or_else(|| panic!("no guess line:\n{}", out.stderr))
-        .to_owned()
-}
-
-fn has_line(text: &str, wanted: &str) -> bool {
-    text.lines().any(|line| line == wanted)
 }
 
 // MU-47 real Maven: the matching test kills one mutant and another test kills the second one.
@@ -122,7 +90,7 @@ fn has_line(text: &str, wanted: &str) -> bool {
 #[test]
 #[ignore]
 fn mu_47_real_java_maven_both_mutants_killed() {
-    let dir = sample();
+    let dir = copy_mu47("java");
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 0,
@@ -155,7 +123,7 @@ fn mu_47_real_java_maven_both_mutants_killed() {
 #[test]
 #[ignore]
 fn mu_47_real_java_maven_left_out_test() {
-    let dir = sample();
+    let dir = copy_mu47("java");
     let pom_path = dir.path().join("pom.xml");
     let clean_pom = fs::read_to_string(&pom_path).expect("pom");
     let excluded = clean_pom.replace(POM_VERSION, &format!("{POM_VERSION}{EXCLUDE_CONFIG}"));
@@ -217,7 +185,7 @@ fn mu_47_real_java_maven_left_out_test() {
 #[test]
 #[ignore]
 fn mu_47_real_java_maven_same_class_name_in_two_packages() {
-    let dir = sample();
+    let dir = copy_mu47("java");
     let other = dir.path().join("src/test/java/org/other/FooTest.java");
     fs::create_dir_all(other.parent().expect("parent")).expect("create package");
     fs::write(other, OTHER_PACKAGE_TEST).expect("write other package test");
@@ -260,7 +228,7 @@ fn mu_47_real_java_maven_same_class_name_in_two_packages() {
 #[test]
 #[ignore]
 fn mu_47_real_java_maven_excluded_method_drops_guess() {
-    let dir = sample();
+    let dir = copy_mu47("java");
     fs::write(
         dir.path().join("src/test/java/com/example/FooTest.java"),
         TWO_METHOD_TEST,

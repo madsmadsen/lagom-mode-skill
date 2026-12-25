@@ -5,11 +5,10 @@
 
 mod common;
 
-use common::{Out, project, run_env};
+use common::{Out, copy_mu47, guess_line, has_line, run_env};
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 const SPECLJ_GUESS: &str =
     "Matching test first: clj -M:spec --tag '~no-mutate' spec/a/foo_spec.clj";
@@ -17,23 +16,6 @@ const COGNITECT_GUESS: &str = "Matching test first: clj -M:test -n a.foo-test";
 const DROPPED: &str = "Matching test dropped: the guessed command ran no test";
 const FOO_SPEC: &str = "(ns a.foo-spec\n  (:require [speclj.core :refer :all]\n            [a.foo :as foo]))\n\n(describe \"foo\"\n  (it \"lt\"\n    (should (foo/lt 1 2))\n    (should-not (foo/lt 1 1))))\n";
 const FOO_TEST: &str = "(ns a.foo-test\n  (:require [clojure.test :refer :all]\n            [a.foo :as foo]))\n\n(deftest lt-test\n  (is (foo/lt 1 2))\n  (is (not (foo/lt 1 1))))\n";
-
-fn sample(fixture: &str) -> tempfile::TempDir {
-    let dir = project();
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("fixtures")
-        .join("mu47")
-        .join(fixture);
-    let copied = Command::new("cp")
-        .arg("-R")
-        .arg(from.join("."))
-        .arg(dir.path())
-        .status()
-        .expect("spawn cp");
-    assert!(copied.success(), "could not copy the {fixture} fixture");
-    dir
-}
 
 /// Homebrew's openjdk is keg-only, so macOS `/usr/bin/java` cannot find it without
 /// `JAVA_HOME`. The clojure launcher honors `JAVA_CMD`.
@@ -60,24 +42,13 @@ fn mutate(dir: &Path) -> Out {
     )
 }
 
-fn guess_line(out: &Out) -> &str {
-    out.stderr
-        .lines()
-        .find(|line| line.starts_with("Matching test first: "))
-        .unwrap_or_else(|| panic!("no guess line:\n{}", out.stderr))
-}
-
-fn has_line(text: &str, wanted: &str) -> bool {
-    text.lines().any(|line| line == wanted)
-}
-
 // MU-47 real Speclj: the matching spec kills one mutant and another spec kills the second one.
 // Both are KILLED, stderr names the guessed command, and it says that the guess killed one
 // mutant.
 #[test]
 #[ignore]
 fn mu_47_real_clojure_speclj_both_mutants_killed() {
-    let dir = sample("clojure_speclj");
+    let dir = copy_mu47("clojure_speclj");
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 0,
@@ -111,7 +82,7 @@ fn mu_47_real_clojure_speclj_both_mutants_killed() {
 #[test]
 #[ignore]
 fn mu_47_real_clojure_speclj_left_out_test() {
-    let dir = sample("clojure_speclj_left_out");
+    let dir = copy_mu47("clojure_speclj_left_out");
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 3,
@@ -160,7 +131,7 @@ fn mu_47_real_clojure_speclj_left_out_test() {
 #[test]
 #[ignore]
 fn mu_47_real_clojure_cognitect_both_mutants_killed() {
-    let dir = sample("clojure_cognitect");
+    let dir = copy_mu47("clojure_cognitect");
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 0,
@@ -194,7 +165,7 @@ fn mu_47_real_clojure_cognitect_both_mutants_killed() {
 #[test]
 #[ignore]
 fn mu_47_real_clojure_cognitect_left_out_test() {
-    let dir = sample("clojure_cognitect_left_out");
+    let dir = copy_mu47("clojure_cognitect_left_out");
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 3,
@@ -241,7 +212,7 @@ fn mu_47_real_clojure_cognitect_left_out_test() {
 // on PATH, the baseline fails with exit code 2, as a real test does.
 #[test]
 fn mu_47_clojure_missing_tool_fails() {
-    let dir = sample("clojure_speclj");
+    let dir = copy_mu47("clojure_speclj");
     let empty = tempfile::tempdir().expect("empty PATH dir");
     let path = empty.path().display().to_string();
     let out = run_env(
