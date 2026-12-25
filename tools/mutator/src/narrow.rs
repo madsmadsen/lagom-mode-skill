@@ -1562,55 +1562,50 @@ mod golang {
         if let Some(value) = env_value(env, "GOFLAGS").filter(|value| !value.is_empty()) {
             return goflags_refusal_reason(&value);
         }
-        let text = fs::read_to_string(goenv_file(env)?).ok()?;
-        let mut refusal = None;
+        goenv_files(env).iter().find_map(|path| goenv_refusal(path))
+    }
+
+    fn goenv_refusal(path: &Path) -> Option<String> {
+        let text = fs::read_to_string(path).ok()?;
         for line in text.lines() {
             let Some(value) = line.strip_prefix("GOFLAGS=") else {
                 continue;
             };
             let value = value.trim_end_matches('\r');
             if !value.is_empty() {
-                refusal = goflags_refusal_reason(value);
+                if let Some(reason) = goflags_refusal_reason(value) {
+                    return Some(reason);
+                }
             }
         }
-        refusal
+        None
     }
 
-    /// The Go environment file of the user, or none when GOENV is `off`.
-    fn goenv_file(env: &[String]) -> Option<PathBuf> {
+    /// The Go environment files of the user. Paths that Go reads on another system are
+    /// checked too, so a file there makes no guess.
+    pub(super) fn goenv_files(env: &[String]) -> Vec<PathBuf> {
         match env_value(env, "GOENV") {
-            Some(value) if value == "off" => None,
-            Some(value) if !value.is_empty() => Some(PathBuf::from(value)),
-            _ => user_config_dir(env).map(|dir| dir.join("go").join("env")),
-        }
-    }
-
-    fn user_config_dir(env: &[String]) -> Option<PathBuf> {
-        #[cfg(target_os = "macos")]
-        {
-            env_value(env, "HOME")
-                .filter(|home| !home.is_empty())
-                .map(|home| {
-                    PathBuf::from(home)
-                        .join("Library")
-                        .join("Application Support")
-                })
-        }
-        #[cfg(all(unix, not(target_os = "macos")))]
-        {
-            env_value(env, "XDG_CONFIG_HOME")
-                .filter(|dir| !dir.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| {
-                    env_value(env, "HOME")
-                        .filter(|home| !home.is_empty())
-                        .map(|home| PathBuf::from(home).join(".config"))
-                })
-        }
-        #[cfg(not(any(target_os = "macos", unix)))]
-        {
-            let _ = env;
-            None
+            Some(value) if value == "off" => Vec::new(),
+            Some(value) if !value.is_empty() => vec![PathBuf::from(value)],
+            _ => {
+                let mut paths = Vec::new();
+                if let Some(home) = env_value(env, "HOME").filter(|value| !value.is_empty()) {
+                    paths.push(
+                        PathBuf::from(&home)
+                            .join("Library")
+                            .join("Application Support")
+                            .join("go")
+                            .join("env"),
+                    );
+                    paths.push(PathBuf::from(home).join(".config").join("go").join("env"));
+                }
+                if let Some(config) =
+                    env_value(env, "XDG_CONFIG_HOME").filter(|value| !value.is_empty())
+                {
+                    paths.push(PathBuf::from(config).join("go").join("env"));
+                }
+                paths
+            }
         }
     }
 
@@ -1816,7 +1811,7 @@ mod golang {
         if left_out_by_glob(relative) {
             return Err("a folder of the package is left out by ./...".to_owned());
         }
-        if go_mod_has_ignore(&module) {
+        if go_mod_has_ignore(&module)? {
             return Err("the module file has an ignore directive".to_owned());
         }
         if !relative.to_str().is_some_and(python::safe_argument) {
@@ -1841,16 +1836,13 @@ mod golang {
         })
     }
 
-    /// Whether go.mod holds an `ignore` directive. A module that cannot be read counts as
-    /// having one, because the rule cannot then be sure that ./... runs the package.
-    fn go_mod_has_ignore(module: &Path) -> bool {
-        let Ok(text) = fs::read_to_string(module.join("go.mod")) else {
-            return true;
-        };
-        go_mod_text_has_ignore(&text)
+    fn go_mod_has_ignore(module: &Path) -> Result<bool, String> {
+        let text = fs::read_to_string(module.join("go.mod"))
+            .map_err(|_| "the module file cannot be read".to_owned())?;
+        Ok(go_mod_text_has_ignore(&text))
     }
 
-    fn go_mod_text_has_ignore(text: &str) -> bool {
+    pub(super) fn go_mod_text_has_ignore(text: &str) -> bool {
         let mut depth = 0i32;
         for line in text.lines() {
             let line = line.split("//").next().unwrap_or("").trim();
@@ -4416,6 +4408,8 @@ mod tests {
             ("-race", false),
             ("-failfast", false),
             ("-tags=integration", false),
+            ("-tags=", true),
+            ("-tags=-x", true),
             ("-count=2", false),
             ("-count=0", true),
             ("-tags integration", true),
@@ -4436,6 +4430,93 @@ mod tests {
                 "{value:?}"
             );
         }
+        let env_words = |words: &[&str]| -> Vec<String> {
+            words.iter().map(|word| (*word).to_owned()).collect()
+        };
+        assert!(golang::goenv_files(&env_words(&["GOENV=off"])).is_empty());
+        assert_eq!(
+            golang::goenv_files(&env_words(&["GOENV=/tmp/x"])),
+            vec![PathBuf::from("/tmp/x")]
+        );
+        assert!(
+            golang::goenv_files(&env_words(&["GOENV=", "HOME=", "XDG_CONFIG_HOME="])).is_empty()
+        );
+        let home_paths =
+            golang::goenv_files(&env_words(&["GOENV=", "HOME=/home/x", "XDG_CONFIG_HOME="]));
+        assert!(
+            home_paths.contains(&PathBuf::from("/home/x/Library/Application Support/go/env")),
+            "{home_paths:?}"
+        );
+        assert!(
+            home_paths.contains(&PathBuf::from("/home/x/.config/go/env")),
+            "{home_paths:?}"
+        );
+        assert_eq!(
+            golang::goenv_files(&env_words(&["GOENV=", "HOME=", "XDG_CONFIG_HOME=/cfg"])),
+            vec![PathBuf::from("/cfg/go/env")]
+        );
+        let home = tempdir().expect("tempdir");
+        let home_word = format!("HOME={}", home.path().display());
+        let default_command = |extra: &[&str]| {
+            let mut words = vec![home_word.clone()];
+            words.extend(extra.iter().map(|word| (*word).to_owned()));
+            words.extend(["go".to_owned(), "test".to_owned(), "./pkg".to_owned()]);
+            Command::Argv(words)
+        };
+        let mac_env = home.path().join("Library/Application Support/go/env");
+        fs::create_dir_all(mac_env.parent().expect("parent")).expect("mkdir");
+        fs::write(&mac_env, "GOPROXY=off\nGOFLAGS=-run=TestLt\n").expect("write");
+        assert_eq!(
+            go_narrow_at(root.path(), root.path(), &source, &default_command(&[])),
+            Narrowed::Refused("GOFLAGS has -run or -skip".to_owned())
+        );
+        fs::remove_file(&mac_env).expect("remove");
+        let config_env = home.path().join(".config/go/env");
+        fs::create_dir_all(config_env.parent().expect("parent")).expect("mkdir");
+        fs::write(&config_env, "GOFLAGS=-run=TestLt\n").expect("write");
+        assert_eq!(
+            go_narrow_at(root.path(), root.path(), &source, &default_command(&[])),
+            Narrowed::Refused("GOFLAGS has -run or -skip".to_owned())
+        );
+        fs::write(&config_env, "GOFLAGS=\n").expect("write");
+        assert!(matches!(
+            go_narrow_at(root.path(), root.path(), &source, &default_command(&[])),
+            Narrowed::Guess(_)
+        ));
+        fs::write(&config_env, "GOFLAGS=-run=TestLt\n").expect("write");
+        assert!(matches!(
+            go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &default_command(&["GOENV=off"])
+            ),
+            Narrowed::Guess(_)
+        ));
+        assert_eq!(
+            go_narrow_at(
+                root.path(),
+                root.path(),
+                &source,
+                &default_command(&["GOENV="])
+            ),
+            Narrowed::Refused("GOFLAGS has -run or -skip".to_owned())
+        );
+        let xdg = tempdir().expect("tempdir");
+        let xdg_env = xdg.path().join("go/env");
+        fs::create_dir_all(xdg_env.parent().expect("parent")).expect("mkdir");
+        fs::write(&xdg_env, "GOFLAGS=-run=TestLt\n").expect("write");
+        let command = Command::Argv(vec![
+            format!("HOME={}", xdg.path().join("empty").display()),
+            format!("XDG_CONFIG_HOME={}", xdg.path().display()),
+            "go".to_owned(),
+            "test".to_owned(),
+            "./pkg".to_owned(),
+        ]);
+        assert_eq!(
+            go_narrow_at(root.path(), root.path(), &source, &command),
+            Narrowed::Refused("GOFLAGS has -run or -skip".to_owned())
+        );
     }
 
     // R87: a ./... target whose package has a folder that starts with _ or . gives no guess,
@@ -4477,6 +4558,43 @@ mod tests {
         assert_eq!(
             found.command,
             Command::Shell("go test ./pkg/normal -run '^(TestLt)$' -count=1".to_owned())
+        );
+        for (text, wanted) in [
+            ("module example.com/demo\n", false),
+            ("module example.com/demo\n\nignore ./pkg/secret\n", true),
+            ("module example.com/demo\n\nignore\t./pkg\n", true),
+            ("module example.com/demo\n\nignore(\"./pkg\")\n", true),
+            ("module example.com/demo\n\nignore\n", true),
+            (
+                "module example.com/demo\n\nrequire (\n\tignore v1.0.0\n)\n",
+                false,
+            ),
+            ("module example.com/demo\n\n// ignore ./pkg\n", false),
+            (
+                "module example.com/demo\n\nignore ./pkg\nrequire (\n\tignore v1.0.0\n)\n",
+                true,
+            ),
+            (
+                "module example.com/demo\n\nrequire (\n\tignore v1.0.0\n)\n\nignore ./pkg\n",
+                true,
+            ),
+        ] {
+            assert_eq!(golang::go_mod_text_has_ignore(text), wanted, "{text:?}");
+        }
+        let bad = tempdir().expect("tempdir");
+        fs::write(bad.path().join("go.mod"), [0xffu8]).expect("write");
+        let bad_folder = bad.path().join("pkg");
+        fs::create_dir_all(&bad_folder).expect("mkdir");
+        fs::write(bad_folder.join("foo.go"), GO_SOURCE).expect("write");
+        fs::write(bad_folder.join("foo_test.go"), GO_TEST_ONE).expect("write");
+        assert_eq!(
+            go_narrow_at(
+                bad.path(),
+                bad.path(),
+                &bad_folder.join("foo.go"),
+                &command_glob()
+            ),
+            Narrowed::Refused("the module file cannot be read".to_owned())
         );
         let ignored = tempdir().expect("tempdir");
         fs::write(
