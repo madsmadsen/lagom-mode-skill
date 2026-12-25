@@ -2656,8 +2656,8 @@ mod csharp {
         Ok(files)
     }
 
-    /// The project file, the `Directory.Build.props` and `Directory.Build.targets` files above
-    /// it, and the files they import, in evaluation order.
+    /// The project file and the `Directory.Build.props` and `Directory.Build.targets` files
+    /// above it, in evaluation order.
     fn project_build_files(project: &Path) -> Vec<PathBuf> {
         let folder = parent_dir(project);
         let ancestors = || folder.ancestors();
@@ -2700,36 +2700,39 @@ mod csharp {
                             .to_owned(),
                     );
                 }
-                files.extend(expand_compile_pattern(folder, &pattern));
+                files.extend(expand_pattern(folder, &pattern));
             }
         }
         for import in import_paths(&text) {
             if unresolved_pattern(&import) {
+                if shared_build_import(&import) {
+                    continue;
+                }
                 return Err("a project file has an Import value that cannot be resolved".to_owned());
             }
-            let path = normalized_path(&parent_dir(file).join(import.replace('\\', "/")));
-            if path.is_file() {
+            for path in expand_pattern(&parent_dir(file), &import) {
                 collect_build_includes(&path, folder, visited, files)?;
             }
         }
         Ok(())
     }
 
-    /// The `Project` paths of the `Import` elements of one build file.
+    /// The `Project` values of the `Import` elements of one build file, split on semicolons.
     fn import_paths(text: &str) -> Vec<String> {
         let mut paths = Vec::new();
         for tag in IMPORT_TAG.captures_iter(text) {
             let tag = tag.name("attributes").map_or("", |name| name.as_str());
-            for capture in TAG_ATTRIBUTE.captures_iter(tag) {
-                if !capture[1].eq_ignore_ascii_case("project") {
-                    continue;
-                }
-                if let Some(value) = capture.get(2).or_else(|| capture.get(3)) {
-                    paths.push(value.as_str().trim().to_owned());
-                }
-            }
+            paths.extend(attribute_patterns(tag, "project"));
         }
         paths
+    }
+
+    /// True for the documented `GetPathOfFileAbove` import of a shared build file above the
+    /// project, which `project_build_files` already reads.
+    fn shared_build_import(pattern: &str) -> bool {
+        pattern.contains("GetPathOfFileAbove")
+            && (pattern.contains("Directory.Build.props")
+                || pattern.contains("Directory.Build.targets"))
     }
 
     /// True for an MSBuild value that holds a property or item reference, or a `?` wildcard,
@@ -2740,9 +2743,14 @@ mod csharp {
 
     /// The `Include` patterns of one MSBuild element, split on semicolons.
     fn compile_patterns(tag: &str) -> Vec<String> {
+        attribute_patterns(tag, "include")
+    }
+
+    /// The values of one attribute of an MSBuild element, split on semicolons.
+    fn attribute_patterns(tag: &str, attribute: &str) -> Vec<String> {
         let mut patterns = Vec::new();
         for capture in TAG_ATTRIBUTE.captures_iter(tag) {
-            if !capture[1].eq_ignore_ascii_case("include") {
+            if !capture[1].eq_ignore_ascii_case(attribute) {
                 continue;
             }
             let value = capture
@@ -2754,8 +2762,8 @@ mod csharp {
         patterns
     }
 
-    /// The files that one `Compile Include` pattern names, relative to the project folder.
-    fn expand_compile_pattern(folder: &Path, pattern: &str) -> Vec<PathBuf> {
+    /// The files that one `Compile Include` or `Import` pattern names, relative to `folder`.
+    fn expand_pattern(folder: &Path, pattern: &str) -> Vec<PathBuf> {
         let joined = folder.join(pattern.replace('\\', "/"));
         let path = normalized_path(&joined);
         if !has_wildcard(&path) {
@@ -2851,7 +2859,7 @@ mod csharp {
             };
             let path = entry.path();
             if rest.is_empty() {
-                if kind.is_file() {
+                if path.is_file() {
                     found.push(path);
                 }
             } else if kind.is_dir() {
@@ -2872,7 +2880,7 @@ mod csharp {
             let path = entry.path();
             if kind.is_dir() {
                 collect_files(&path, found);
-            } else if kind.is_file() {
+            } else if path.is_file() {
                 found.push(path);
             }
         }

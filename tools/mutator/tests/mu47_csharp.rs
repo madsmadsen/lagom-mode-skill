@@ -1614,4 +1614,181 @@ fn mu_47_csharp_compile_include_link_cycle() {
         refused(root.path(), &argv(&["dotnet", "test"])),
         "a file that declares the test class holds Explicit"
     );
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"..\\Shared\\**\\*.cs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Outside/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    let shared = root.path().join("tests/Shared");
+    fs::create_dir_all(&shared).expect("shared folder");
+    std::os::unix::fs::symlink(root.path().join("tests/Outside"), shared.join("Linked"))
+        .expect("link dir");
+    assert!(
+        matches!(
+            csharp_narrow(
+                root.path(),
+                root.path(),
+                SOURCE_PATH,
+                &argv(&["dotnet", "test"])
+            ),
+            Narrowed::Guess(_)
+        ),
+        "the search follows a folder link to a file that holds Explicit"
+    );
+}
+
+// R97, R100: an Import value with a star wildcard or a semicolon list is searched (F115).
+#[test]
+fn mu_47_csharp_import_wildcard_and_list() {
+    for (import, second) in [
+        ("..\\Shared\\*.projitems", None),
+        (
+            "..\\Shared\\A.projitems;..\\Shared\\B.projitems",
+            Some("<Project />\n"),
+        ),
+    ] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Project=\"{import}\" />\n  </ItemGroup>\n</Project>\n"
+            ),
+        );
+        if let Some(text) = second {
+            write(root.path(), "tests/Shared/A.projitems", text);
+        }
+        let name = if second.is_some() {
+            "B.projitems"
+        } else {
+            "Shared.projitems"
+        };
+        write(
+            root.path(),
+            &format!("tests/Shared/{name}"),
+            "<Project>\n  <ItemGroup>\n    <Compile Include=\"..\\Shared\\Part.cs\" />\n  </ItemGroup>\n</Project>\n",
+        );
+        write(
+            root.path(),
+            "tests/Shared/Part.cs",
+            "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a file that declares the test class holds Explicit",
+            "{import}"
+        );
+    }
+}
+
+// R97, R100: an Import value with a property reference, an item reference or a `?` wildcard
+// refuses the guess (F110).
+#[test]
+fn mu_47_csharp_import_unresolved() {
+    for import in [
+        "..\\Shared\\$(SharedDir)\\Shared.projitems",
+        "..\\Shared\\@(SharedImports)",
+        "..\\Shared\\Shared?.projitems",
+        "..\\Shared\\$(Dir)\\Directory.Build.props",
+        "$([MSBuild]::GetPathOfFileAbove('Other.props', '$(MSBuildThisFileDirectory)../'))",
+    ] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Project=\"{import}\" />\n  </ItemGroup>\n</Project>\n"
+            ),
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a project file has an Import value that cannot be resolved",
+            "{import}"
+        );
+    }
+}
+
+// R97, R100: the documented GetPathOfFileAbove import of Directory.Build.props resolves,
+// because the port already reads shared build files above the project (F116).
+#[test]
+fn mu_47_csharp_import_above_chain() {
+    for name in ["Directory.Build.props", "Directory.Build.targets"] {
+        let chain = format!(
+            "<Import Project=\"$([MSBuild]::GetPathOfFileAbove('{name}', '$(MSBuildThisFileDirectory)../'))\" />"
+        );
+        let project = |value: &str| {
+            format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    {value}\n  </ItemGroup>\n</Project>\n"
+            )
+        };
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &project(&chain),
+        );
+        assert!(
+            matches!(
+                csharp_narrow(
+                    root.path(),
+                    root.path(),
+                    SOURCE_PATH,
+                    &argv(&["dotnet", "test"])
+                ),
+                Narrowed::Guess(_)
+            ),
+            "the chain import refuses the guess for {name}"
+        );
+        let root = sample();
+        write(
+            root.path(),
+            &format!("tests/{name}"),
+            "<Project><PropertyGroup><VSTestTestCaseFilter>x</VSTestTestCaseFilter></PropertyGroup></Project>\n",
+        );
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &project(&chain),
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a project file sets a test filter or run settings property",
+            "{name}"
+        );
+    }
+}
+
+// R97, R100: a Compile Include wildcard finds a source file that is a link (F117).
+#[test]
+fn mu_47_csharp_compile_include_link_file() {
+    for pattern in ["..\\Shared\\*.cs", "..\\Shared\\**"] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"{pattern}\" />\n  </ItemGroup>\n</Project>\n"
+            ),
+        );
+        let outside = root.path().join("Outside.cs");
+        fs::write(
+            &outside,
+            "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+        )
+        .expect("write linked file");
+        let shared = root.path().join("tests/Shared");
+        fs::create_dir_all(&shared).expect("shared folder");
+        std::os::unix::fs::symlink(&outside, shared.join("Linked.cs")).expect("link file");
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a file that declares the test class holds Explicit",
+            "{pattern}"
+        );
+    }
 }
