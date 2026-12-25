@@ -205,6 +205,25 @@ fn matching_files_with(
     enter: impl Fn(&Path) -> bool,
     accept: impl Fn(&Path) -> bool,
 ) -> Vec<PathBuf> {
+    matching_files_inner(cwd, enter, accept, false)
+}
+
+/// Files below `cwd` that `accept` takes, in sorted order. It returns a file that is a link,
+/// and it does not follow a folder link.
+fn matching_files_with_file_links(
+    cwd: &Path,
+    enter: impl Fn(&Path) -> bool,
+    accept: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    matching_files_inner(cwd, enter, accept, true)
+}
+
+fn matching_files_inner(
+    cwd: &Path,
+    enter: impl Fn(&Path) -> bool,
+    accept: impl Fn(&Path) -> bool,
+    file_links: bool,
+) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut pending = vec![cwd.to_path_buf()];
     while let Some(current) = pending.pop() {
@@ -220,7 +239,7 @@ fn matching_files_with(
                 if enter(&path) {
                     pending.push(path);
                 }
-            } else if kind.is_file() && accept(&path) {
+            } else if (kind.is_file() || (file_links && path.is_file())) && accept(&path) {
                 found.push(path);
             }
         }
@@ -2295,10 +2314,10 @@ mod csharp {
             .file_stem()
             .and_then(OsStr::to_str)
             .unwrap_or_default();
-        let decls = solution_declarations(&projects, wanted)?;
+        let (decls, build_files) = solution_declarations(&projects, wanted)?;
         let (namespace, class) = test_namespace(&decls, &test_file, wanted)?;
         check_class(&decls, &flags, project_index, &namespace, &class, wanted)?;
-        check_files(&solution, &projects, &test_projects)?;
+        check_files(&solution, &test_projects, &build_files)?;
         Ok(Some(build_guess(
             command, &parsed, cwd, &test_file, &namespace, wanted,
         )))
@@ -2462,13 +2481,13 @@ mod csharp {
 
     fn check_files(
         solution: &Path,
-        projects: &[PathBuf],
         test_projects: &[(usize, PathBuf)],
+        build_files: &[PathBuf],
     ) -> Result<(), String> {
         if has_runsettings(solution, test_projects) {
             return Err("the project has a .runsettings file".to_owned());
         }
-        if has_filter_property(projects) {
+        if has_filter_property(build_files) {
             return Err("a project file sets a test filter or run settings property".to_owned());
         }
         Ok(())
@@ -2610,10 +2629,11 @@ mod csharp {
         })
     }
 
-    /// The `.cs` files below a project folder that the build compiles, in sorted order.
+    /// The `.cs` files below a project folder that the build compiles, in sorted order. It
+    /// returns a source file that is a link and does not follow a link to a folder.
     fn source_files(project: &Path) -> Vec<PathBuf> {
         let folder = parent_dir(project);
-        matching_files_with(
+        matching_files_with_file_links(
             folder,
             |path| compiled_enter_dir(folder, path),
             |path| path.extension().and_then(OsStr::to_str) == Some("cs"),
@@ -2631,30 +2651,40 @@ mod csharp {
     }
 
     /// The `.cs` files that a project compiles: the files below its folder and the files that
-    /// its `Compile Include` items and its shared build files add, in sorted order. It fails
-    /// when a pattern or an import cannot be resolved.
-    fn project_source_files(project: &Path) -> Result<Vec<PathBuf>, String> {
+    /// its `Compile Include` items and its shared build files add, in sorted order, with the
+    /// build files that the search reads. It fails when a pattern or an import cannot be
+    /// resolved.
+    fn project_source_files(project: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
         let mut files = source_files(project);
-        files.extend(compile_includes(project)?);
+        let (included, build_files) = compile_includes(project)?;
+        files.extend(included);
         files.sort();
         files.dedup();
-        Ok(files)
+        Ok((files, build_files))
     }
 
     /// The existing `.cs` files that the `Compile Include` items of a project and its shared
-    /// build files add.
-    fn compile_includes(project: &Path) -> Result<Vec<PathBuf>, String> {
+    /// build files add, with every build file that the search reads.
+    fn compile_includes(project: &Path) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
         let folder = parent_dir(project);
         let build_files = project_build_files(project);
         let mut visited = HashSet::new();
+        let mut read_build_files = Vec::new();
         let mut files = Vec::new();
         for file in &build_files {
-            collect_build_includes(file, folder, &build_files, &mut visited, &mut files)?;
+            collect_build_includes(
+                file,
+                folder,
+                &build_files,
+                &mut visited,
+                &mut read_build_files,
+                &mut files,
+            )?;
         }
         files.retain(|path| path.extension().and_then(OsStr::to_str) == Some("cs"));
         files.sort();
         files.dedup();
-        Ok(files)
+        Ok((files, read_build_files))
     }
 
     /// The project file and the `Directory.Build.props` and `Directory.Build.targets` files
@@ -2683,12 +2713,14 @@ mod csharp {
         folder: &Path,
         build_files: &[PathBuf],
         visited: &mut HashSet<PathBuf>,
+        read_build_files: &mut Vec<PathBuf>,
         files: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
         let key = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
         if !visited.insert(key) {
             return Ok(());
         }
+        read_build_files.push(file.to_path_buf());
         let Ok(bytes) = fs::read(file) else {
             return Ok(());
         };
@@ -2714,7 +2746,14 @@ mod csharp {
                 return Err("a project file has an Import value that cannot be resolved".to_owned());
             }
             for path in expand_pattern(&parent_dir(file), &import) {
-                collect_build_includes(&path, folder, build_files, visited, files)?;
+                collect_build_includes(
+                    &path,
+                    folder,
+                    build_files,
+                    visited,
+                    read_build_files,
+                    files,
+                )?;
             }
         }
         Ok(())
@@ -2730,24 +2769,56 @@ mod csharp {
         paths
     }
 
-    /// True for the documented `GetPathOfFileAbove` import of a shared build file above the
-    /// project, which `project_build_files` already reads. Only that file may hold the import,
-    /// and it must look up exactly `Directory.Build.props` or `Directory.Build.targets`.
+    /// True for the documented `GetPathOfFileAbove` import of `Directory.Build.props` or
+    /// `Directory.Build.targets`, which `project_build_files` already reads. The project file
+    /// or a shared build file above the project must hold the import. The value must be exactly
+    /// the call, look up a shared build file name, and start in the holder folder or above it.
     fn shared_build_import(pattern: &str, holder_read: bool) -> bool {
-        holder_read
-            && lookup_file_name(pattern).is_some_and(|name| {
-                name == "Directory.Build.props" || name == "Directory.Build.targets"
-            })
+        holder_read && lookup_arguments(pattern).is_some_and(lookup_import_ok)
     }
 
-    /// The first string argument of a `GetPathOfFileAbove` call, or `None` when the value does
-    /// not hold such a call.
-    fn lookup_file_name(pattern: &str) -> Option<&str> {
-        let rest = pattern.split_once("GetPathOfFileAbove(")?.1.trim_start();
-        let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
-        let rest = &rest[quote.len_utf8()..];
+    /// The arguments of a value that is exactly a `GetPathOfFileAbove` call, or `None`.
+    fn lookup_arguments(pattern: &str) -> Option<&str> {
+        pattern
+            .trim()
+            .strip_prefix("$([MSBuild]::GetPathOfFileAbove(")?
+            .strip_suffix("))")
+    }
+
+    /// True for a shared build file name and a start folder that is the holder folder or above.
+    fn lookup_import_ok(arguments: &str) -> bool {
+        let Some((file, start)) = arguments.split_once(',') else {
+            return false;
+        };
+        quoted_value(file).is_some_and(is_shared_build_name)
+            && quoted_value(start).is_some_and(is_shared_build_start)
+    }
+
+    /// The value of a quoted argument with no text around it.
+    fn quoted_value(text: &str) -> Option<&str> {
+        let text = text.trim();
+        let quote = text.chars().next().filter(|c| *c == '\'' || *c == '"')?;
+        let rest = &text[quote.len_utf8()..];
         let end = rest.find(quote)?;
-        Some(&rest[..end])
+        rest[end + quote.len_utf8()..]
+            .trim()
+            .is_empty()
+            .then_some(&rest[..end])
+    }
+
+    /// True when `name` is `Directory.Build.props` or `Directory.Build.targets`.
+    fn is_shared_build_name(name: &str) -> bool {
+        name == "Directory.Build.props" || name == "Directory.Build.targets"
+    }
+
+    /// True for `$(MSBuildThisFileDirectory)` with zero or more parent folders after it.
+    fn is_shared_build_start(value: &str) -> bool {
+        let Some(rest) = value.strip_prefix("$(MSBuildThisFileDirectory)") else {
+            return false;
+        };
+        rest.split(['/', '\\'])
+            .filter(|part| !part.is_empty())
+            .all(|part| part == "..")
     }
 
     /// True for an MSBuild value that holds a property or item reference, or a `?` wildcard,
@@ -2937,20 +3008,26 @@ mod csharp {
 
     /// The top level class declarations in every project of the solution, from each file that
     /// holds the word `wanted`.
-    fn solution_declarations(projects: &[PathBuf], wanted: &str) -> Result<Vec<Decl>, String> {
+    fn solution_declarations(
+        projects: &[PathBuf],
+        wanted: &str,
+    ) -> Result<(Vec<Decl>, Vec<PathBuf>), String> {
         let folders: Vec<PathBuf> = projects
             .iter()
             .map(|project| parent_dir(project).to_path_buf())
             .collect();
         let mut found = Vec::new();
+        let mut build_files = Vec::new();
         for (index, project) in projects.iter().enumerate() {
-            for file in project_source_files(project)? {
+            let (files, read_build_files) = project_source_files(project)?;
+            build_files.extend(read_build_files);
+            for file in files {
                 if owns_file(&folders, index, &file) {
                     found.extend(class_declarations(index, &file, wanted));
                 }
             }
         }
-        Ok(found)
+        Ok((found, build_files))
     }
 
     /// The declarations of the classes in one file, when the file holds the word `wanted`.
@@ -3101,17 +3178,12 @@ mod csharp {
         .is_empty()
     }
 
-    /// True when a project file, `Directory.Build.props` or `Directory.Build.targets` sets a
-    /// test filter or run settings property.
-    fn has_filter_property(projects: &[PathBuf]) -> bool {
-        projects.iter().any(|project| {
-            file_has_filter_property(project)
-                || parent_dir(project).ancestors().any(|dir| {
-                    ["Directory.Build.props", "Directory.Build.targets"]
-                        .iter()
-                        .any(|name| file_has_filter_property(&dir.join(name)))
-                })
-        })
+    /// True when a project file, shared build file or imported build file sets a test filter
+    /// or run settings property.
+    fn has_filter_property(build_files: &[PathBuf]) -> bool {
+        build_files
+            .iter()
+            .any(|path| file_has_filter_property(path))
     }
 
     fn file_has_filter_property(path: &Path) -> bool {

@@ -1489,3 +1489,12 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (71 passed).
 - Not run: a real dotnet run.
 
+
+## 2026-12-25: C# import call, imported filter and linked source review fixes (MU-47, W9 round 2, R18, R31, R32, R46, R97 to R101)
+
+- Why: the round 1 review findings F120, F121, F122 and F123 stayed open. The `GetPathOfFileAbove` exception ignored the start folder and accepted text around the call, the filter property search did not read imported build files, the source search skipped a linked source file directly in a project folder, and the comment still said only a shared build file may hold the import.
+- `src/narrow.rs`: `shared_build_import` now accepts only a value that is exactly `$([MSBuild]::GetPathOfFileAbove(...))`, with a shared build file name and a start folder of `$(MSBuildThisFileDirectory)` with zero or more parent folders (F120). The build traversal now returns every build file that it reads, so `has_filter_property` checks imported build files too (F122). `matching_files_with_file_links` returns linked files for the source search and does not follow a folder link, while the matching test and `.runsettings` walks keep their link rule (F123). The `shared_build_import` comment now says the project file or a shared build file above it may hold the import (F121).
+- `tests/mu47_csharp.rs`: `mu_47_csharp_import_shared_build_closed` covers a start folder that is not the holder folder or above it, text around the call and an omitted start folder. `mu_47_csharp_filter_property` covers a filter property in an imported build file. `mu_47_csharp_linked_source_file` covers a linked source file directly in a project folder.
+- `docs/prd/mutator.md`: C# rule 4 and AC-45 item 20 state the exact call, the start folder rule, imported build filter properties and the linked source file rule.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (72 passed), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_csharp_` (38 passed) and `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_real_csharp_ -- --ignored` (3 passed).
+- Not run: a real dotnet run beyond the ignored C# cases; the full item gate is next.

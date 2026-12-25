@@ -566,6 +566,22 @@ fn mu_47_csharp_filter_property() {
     let root = sample();
     write(
         root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Project=\"..\\..\\eng\\Test.props\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "eng/Test.props",
+        "<Project><PropertyGroup><VSTestTestCaseFilter>TestCategory!=Slow</VSTestTestCaseFilter></PropertyGroup></Project>\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a project file sets a test filter or run settings property"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
         "Directory.Build.props",
         "<Project><PropertyGroup><Other>x</Other></PropertyGroup></Project>\n",
     );
@@ -1787,6 +1803,25 @@ fn mu_47_csharp_import_shared_build_closed() {
         refused(root.path(), &argv(&["dotnet", "test"])),
         "a project file has an Import value that cannot be resolved"
     );
+    for import in [
+        "$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../../build/sub'))",
+        "$([System.IO.Path]::GetDirectoryName($([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))))/eng/Shared.props",
+        "$([MSBuild]::GetPathOfFileAbove('Directory.Build.props'))",
+    ] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Import Project=\"{import}\" />\n  </ItemGroup>\n</Project>\n"
+            ),
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a project file has an Import value that cannot be resolved",
+            "{import}"
+        );
+    }
     for name in [
         "My.Directory.Build.props",
         "Directory.Build.props.extra",
@@ -1872,4 +1907,22 @@ fn mu_47_csharp_compile_include_link_file() {
             "{pattern}"
         );
     }
+}
+
+// R97, R100: a linked source file directly in a project folder is searched (F123).
+#[test]
+fn mu_47_csharp_linked_source_file() {
+    let root = sample();
+    write(
+        root.path(),
+        "shared/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    let target = root.path().join("shared/Part.cs");
+    let link = root.path().join("tests/App.Tests/Part.cs");
+    std::os::unix::fs::symlink(target, link).expect("link file");
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
 }
