@@ -1589,3 +1589,11 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `README.md` and `skills/mutator/SKILL.md`: the Go `ignore` condition applies only to `./...`, the Go full forms list the package target of `go test`, and the Clojure focus rule names `.clj`, `.cljc` and links (F137).
 - `docs/prd/mutator.md`: Clojure rules 1 and 2 name the test folder of the command folder, and rule 1 states the focus-marker refusal; AC-45 item 22 lists the new cases (F141).
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_clojure_` (41 passed) and `cargo fmt --manifest-path tools/mutator/Cargo.toml --check` (exit 0).
+
+## 2026-12-25: cover narrow.rs under the W7 test command and clear dryer pairs (MU-47, W10, R33 to R37, R102 to R107)
+
+- Why: the whole-plan gate ran the W7 test command (`mu_47_shared_ mu_47_clojure_`) on `narrow.rs`, so the language unit tests and the Java and C# integration tests did not run. crapper scored the uncovered functions above 10, mutator left 107 forms uncovered with 46 survivors, and dryer found seven pairs in the test files.
+- `src/narrow.rs`: the unit test module name includes `mu_47_shared_`, so the W7 filter runs all narrow.rs unit tests. The Cognitect test now uses a sample with no Speclj spec, which kills the `.1 -> .0` survivor in `candidate`.
+- `tests/mu47_java.rs` and `tests/mu47_csharp.rs`: wrap the tests in modules whose names include `mu_47_shared_`, so the W7 filter runs them and covers the Java and C# narrow code.
+- `tests/common/mod.rs`: hold the shared `write_program` helper. `tests/mu47_java.rs`, `tests/mu47_shared.rs`, `tests/mu47_real_python.rs` and `tests/mu47_real_typescript.rs` use the shared helper, copy function and guess-line helper, and `tests/mu47_csharp.rs` reshapes its sample loop, so dryer reports no candidate pair.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_clojure_` (149 passed), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_clojure_` (7 passed), `cargo fmt --manifest-path tools/mutator/Cargo.toml --check` (exit 0), `cargo clippy --manifest-path tools/mutator/Cargo.toml --all-targets` (exit 0), crapper on `narrow.rs` (exit 0), mutator on `narrow.rs` (443 killed, 1 survivor before the added case; the added case kills line 2282), and dryer on the 75 changed files (0 candidates).

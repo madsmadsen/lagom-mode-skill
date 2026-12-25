@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Out, project, run_env};
+use common::{Out, guess_line, project, run_env};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -45,13 +45,6 @@ fn mutate(dir: &Path, file: &str, cache: &Path) -> Out {
         &["--no-coverage", "--mutate-all", "--max-workers", "1", file],
         &[("npm_config_cache", cache.to_str().expect("cache path"))],
     )
-}
-
-fn guess_line(out: &Out) -> &str {
-    out.stderr
-        .lines()
-        .find(|line| line.starts_with("Matching test first: "))
-        .unwrap_or_else(|| panic!("no guess line:\n{}", out.stderr))
 }
 
 fn assert_both_killed(out: &Out, file: &str, command: &str) {

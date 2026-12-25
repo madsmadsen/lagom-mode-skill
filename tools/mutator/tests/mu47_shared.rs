@@ -7,10 +7,10 @@
 
 mod common;
 
-use common::{Out, logged, project, run_env, snapshots, write};
+use common::{Out, logged, project, run_env, snapshots, write, write_program};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 const CARGO: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
@@ -43,15 +43,6 @@ fn setup(source: &str, tests: &[(&str, &str)]) -> Fixture {
         scratch,
         log,
     }
-}
-
-fn write_program(bin: &Path, name: &str, header: &str, body: &str) {
-    let path = bin.join(name);
-    let script = format!("{header}\n{body}\n");
-    fs::write(&path, script).expect("write fake program");
-    let mut permissions = fs::metadata(&path).expect("meta").permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&path, permissions).expect("chmod fake program");
 }
 
 impl Fixture {

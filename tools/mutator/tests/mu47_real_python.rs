@@ -5,30 +5,10 @@
 
 mod common;
 
-use common::{project, run};
+use common::{copy_mu47, run};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-fn copy_fixture(name: &str, to: &Path) {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/mu47")
-        .join(name);
-    copy_tree(&from, to);
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).expect("create dir");
-    for entry in fs::read_dir(from).expect("read fixture dir") {
-        let entry = entry.expect("dir entry");
-        let target = to.join(entry.file_name());
-        if entry.file_type().expect("file type").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).expect("copy fixture file");
-        }
-    }
-}
 
 fn make_venv(dir: &Path, pytest: bool) -> PathBuf {
     let venv = dir.join(".venv");
@@ -52,8 +32,7 @@ fn make_venv(dir: &Path, pytest: bool) -> PathBuf {
 }
 
 fn sample(fixture: &str, pytest: bool) -> (tempfile::TempDir, PathBuf) {
-    let dir = project();
-    copy_fixture(fixture, dir.path());
+    let dir = copy_mu47(fixture);
     let python = make_venv(dir.path(), pytest);
     (dir, python)
 }

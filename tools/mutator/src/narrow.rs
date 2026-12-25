@@ -3792,7 +3792,7 @@ fn node_total(rest: &str) -> Result<usize, ()> {
 }
 
 #[cfg(test)]
-mod tests {
+mod mu_47_shared_tests {
     use super::*;
     use crate::runner::Command;
     use tempfile::tempdir;
@@ -6927,11 +6927,6 @@ mod tests {
         let root = tempdir().expect("tempdir");
         write(root.path(), "deps.edn", TEST_DEPS);
         write(root.path(), "src/my_app/my_file.clj", CLJ_SOURCE);
-        write(
-            root.path(),
-            "spec/my_app/my_file_spec.clj",
-            "(ns my-app.my-file-spec)\n",
-        );
         write(
             root.path(),
             "test/my_app/my_file_test.clj",
