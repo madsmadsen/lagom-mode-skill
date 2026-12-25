@@ -425,7 +425,7 @@ fn mu_47_csharp_longer_name_ends_same() {
     );
     assert_eq!(
         refused(root.path(), &argv(&["dotnet", "test"])),
-        "another namespace in the solution ends in App.FooTest"
+        "another namespace in the solution ends in App.FooTest or holds it before a dot"
     );
 
     let root = sample();
@@ -842,12 +842,12 @@ fn mu_47_csharp_mstest_sdk_project() {
     ));
 }
 
-// R97: the walk skips hidden folders, bin, obj, node_modules and TestResults, and it does not
-// follow links.
+// R97, R100: the walk skips hidden folders and the direct bin and obj folders of a project, and
+// it enters node_modules, TestResults and deeper bin and obj folders, as the build does (F100).
 #[test]
 fn mu_47_csharp_skipped_folders() {
     let root = sample();
-    for folder in [".hidden", "bin", "obj", "node_modules", "TestResults"] {
+    for folder in [".hidden", "Features/.hidden", "bin", "obj"] {
         write(
             root.path(),
             &format!("tests/App.Tests/{folder}/FooTest.cs"),
@@ -863,6 +863,32 @@ fn mu_47_csharp_skipped_folders() {
         ),
         Narrowed::Guess(_)
     ));
+    for folder in [
+        "node_modules",
+        "TestResults",
+        "Features/bin",
+        "Features/obj",
+    ] {
+        let root = sample();
+        write(
+            root.path(),
+            &format!("tests/App.Tests/{folder}/Other.cs"),
+            "namespace MyApp;\npublic class FooTest { }\n",
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "another class in the solution has a full name that ends in App.FooTest",
+            "{folder}"
+        );
+    }
+    let root = sample();
+    fs::remove_file(root.path().join(TEST_PATH)).expect("remove test");
+    write(root.path(), "tests/App.Tests/TestResults/FooTest.cs", TEST);
+    let found = matching(root.path(), &argv(&["dotnet", "test"]));
+    assert_eq!(
+        found.test_path,
+        PathBuf::from("tests/App.Tests/TestResults/FooTest.cs")
+    );
     let root = sample();
     fs::remove_file(root.path().join(TEST_PATH)).expect("remove test");
     write(root.path(), "tests/App.Tests/Unit/FooTest.cs", TEST);
@@ -1139,6 +1165,25 @@ fn mu_47_csharp_filter_property_case() {
             refused(root.path(), &argv(&["dotnet", "test"])),
             "a project file sets a test filter or run settings property",
             "{file}"
+        );
+    }
+}
+
+// R46, R100: another namespace in the solution holds a part that the filter matches, also when
+// the matching name is in the middle of the namespace (F97).
+#[test]
+fn mu_47_csharp_deeper_namespace_filter_conflict() {
+    for namespace in ["MyApp.FooTest.Slow", "App.FooTest.Slow"] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/Other.cs",
+            &format!("namespace {namespace};\npublic class Cases {{ }}\n"),
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "another namespace in the solution ends in App.FooTest or holds it before a dot",
+            "{namespace}"
         );
     }
 }

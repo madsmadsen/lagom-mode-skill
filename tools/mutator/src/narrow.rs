@@ -2226,8 +2226,10 @@ mod csharp {
         "RunSettingsFilePath",
         "RunSettingsFile",
     ];
-    /// The folders that the walk does not enter.
+    /// The folders that the `.runsettings` walk does not enter.
     const SKIP_DIRS: [&str; 4] = ["bin", "obj", "node_modules", "TestResults"];
+    /// The output folders that the build leaves out directly in a project folder.
+    const OUTPUT_DIRS: [&str; 2] = ["bin", "obj"];
 
     /// A parsed `dotnet test` command.
     struct Parsed {
@@ -2235,7 +2237,7 @@ mod csharp {
         env: usize,
     }
 
-    /// A declaration of the matching test class in one source file.
+    /// A top level class declaration in one source file.
     struct Decl {
         project: usize,
         file: PathBuf,
@@ -2319,7 +2321,7 @@ mod csharp {
             .collect();
         let mut tests = Vec::new();
         for (position, (index, project)) in test_projects.iter().enumerate() {
-            for path in matching_test_files(parent_dir(project), names) {
+            for path in matching_test_files(project, names) {
                 if owns_file(&folders, position, &path) {
                     tests.push((path, *index));
                 }
@@ -2433,12 +2435,17 @@ mod csharp {
                 "another class in the solution has a full name that ends in {namespace}.{wanted}"
             ));
         }
-        let namespace_other = decls
-            .iter()
-            .any(|decl| !target(decl) && decl.namespace.to_lowercase().ends_with(&suffix));
+        let dotted = format!("{suffix}.");
+        let namespace_other = decls.iter().any(|decl| {
+            if target(decl) {
+                return false;
+            }
+            let namespace = decl.namespace.to_lowercase();
+            namespace.ends_with(&suffix) || namespace.contains(&dotted)
+        });
         if namespace_other {
             return Err(format!(
-                "another namespace in the solution ends in {namespace}.{wanted}"
+                "another namespace in the solution ends in {namespace}.{wanted} or holds it before a dot"
             ));
         }
         Ok(())
@@ -2573,31 +2580,51 @@ mod csharp {
             .then(|| path.replace('\\', "/"))
     }
 
-    /// True when the walk enters a folder below the solution or a project.
-    fn csharp_enter_dir(path: &Path) -> bool {
+    /// True when the `.runsettings` walk enters a folder below the solution or a project.
+    fn runsettings_enter_dir(path: &Path) -> bool {
         path.file_name().is_some_and(|name| {
             let name = name.as_encoded_bytes();
             !name.starts_with(b".") && !SKIP_DIRS.iter().any(|dir| name == dir.as_bytes())
         })
     }
 
-    /// The `.cs` files below a folder, in sorted order.
-    fn source_files(folder: &Path) -> Vec<PathBuf> {
-        matching_files_with(folder, csharp_enter_dir, |path| {
-            path.extension().and_then(OsStr::to_str) == Some("cs")
+    /// True when the build enters a folder below `project`: hidden folders are left out, and
+    /// only the direct `bin` and `obj` folders of the project are not compiled.
+    fn compiled_enter_dir(project: &Path, path: &Path) -> bool {
+        path.file_name().is_some_and(|name| {
+            let name = name.as_encoded_bytes();
+            !name.starts_with(b".")
+                && !(parent_dir(path) == project
+                    && OUTPUT_DIRS.iter().any(|dir| name == dir.as_bytes()))
         })
     }
 
-    /// The files below a test project folder with one of the matching test names.
-    fn matching_test_files(folder: &Path, names: &[String]) -> Vec<PathBuf> {
-        matching_files_with(folder, csharp_enter_dir, |path| {
-            path.file_name()
-                .and_then(OsStr::to_str)
-                .is_some_and(|name| names.iter().any(|wanted| wanted == name))
-        })
+    /// The `.cs` files below a project folder that the build compiles, in sorted order.
+    fn source_files(project: &Path) -> Vec<PathBuf> {
+        let folder = parent_dir(project);
+        matching_files_with(
+            folder,
+            |path| compiled_enter_dir(folder, path),
+            |path| path.extension().and_then(OsStr::to_str) == Some("cs"),
+        )
     }
 
-    /// The declarations of class `wanted` in every project of the solution.
+    /// The matching test files below a test project folder.
+    fn matching_test_files(project: &Path, names: &[String]) -> Vec<PathBuf> {
+        let folder = parent_dir(project);
+        matching_files_with(
+            folder,
+            |path| compiled_enter_dir(folder, path),
+            |path| {
+                path.file_name()
+                    .and_then(OsStr::to_str)
+                    .is_some_and(|name| names.iter().any(|wanted| wanted == name))
+            },
+        )
+    }
+
+    /// The top level class declarations in every project of the solution, from each file that
+    /// holds the word `wanted`.
     fn solution_declarations(projects: &[PathBuf], wanted: &str) -> Vec<Decl> {
         let folders: Vec<PathBuf> = projects
             .iter()
@@ -2605,7 +2632,7 @@ mod csharp {
             .collect();
         let mut found = Vec::new();
         for (index, project) in projects.iter().enumerate() {
-            for file in source_files(parent_dir(project)) {
+            for file in source_files(project) {
                 if owns_file(&folders, index, &file) {
                     found.extend(class_declarations(index, &file, wanted));
                 }
@@ -2750,7 +2777,7 @@ mod csharp {
     }
 
     fn has_runsettings_below(folder: &Path) -> bool {
-        !matching_files_with(folder, csharp_enter_dir, |path| {
+        !matching_files_with(folder, runsettings_enter_dir, |path| {
             path.file_name()
                 .and_then(OsStr::to_str)
                 .is_some_and(|name| name.ends_with(".runsettings"))

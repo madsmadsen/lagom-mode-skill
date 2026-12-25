@@ -1442,3 +1442,12 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `docs/prd/mutator.md`: C# rule 4 names the interface in the base list, the namespace that ends in the class name, the command and process environment properties, and the case-insensitive name checks (F83, F93, F95). The unit test sentence no longer names the C# rules in `src/narrow.rs` (F86). AC-45 adds the C# unit and real dotnet cases (F87).
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_`, `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_real_csharp_ -- --ignored`, and the item gate of W6.
 - Not run: a wider multi-project C# solution.
+
+## 2026-12-25: C# filter and compiled folder review fixes (MU-47, W6 round 4, R18, R31, R32, R46, R97 to R101)
+
+- Why: the filter matches `Ns.FooTests.` anywhere in a test name, so another namespace that holds that text before a dot could run its tests with the guess (F97). The build compiles source files in `node_modules`, `TestResults` and deeper `bin` and `obj` folders, so classes and test files there must be searched (F100). The comments of the declaration search still said it finds only the matching class (F99).
+- `src/narrow.rs`: `check_longer_name` refuses a namespace that holds `Ns.FooTests` before a dot, with the notice `another namespace in the solution ends in Ns.FooTests or holds it before a dot` (F97). The walk for source and test files skips hidden folders and only the direct `bin` and `obj` folders of a project; the `.runsettings` walk keeps its old skip list (F100). The comments of `Decl` and `solution_declarations` now say the search collects top level classes from files that hold the word (F99).
+- `tests/mu47_csharp.rs`: `mu_47_csharp_deeper_namespace_filter_conflict` covers `MyApp.FooTest.Slow` and `App.FooTest.Slow` (F97). `mu_47_csharp_skipped_folders` now expects skipped hidden folders and direct `bin` and `obj`, a refusal for a conflicting class in `node_modules`, `TestResults` and deeper `bin` and `obj`, and a matching test found in `TestResults` (F100).
+- `docs/prd/mutator.md`: C# rule 4 now names a namespace that holds `Ns.FooTests` before a dot (F97).
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (57 passed) and the item gate of W6.
+- Not run: a real dotnet run.
