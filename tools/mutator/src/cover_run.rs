@@ -1366,7 +1366,7 @@ fn solutions_in(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn is_solution(path: &Path) -> bool {
+pub(crate) fn is_solution(path: &Path) -> bool {
     matches!(
         path.extension().and_then(OsStr::to_str),
         Some("sln" | "slnx")

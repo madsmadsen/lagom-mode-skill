@@ -52,10 +52,11 @@ fn matching(root: &Path, command: &Command) -> Guess {
 }
 
 fn refused(root: &Path, command: &Command) -> String {
-    match csharp_narrow(root, root, SOURCE_PATH, command) {
-        Narrowed::Refused(reason) => reason,
-        other => panic!("expected a refusal, got {other:?}"),
+    let outcome = csharp_narrow(root, root, SOURCE_PATH, command);
+    if let Narrowed::Refused(reason) = outcome {
+        return reason;
     }
+    panic!("expected a refusal for {command:?}, got {outcome:?}");
 }
 
 fn guess_words() -> Vec<String> {

@@ -2442,17 +2442,9 @@ mod csharp {
         path.parent().unwrap_or(Path::new(""))
     }
 
-    /// True for a `.sln` or `.slnx` path.
-    fn is_solution_path(path: &Path) -> bool {
-        matches!(
-            path.extension().and_then(OsStr::to_str),
-            Some("sln" | "slnx")
-        )
-    }
-
     /// True for a word that names a solution file.
     fn is_solution_word(word: &str) -> bool {
-        is_solution_path(Path::new(word))
+        crate::cover_run::is_solution(Path::new(word))
     }
 
     /// The solution path word of a command, after its runner words.
@@ -2483,7 +2475,7 @@ mod csharp {
         let mut found: Vec<PathBuf> = entries
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.is_file() && is_solution_path(path))
+            .filter(|path| path.is_file() && crate::cover_run::is_solution(path))
             .collect();
         found.sort();
         found
