@@ -2233,8 +2233,9 @@ mod csharp {
     /// The output folders that the build leaves out directly in a project folder.
     const OUTPUT_DIRS: [&str; 2] = ["bin", "obj"];
     /// The `<Compile ...>` elements of a project file.
-    static COMPILE_TAG: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?is)<compile\b([^>]*)>").expect("compile tag regex"));
+    static COMPILE_TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?is)<compile\b(?P<attributes>[^>]*)>").expect("compile tag regex")
+    });
     /// The attributes of an MSBuild element.
     static TAG_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)([a-z_][a-z0-9_.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
@@ -2638,7 +2639,8 @@ mod csharp {
         let folder = parent_dir(project);
         let mut files = Vec::new();
         for tag in COMPILE_TAG.captures_iter(&text) {
-            for pattern in compile_patterns(&tag[1]) {
+            let tag = tag.name("attributes").map_or("", |name| name.as_str());
+            for pattern in compile_patterns(tag) {
                 files.extend(expand_compile_pattern(folder, &pattern));
             }
         }

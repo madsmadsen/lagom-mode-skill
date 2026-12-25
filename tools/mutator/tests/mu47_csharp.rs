@@ -908,6 +908,26 @@ fn mu_47_csharp_skipped_folders() {
         let found = matching(root.path(), &argv(&["dotnet", "test"]));
         assert_eq!(found.test_path, PathBuf::from(TEST_PATH), "{folder}");
     }
+    for folder in ["bin", "obj"] {
+        let root = sample();
+        write(
+            root.path(),
+            &format!("tests/App.Tests/{folder}/Other.cs"),
+            "namespace MyApp;\npublic class FooTest { }\n",
+        );
+        assert!(
+            matches!(
+                csharp_narrow(
+                    root.path(),
+                    root.path(),
+                    SOURCE_PATH,
+                    &argv(&["dotnet", "test"])
+                ),
+                Narrowed::Guess(_)
+            ),
+            "{folder}"
+        );
+    }
     let root = sample();
     fs::remove_file(root.path().join(TEST_PATH)).expect("remove test");
     write(root.path(), "tests/App.Tests/Unit/FooTest.cs", TEST);
