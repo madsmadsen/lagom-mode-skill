@@ -2354,13 +2354,7 @@ mod csharp {
             return Err(format!("the matching test file declares no class {wanted}"));
         }
         let namespace = class_namespace(&own)?;
-        let class = own
-            .iter()
-            .find(|decl| decl.class == wanted)
-            .unwrap_or(&own[0])
-            .class
-            .clone();
-        Ok((namespace, class))
+        Ok((namespace, own[0].class.clone()))
     }
 
     fn check_class(
