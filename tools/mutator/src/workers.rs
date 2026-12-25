@@ -4106,6 +4106,28 @@ mod tests {
         }
     }
 
+    // MU-47 R93: the Surefire tag helpers report the exact end of a comment, CDATA, a
+    // declaration and an element tag, so a cut report cannot lose or join a test case.
+    #[test]
+    fn mu_47_java_surefire_tag_ends() {
+        assert_eq!(special_end("x<!--c--><t/>", 1), Some(9));
+        assert_eq!(special_end("xx<![CDATA[ab]]><t/>", 2), Some(16));
+        assert_eq!(special_end("xxx<?a?><t/>", 3), Some(8));
+        assert_eq!(special_end("xxx<!DOCTYPE x><t/>", 3), Some(15));
+        assert_eq!(special_end("<a/>", 0), None);
+        let closing = parse_tag("  </testcase >  ", 2).expect("closing tag");
+        assert_eq!(closing.end, 14);
+        assert!(closing.closing);
+        assert!(!closing.self_closed);
+        let open = parse_tag("<a>", 0).expect("open tag");
+        assert_eq!(open.end, 3);
+        assert!(!open.self_closed);
+        let closed = parse_tag("<a/>", 0).expect("self-closed tag");
+        assert_eq!(closed.end, 4);
+        assert!(closed.self_closed);
+        assert!(parse_tag("<", 0).is_none());
+    }
+
     // MU-47 R93, R95: the report folder must be a real folder, and only the reports of the class
     // and its nested classes match.
     #[test]
