@@ -1597,3 +1597,11 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `tests/mu47_java.rs` and `tests/mu47_csharp.rs`: wrap the tests in modules whose names include `mu_47_shared_`, so the W7 filter runs them and covers the Java and C# narrow code.
 - `tests/common/mod.rs`: hold the shared `write_program` helper. `tests/mu47_java.rs`, `tests/mu47_shared.rs`, `tests/mu47_real_python.rs` and `tests/mu47_real_typescript.rs` use the shared helper, copy function and guess-line helper, and `tests/mu47_csharp.rs` reshapes its sample loop, so dryer reports no candidate pair.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_clojure_` (149 passed), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_clojure_` (7 passed), `cargo fmt --manifest-path tools/mutator/Cargo.toml --check` (exit 0), `cargo clippy --manifest-path tools/mutator/Cargo.toml --all-targets` (exit 0), crapper on `narrow.rs` (exit 0), mutator on `narrow.rs` (443 killed, 1 survivor before the added case; the added case kills line 2282), and dryer on the 75 changed files (0 candidates).
+
+## 2026-12-25: refuse C# guesses for the long and escaped Explicit marker (MU-47, W11, R100)
+
+- Why: C# accepts the long form `ExplicitAttribute` and Unicode escapes in the marker name, so a file with only one of those forms could hold an explicit test that the guessed filter runs (F131). The old check matched only the exact word `Explicit`.
+- `src/narrow.rs`: `holds_explicit_marker` checks `Explicit` and `ExplicitAttribute`, also after decoding C# `\uXXXX` and `\UXXXXXXXX` escapes in the name.
+- `tests/mu47_csharp.rs`: `mu_47_csharp_explicit_long_and_escaped` refuses the long form and escaped names, and keeps the guess for longer words, other escapes and invalid escapes.
+- `docs/prd/mutator.md` and `README.md`: state the long form and escaped name rule.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_csharp_` (41 passed) and `cargo fmt --manifest-path tools/mutator/Cargo.toml --check` (exit 0).

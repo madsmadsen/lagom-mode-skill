@@ -2002,4 +2002,68 @@ mod mu_47_shared_csharp {
             "a file that declares the test class holds Explicit"
         );
     }
+
+    // R100: the long form `ExplicitAttribute` and Unicode escapes in the name refuse the guess
+    // (F131). A longer word or a different escape keeps the guess.
+    #[test]
+    fn mu_47_csharp_explicit_long_and_escaped() {
+        for text in [
+            "namespace App;\n[ExplicitAttribute]\npublic class FooTest\n{\n}\n",
+            "namespace App;\n[System.Runtime.Serialization.ExplicitAttribute]\npublic class FooTest\n{\n}\n",
+            "namespace App;\n[\\u0045xplicit]\npublic class FooTest\n{\n}\n",
+            "namespace App;\n[Exp\\u006Cicit]\npublic class FooTest\n{\n}\n",
+            "namespace App;\n[\\U00000045xplicit]\npublic class FooTest\n{\n}\n",
+            "namespace App;\n[ExplicitAttr\\u0069bute]\npublic class FooTest\n{\n}\n",
+            "namespace App;\n[\\u0045xplicitAttribute]\npublic class FooTest\n{\n}\n",
+            "namespace App;\npublic class FooTest\n{\n    /* \\u0045xplicit */\n}\n",
+        ] {
+            let root = sample();
+            write(root.path(), TEST_PATH, text);
+            assert_eq!(
+                refused(root.path(), &argv(&["dotnet", "test"])),
+                "a file that declares the test class holds Explicit",
+                "{text:?}"
+            );
+        }
+
+        let root = sample();
+        write(
+            root.path(),
+            TEST_PATH,
+            "namespace App;\npublic partial class FooTest\n{\n}\n",
+        );
+        write(
+            root.path(),
+            "tests/App.Tests/Part.cs",
+            "namespace App;\npublic partial class FooTest\n{\n    void Call() { var value = 1; /* \\u0045xplicitAttribute */ }\n}\n",
+        );
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a file that declares the test class holds Explicit"
+        );
+
+        let root = sample();
+        for text in [
+            "namespace App;\npublic class FooTest\n{\n    public bool ExplicitAttributeThing() => true;\n}\n",
+            "namespace App;\npublic class FooTest\n{\n    public bool MyExplicitAttribute() => true;\n}\n",
+            "namespace App;\npublic class FooTest\n{\n    // \\u0045xplicitly\n}\n",
+            "namespace App;\npublic class FooTest\n{\n    // My\\u0045xplicit\n}\n",
+            "namespace App;\npublic class FooTest\n{\n    // \\x45xplicit \\u12 \\U0001 \\q \\uD800\n}\n",
+            "namespace App;\npublic class FooTest\n{\n}\n// \\",
+        ] {
+            write(root.path(), TEST_PATH, text);
+            assert!(
+                matches!(
+                    csharp_narrow(
+                        root.path(),
+                        root.path(),
+                        SOURCE_PATH,
+                        &argv(&["dotnet", "test"])
+                    ),
+                    Narrowed::Guess(_)
+                ),
+                "{text:?}"
+            );
+        }
+    }
 }

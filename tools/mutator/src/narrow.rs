@@ -3401,7 +3401,7 @@ mod csharp {
             return Vec::new();
         };
         let data = text.as_bytes();
-        let explicit = holds_word(&text, "Explicit");
+        let explicit = holds_explicit_marker(&text);
         crate::ts::descendants(tree.root_node())
             .into_iter()
             .filter(|node| is_type_declaration(*node) && !in_type(*node))
@@ -3565,6 +3565,63 @@ mod csharp {
         FILTER_PROPERTIES
             .iter()
             .any(|property| property.eq_ignore_ascii_case(name))
+    }
+
+    /// True when `text` holds `Explicit` or its long form `ExplicitAttribute`, also when
+    /// Unicode escapes in the name spell it.
+    fn holds_explicit_marker(text: &str) -> bool {
+        if holds_explicit_words(text) {
+            return true;
+        }
+        if !text.contains('\\') {
+            return false;
+        }
+        holds_explicit_words(&decode_unicode_escapes(text))
+    }
+
+    /// True when `text` holds `Explicit` or `ExplicitAttribute` as a word.
+    fn holds_explicit_words(text: &str) -> bool {
+        holds_word(text, "Explicit") || holds_word(text, "ExplicitAttribute")
+    }
+
+    /// Decodes the C# `\uXXXX` and `\UXXXXXXXX` escapes in `text`. An escape that is not valid
+    /// stays in the text.
+    fn decode_unicode_escapes(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(index) = rest.find('\\') {
+            out.push_str(&rest[..index]);
+            let tail = &rest[index..];
+            match unicode_escape(tail) {
+                Some((character, length)) => {
+                    out.push(character);
+                    rest = &tail[length..];
+                }
+                None => {
+                    out.push('\\');
+                    rest = &tail[1..];
+                }
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// The character and byte length of the C# Unicode escape at the start of `text`.
+    fn unicode_escape(text: &str) -> Option<(char, usize)> {
+        let bytes = text.as_bytes();
+        let width = match bytes.get(1)? {
+            b'u' => 4,
+            b'U' => 8,
+            _ => return None,
+        };
+        let digits = bytes.get(2..2 + width)?;
+        let value = digits.iter().try_fold(0u32, |value, digit| {
+            (*digit as char)
+                .to_digit(16)
+                .map(|digit| value * 16 + digit)
+        })?;
+        Some((char::from_u32(value)?, 2 + width))
     }
 
     /// True when `text` holds `word` between characters that are not part of a word.
