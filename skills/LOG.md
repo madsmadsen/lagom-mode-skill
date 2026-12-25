@@ -198,3 +198,9 @@
 - `skills/lagom-mode/SKILL.md` now defines a gate with the two cases in which the rule also uses the source lines of `--lines` (SK-33), states the crapper part of gate rule 2 in the words of SK-7 with both `No row:` notes, and gives the exit codes 5 and 6 of crapper in the paragraph near exit code 4, pointing to the remedies of the `crapper` skill. The sentence `You have no choice` is gone.
 - Reason: SK-33 and AC-19 of `docs/prd/skills.md`, and the changes of CR-44 to CR-50 in the crapper port. The skills must state what the agent does for the two new exit codes, the notes of a gate, and the rule behind the Basis column. The two skills no longer say that an empty table passes a gate.
 - Proof: the criteria of the plan that grep the skills pass (X26 to X31, X35 to X40, X42, X46, X49 to X53), and each criterion that expects no match exits 1. The change is Markdown only, so no source file of a tool changed.
+
+## 2026-12-25: matching test first in the mutator skill (MU-47, W7, R107)
+
+- `skills/mutator/SKILL.md`: a new section "Matching test first" states the guessed command, the proof order guess, guess, full, guess, the drop rules, the stderr lines, `--fast-test-command`, the Rust `mod tests` rule, the Clojure rules (two `clj` runners, `bb` no guess, `:main-opts`, the test signs), and the six outcome cases.
+- Reason: MU-47 of the mutator port changes what the skill must tell an agent. A mutant can now run a narrower test first, and some outcomes can differ from the full command.
+- Proof: the README and the skill name the same rules, and `docs/prd/mutator.md` AC-45 names the change. The change is Markdown only.

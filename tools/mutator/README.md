@@ -260,6 +260,78 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
     so compressed and swapped memory count. A group that it cannot read for three reads in a row
     ends the run with exit 2 and a message. The default of `--max-workers` is 3. The port exits 1 when it cannot read the host
     memory. The original has no memory limit.
+25. `matching-test-first` (MU-47). The port looks for the test file that matches a source file and
+    runs that test first for each mutant. The guessed command is the full command with narrowing
+    arguments. Each worker proves the guess on the unchanged code before any mutant runs. A
+    guess that fails, times out, goes over the memory limit, shows no test, or prints output
+    that the port cannot read is dropped, and the full command decides. The section "Matching
+    test first" gives the rules, the outcome cases, and the rules of each language. The original
+    runs the full test command for every mutant.
+
+## Matching test first
+
+MU-47: for each source file, mutator looks for one matching test file below the folder of the
+test command. If it finds one and the conditions of its language hold, it builds a guessed command
+from the full command with narrowing arguments and runs that test first for each mutant.
+
+- The guessed command keeps each word, flag, environment value, and interpreter of the full
+  command, and runs in the same folder. A narrowing argument adds a filter or replaces a set of
+  targets with a part of that set.
+- Before any mutant runs, each worker runs four commands on the unchanged code in this order:
+  the guessed command, the guessed command again, the full command, and the guessed command a
+  third time. The full run is the worker baseline of MU-27, so a guess costs three extra narrow
+  runs for each file.
+- A guessed run that fails, times out, goes over the memory limit, shows no test, or prints
+  output that mutator cannot read drops the guess for that file. mutator prints one notice and
+  runs only the full command.
+- If the full run of the proof fails, mutator drops the guess, makes new worker folders, and runs
+  the baseline again. A second failing baseline exits 2.
+- A mutant whose guessed run is killed for its memory goes on to the full command.
+- With one worker, the mutant timeout is the time of the first guessed run plus the full run,
+  multiplied by `--timeout-factor`.
+- `--fast-test-command` replaces the guess, so `--fast-test-command true` turns the guess off.
+- A custom `--test-command` gets a guess only when it is made of optional `NAME=value` words,
+  one runner from the rules below, and flags that those rules allow. A shell operator, a quote,
+  `--`, or a test target or filter that the rules do not allow gives no guess.
+- No matching test file, or more than one, gives no guess.
+- stdout, exit codes, and snapshots do not change. stderr gets `Matching test first: <command>`,
+  `No matching test first: <reason>`, `Matching test dropped: <reason>`, and a last line with the
+  number of mutants that the guess killed.
+
+### Where outcomes can still differ
+
+MU-47 records these cases:
+
+1. Tests can share state. A test can fail alone on a mutant although it passes inside the full
+   run, because an earlier test of the full run sets that state. No check of mutator can find
+   this. The result is a kill that the full command does not give.
+2. A test that fails at random gets more weight, because it runs for each mutant.
+3. A mutant near a limit can get another outcome: the full run can be killed for memory where
+   the guess fails.
+4. A guess can leave state only when a mutant runs, for example after a test that stops in the
+   middle. The proof runs on unchanged code and cannot find this.
+5. A full command that passes only because a guessed run came first is not found. Each full run
+   of a mutant follows a guessed run, so those runs see the same state.
+6. With one worker, a guessed command that hangs on the unchanged code hangs the run, as a full
+   command that hangs does today.
+
+### Language rules
+
+A Rust source file with its tests inside it, in `mod tests`, has no matching test file, so such a
+file gets no guess.
+
+|Language|Matching test|Guessed command|No guess when|
+|---|---|---|---|
+|Rust|`<package>/tests/foo.rs` for `<package>/src/foo.rs`|the full command with `--test foo`|the file is `lib.rs`, `main.rs`, or in a subfolder of `src`, the target has `test = false`, the command has a target flag or a name filter, the command names another package, or the command has no `-p` and the package is not in the folder of the command|
+|Python|`test_foo.py` or `foo_test.py` for pytest; `test_foo.py` for unittest|pytest: the full command with `-x <path>`; unittest: the full command with `discover` and `-p test_foo.py`|the pytest collection check fails, the configuration sets a coverage threshold, or the unittest command has `-p` or `-k`|
+|TypeScript and JavaScript|`foo.test.*` or `foo.spec.*` beside the source or in `__tests__` for Vitest and Jest; `foo.test.js`, `foo.test.mjs`, or `foo.test.cjs` for `node --test`|`npm test -- <path>`, escaped for Jest|the `test` script of `package.json` is not `vitest run`, `vitest --run`, `jest`, or `node --test`, a checked configuration file contains `coverage`, `package.json` contains `coverageThreshold`, or the name has `.spec.` with `node --test`|
+|Go|`foo_test.go` in the same folder|the full command with `-run '^(TestA\|TestB)$'` and `-count=1`; a `./...` target becomes the package of the file|the file has no top level `func TestX(t *testing.T)`, the command or `GOFLAGS` has `-run` or `-skip`, the command is `./...` and a folder of the package starts with `_` or `.`, or the module has an `ignore` directive|
+|Java|`FooTest.java` in the same package below `src/test/java`|the full command with `-Dtest=com/example/FooTest -Dsurefire.failIfNoSpecifiedTests=false`|the class is `FooTests`, the command, environment, or Maven configuration has `-Dtest`, another module holds the same class, or a test case that the guess runs is not in the full run, is skipped, or has no report|
+|C#|`FooTests.cs` or `FooTest.cs` in a test project of the solution|the full command with `--filter "FullyQualifiedName~Ns.FooTests."`|the class has no namespace, a name is not made of identifier characters, a declaration holds `Explicit`, the class has a base class or interface, the same name is in another test project, a longer name ends in the same text, the project has a `.runsettings` file or a filter property, or the command has `--filter` or `--settings`|
+|Clojure|Speclj: `foo_spec.clj` below `spec/` in the same namespace path; Cognitect: `foo_test.clj` below `test/` in the same namespace path|Speclj: `clj -M:spec <path>`, with the `--tag ~no-mutate` of the full command when it has one; Cognitect: `clj -M:test -n a.foo-test`|the command is not one of the two `clj` runners (so `bb test` and `bb spec` get no guess), or the `:main-opts` of the alias is not `-m speclj.main` (with or without `-c` and `-C`) or not `-m cognitect.test-runner`|
+
+mutator sees a Speclj test from an `N examples` line with N above 0, and a Cognitect test from a
+`Ran N tests` line with N above 0.
 
 ## C# coverage
 

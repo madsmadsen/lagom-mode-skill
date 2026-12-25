@@ -62,6 +62,45 @@ A named function inside another function is its own form, named `outer.inner`. I
 
 To list the sites without a test run, use `mutator --scan <path>`. A scan does not run mutants, so it needs no delete.
 
+## Matching test first
+
+MU-47: for each source file, mutator looks for one matching test file below the folder of the test
+command. If it finds one and the conditions of its language hold, mutator builds a guessed command
+from the full command with narrowing arguments and runs that test first for each mutant. A mutant
+that the guess kills does not run the full command. A mutant that the guess does not kill runs the
+full command as before.
+
+Before any mutant runs, each worker proves the guess on unchanged code in the order guess, guess,
+full, guess. A guessed run that fails, times out, goes over the memory limit, shows no test, or
+prints output that mutator cannot read drops the guess for the file. If the full run of the proof
+fails, mutator makes new worker folders and runs the baseline again; a second failing baseline
+exits `2`. A guessed mutant run that the memory limit kills goes on to the full command.
+
+stderr names what happened. It prints `Matching test first: <command>` for a guess,
+`No matching test first: <reason>` when a matching file exists and the language conditions refuse
+a guess, and `Matching test dropped: <reason>` when the proof drops a guess. Its last line gives
+the number of mutants that the guess killed. stdout, exit codes, and snapshots do not change.
+`--fast-test-command <command>` replaces the guess, and `--fast-test-command true` turns the
+guess off. A custom `--test-command` gets a guess only for an allowed runner form and flags.
+
+A Rust source file with its tests inside it, in `mod tests`, has no matching test file, so it gets
+no guess. For Clojure, mutator gets a guess for `clj -M:spec` (Speclj) and `clj -M:test`
+(Cognitect) only. `bb test` and `bb spec` run a project task, so they get no guess. Speclj
+matches `foo_spec.clj` below `spec/` in the same namespace path and runs `clj -M:spec <path>`
+with the `--tag ~no-mutate` of the full command when it has one. Cognitect matches `foo_test.clj`
+below `test/` in the same namespace path and runs `clj -M:test -n a.foo-test`. A guess is refused
+when the `:main-opts` of the alias is not `-m speclj.main` (with or without `-c` and `-C`) or not
+`-m cognitect.test-runner`. Speclj shows a test from an `N examples` line with N above `0`, and
+Cognitect from a `Ran N tests` line with N above `0`.
+
+Tests can share state, so a test can fail alone on a mutant although it passes inside the full
+run, and that kill is one the full command does not give. A test that fails at random gets more
+weight, because it runs for each mutant. A mutant near a limit can get another outcome when the
+full run is killed for memory where the guess fails. A guess can leave state only when a mutant
+runs, and the proof on unchanged code cannot find this. A full command that passes only because a
+guessed run came first is not found. With one worker, a guessed command that hangs on unchanged
+code hangs the run. The README states these cases.
+
 ## Read the output
 
 mutator writes one snapshot for each namespace: `.metrics/mutate/<namespace>.edn`. Each form in `:forms` has two counts:

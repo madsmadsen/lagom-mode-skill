@@ -1538,3 +1538,11 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `docs/prd/mutator.md`: C# rule 4 now says that a class name that is not made of identifier characters refuses the guess (F129).
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (74 passed).
 - Not run: a real dotnet run.
+
+## 2026-12-25: Clojure matching test first, README, skill and checks across all languages (MU-47, W7, R1, R13 to R17, R19, R33 to R37, R57, R67, R68, R102 to R107)
+
+- Why: step 7 adds the Clojure rules of MU-47, and step 8 documents the matching test first in the README and the mutator skill and records the work in both logs.
+- `src/narrow.rs`: `mod clojure` finds the Speclj spec below `spec/` and the Cognitect test below `test/` in the namespace path, reads `deps.edn` for the `:main-opts` of the `:spec` and `:test` aliases, accepts the two `clj` runners only (with `--tag ~no-mutate` and `-c`/`-C` for Speclj), and builds the guessed command. `TestCheck::Speclj` reads an `N examples` line with N above 0, and `TestCheck::Cognitect` reads a `Ran N tests` line with N above 0.
+- `tests/mu47_real_clojure.rs` and `tests/fixtures/mu47/clojure_speclj`, `clojure_speclj_left_out`, `clojure_cognitect`, `clojure_cognitect_left_out`: the four real Clojure cases and one non-ignored test that a run without `clj` on `PATH` fails.
+- `README.md` and `skills/mutator/SKILL.md`: state the matching test first rules, the six outcome cases, the Rust `mod tests` rule and the language rules including Clojure. `docs/prd/mutator.md`: AC-45 names the Clojure tests and the documentation.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_clojure_` (7 passed), `cargo test --manifest-path tools/mutator/Cargo.toml --test mu47_real_clojure -- --ignored` (4 passed), and the full test suite and item gate.

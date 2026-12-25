@@ -28,6 +28,10 @@ pub enum TestCheck {
     Maven,
     /// dotnet: the summary has a total above 0.
     Dotnet,
+    /// Speclj: an `N examples` line with N above 0.
+    Speclj,
+    /// Cognitect: a `Ran N tests` line with N above 0.
+    Cognitect,
 }
 
 /// What mutator saw in the output of a checked run.
@@ -90,7 +94,7 @@ pub fn narrow(
         Language::Go => golang::narrow(root, cwd, source, command),
         Language::Java => java::narrow(root, cwd, source, command),
         Language::CSharp => csharp::narrow(root, cwd, source, command),
-        _ => Narrowed::NoMatch,
+        Language::Clojure => clojure::narrow(root, cwd, source, command),
     }
 }
 
@@ -132,6 +136,8 @@ pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
         TestCheck::Go => go_ran(output),
         TestCheck::Maven => CheckResult::NoTest,
         TestCheck::Dotnet => dotnet_ran(output),
+        TestCheck::Speclj => pytest_words(output, &["examples"]),
+        TestCheck::Cognitect => unittest_ran(output),
     }
 }
 
@@ -2213,6 +2219,273 @@ mod java {
                 guessed.extend(args);
                 Command::Argv(guessed)
             }
+        }
+    }
+}
+
+/// The Clojure rules of MU-47.
+mod clojure {
+    use super::*;
+    use crate::edn;
+
+    /// The two Clojure test runners that MU-47 knows.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Runner {
+        Speclj,
+        Cognitect,
+    }
+
+    /// A parsed Clojure test command and its runner.
+    struct Parsed {
+        runner: Runner,
+        words: Vec<String>,
+    }
+
+    /// The matching test files of a source file: Speclj first, Cognitect second.
+    type Found = (Option<PathBuf>, Option<PathBuf>);
+
+    pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
+        let _ = root;
+        narrowed_result(guess_for(&absolute(cwd), &absolute(source), command))
+    }
+
+    fn guess_for(cwd: &Path, source: &Path, command: &Command) -> Result<Option<Guess>, String> {
+        let Ok(relative) = source.strip_prefix(cwd) else {
+            return Ok(None);
+        };
+        let Some((base, directories, stem)) = source_parts(relative) else {
+            return Ok(None);
+        };
+        let found = find_tests(cwd, &base, &directories, &stem);
+        if found.0.is_none() && found.1.is_none() {
+            return Ok(None);
+        }
+        let parsed = parse_command(command)?;
+        let Some(test) = pick_test(found, parsed.runner) else {
+            return Ok(None);
+        };
+        check_alias(cwd, parsed.runner)?;
+        let test_path = relative_test_path(&test, cwd)?;
+        let argument = match parsed.runner {
+            Runner::Speclj => test_path.clone(),
+            Runner::Cognitect => namespace_name(&directories, &stem),
+        };
+        if !python::safe_argument(&argument) {
+            return Err("the matching test is not safe in a command".to_owned());
+        }
+        let runner = parsed.runner;
+        Ok(Some(Guess {
+            command: guessed_command(command, parsed, &argument),
+            check: match runner {
+                Runner::Speclj => TestCheck::Speclj,
+                Runner::Cognitect => TestCheck::Cognitect,
+            },
+            test_path: PathBuf::from(test_path),
+            surefire: None,
+        }))
+    }
+
+    /// The module base, the namespace folders, and the stem of a source path below the command
+    /// folder. A `src` folder marks the start of the namespace folders; without it, the folders
+    /// of the source file are the namespace folders.
+    fn source_parts(relative: &Path) -> Option<(PathBuf, Vec<String>, String)> {
+        let parts: Vec<&OsStr> = relative
+            .components()
+            .map(|part| match part {
+                Component::Normal(name) => Some(name),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let (file, parents) = parts.split_last()?;
+        let file = file.to_str()?;
+        let stem = file.rsplit_once('.')?.0.to_owned();
+        let names: Vec<String> = parents
+            .iter()
+            .map(|part| part.to_str().map(str::to_owned))
+            .collect::<Option<_>>()?;
+        match names.iter().rposition(|name| name == "src") {
+            Some(index) => {
+                let base: PathBuf = names[..index].iter().collect();
+                Some((base, names[index + 1..].to_vec(), stem))
+            }
+            None => Some((PathBuf::new(), names, stem)),
+        }
+    }
+
+    /// The matching Speclj and Cognitect test files of a source file.
+    fn find_tests(cwd: &Path, base: &Path, directories: &[String], stem: &str) -> Found {
+        let folder = |root: &str, suffix: &str| {
+            let mut path = cwd.join(base).join(root);
+            path.extend(directories);
+            path.push(format!("{stem}{suffix}.clj"));
+            regular_file(&path)
+        };
+        (folder("spec", "_spec"), folder("test", "_test"))
+    }
+
+    /// The path when it is a plain file and not a link.
+    fn regular_file(path: &Path) -> Option<PathBuf> {
+        fs::symlink_metadata(path)
+            .ok()
+            .filter(|meta| meta.file_type().is_file())
+            .map(|_| path.to_path_buf())
+    }
+
+    fn pick_test(found: Found, runner: Runner) -> Option<PathBuf> {
+        match runner {
+            Runner::Speclj => found.0,
+            Runner::Cognitect => found.1,
+        }
+    }
+
+    /// The matching test path relative to the command folder.
+    fn relative_test_path(test: &Path, cwd: &Path) -> Result<String, String> {
+        let path = test
+            .strip_prefix(cwd)
+            .map_err(|_| "the matching test is not below the command folder".to_owned())?;
+        path.to_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "the matching test path cannot be used".to_owned())
+    }
+
+    /// The namespace of the Cognitect test file: the namespace folders and the stem with dashes,
+    /// followed by `-test`.
+    fn namespace_name(directories: &[String], stem: &str) -> String {
+        let mut parts: Vec<String> = directories.iter().cloned().collect();
+        parts.push(format!("{stem}-test"));
+        parts.join(".").replace('_', "-")
+    }
+
+    fn parse_command(command: &Command) -> Result<Parsed, String> {
+        let words = command_words(command)?;
+        let rest = &words[leading_env(&words)..];
+        let runner = runner_of(rest)?;
+        parse_flags(runner, rest.get(2..).unwrap_or(&[]))?;
+        Ok(Parsed { runner, words })
+    }
+
+    /// The runner of a Clojure command whose first words are `clj -M:spec` or `clj -M:test`.
+    fn runner_of(rest: &[String]) -> Result<Runner, String> {
+        if rest.first().map(String::as_str) != Some("clj") {
+            return Err(command_refusal());
+        }
+        match rest.get(1).map(String::as_str) {
+            Some("-M:spec") => Ok(Runner::Speclj),
+            Some("-M:test") => Ok(Runner::Cognitect),
+            _ => Err(command_refusal()),
+        }
+    }
+
+    fn command_refusal() -> String {
+        "the test command is not clj -M:spec or clj -M:test".to_owned()
+    }
+
+    fn parse_flags(runner: Runner, flags: &[String]) -> Result<(), String> {
+        match runner {
+            Runner::Speclj => speclj_flags(flags),
+            Runner::Cognitect => match flags.first() {
+                Some(word) => Err(flag_refusal(word)),
+                None => Ok(()),
+            },
+        }
+    }
+
+    /// Speclj allows the color switches and the tag filter of the default command.
+    fn speclj_flags(flags: &[String]) -> Result<(), String> {
+        let mut index = 0;
+        while index < flags.len() {
+            index = speclj_flag(flags, index)?;
+        }
+        Ok(())
+    }
+
+    fn speclj_flag(flags: &[String], index: usize) -> Result<usize, String> {
+        let word = &flags[index];
+        if word == "-c" || word == "-C" {
+            return Ok(index + 1);
+        }
+        if word == "--tag=~no-mutate" {
+            return Ok(index + 1);
+        }
+        if word == "--tag" {
+            return match flags.get(index + 1).map(String::as_str) {
+                Some("~no-mutate") => Ok(index + 2),
+                _ => Err("--tag must be followed by ~no-mutate".to_owned()),
+            };
+        }
+        Err(flag_refusal(word))
+    }
+
+    fn flag_refusal(word: &str) -> String {
+        if word == "--" {
+            "`--` is not allowed".to_owned()
+        } else if word.starts_with('-') {
+            format!("the flag {word} is not allowed")
+        } else {
+            format!("the test filter {word} is not allowed")
+        }
+    }
+
+    /// Why the `:main-opts` of the runner alias in `deps.edn` refuses a guess.
+    fn check_alias(cwd: &Path, runner: Runner) -> Result<(), String> {
+        let text = fs::read_to_string(cwd.join("deps.edn"))
+            .map_err(|_| "the deps.edn file cannot be read".to_owned())?;
+        let document =
+            edn::parse(&text).map_err(|_| "the deps.edn file cannot be read".to_owned())?;
+        let alias = match runner {
+            Runner::Speclj => "spec",
+            Runner::Cognitect => "test",
+        };
+        let words = document
+            .get("aliases")
+            .and_then(|aliases| aliases.get(alias))
+            .and_then(|entry| entry.get("main-opts"))
+            .and_then(|value| value.as_vec())
+            .and_then(|items| {
+                items
+                    .iter()
+                    .map(edn::Value::as_str)
+                    .collect::<Option<Vec<_>>>()
+            });
+        let allowed = match (runner, words.as_deref()) {
+            (Runner::Speclj, Some(words)) => speclj_main_opts(words),
+            (Runner::Cognitect, Some(words)) => words == ["-m", "cognitect.test-runner"],
+            _ => false,
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(alias_refusal(runner))
+        }
+    }
+
+    fn speclj_main_opts(words: &[&str]) -> bool {
+        if words.get(..2) != Some(&["-m", "speclj.main"][..]) {
+            return false;
+        }
+        words[2..].iter().all(|word| matches!(*word, "-c" | "-C"))
+    }
+
+    fn alias_refusal(runner: Runner) -> String {
+        match runner {
+            Runner::Speclj => "the :spec alias :main-opts is not -m speclj.main".to_owned(),
+            Runner::Cognitect => {
+                "the :test alias :main-opts is not -m cognitect.test-runner".to_owned()
+            }
+        }
+    }
+
+    /// The full command with the narrowing arguments of the runner at its end.
+    fn guessed_command(command: &Command, parsed: Parsed, argument: &str) -> Command {
+        let mut words = parsed.words;
+        match parsed.runner {
+            Runner::Speclj => words.push(argument.to_owned()),
+            Runner::Cognitect => words.extend(["-n".to_owned(), argument.to_owned()]),
+        }
+        if matches!(command, Command::Shell(_)) {
+            Command::Shell(words.join(" "))
+        } else {
+            Command::Argv(words)
         }
     }
 }
@@ -6480,5 +6753,433 @@ mod tests {
             ),
             Narrowed::NoMatch
         );
+    }
+
+    const SPEC_DEPS: &str =
+        "{:aliases {:spec {:extra-deps {speclj/speclj {}} :main-opts [\"-m\" \"speclj.main\"]}}}";
+    const TEST_DEPS: &str = "{:aliases {:test {:extra-deps {io.github.cognitect-labs/test-runner {}} :main-opts [\"-m\" \"cognitect.test-runner\"]}}}";
+    const CLJ_SOURCE: &str = "(ns a.foo)\n(defn lt [a b] (< a b))\n";
+
+    struct CljSample {
+        root: tempfile::TempDir,
+        source: PathBuf,
+    }
+
+    fn clj_sample(deps: &str) -> CljSample {
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", deps);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+        write(root.path(), "test/a/foo_test.clj", "(ns a.foo-test)\n");
+        let source = root.path().join("src/a/foo.clj");
+        CljSample { root, source }
+    }
+
+    fn clj_narrow(sample: &CljSample, command: &Command) -> Narrowed {
+        narrow(
+            sample.root.path(),
+            sample.root.path(),
+            &sample.source,
+            Language::Clojure,
+            command,
+        )
+    }
+
+    // R102, R103, R104: clj -M:spec finds foo_spec.clj below spec/ in the namespace path, and
+    // the guess adds the path and keeps the allowed words, the environment and the tag filter.
+    #[test]
+    fn mu_47_clojure_speclj_command() {
+        let sample = clj_sample(SPEC_DEPS);
+        let full = argv(&["clj", "-M:spec", "--tag", "~no-mutate"]);
+        let found = match clj_narrow(&sample, &full) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&[
+                "clj",
+                "-M:spec",
+                "--tag",
+                "~no-mutate",
+                "spec/a/foo_spec.clj"
+            ])
+        );
+        assert_eq!(found.check, TestCheck::Speclj);
+        assert_eq!(found.test_path, PathBuf::from("spec/a/foo_spec.clj"));
+        assert_eq!(found.surefire, None);
+        let bare = argv(&["clj", "-M:spec"]);
+        let found = match clj_narrow(&sample, &bare) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&["clj", "-M:spec", "spec/a/foo_spec.clj"])
+        );
+        let shell = Command::Shell("FOO=1 clj -M:spec -c -C --tag=~no-mutate".to_owned());
+        let found = match clj_narrow(&sample, &shell) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            Command::Shell(
+                "FOO=1 clj -M:spec -c -C --tag=~no-mutate spec/a/foo_spec.clj".to_owned()
+            )
+        );
+        for deps in [
+            "{:aliases {:spec {:main-opts [\"-m\" \"speclj.main\" \"-c\"]}}}",
+            "{:aliases {:spec {:main-opts [\"-m\" \"speclj.main\" \"-C\"]}}}",
+            "{:aliases {:spec {:main-opts [\"-m\" \"speclj.main\" \"-c\" \"-C\"]}}}",
+        ] {
+            let sample = clj_sample(deps);
+            assert!(
+                matches!(clj_narrow(&sample, &bare), Narrowed::Guess(_)),
+                "{deps}"
+            );
+        }
+    }
+
+    // R102, R103, R104: clj -M:test finds foo_test.clj below test/ and adds the namespace.
+    #[test]
+    fn mu_47_clojure_cognitect_command() {
+        let sample = clj_sample(TEST_DEPS);
+        let full = argv(&["clj", "-M:test"]);
+        let found = match clj_narrow(&sample, &full) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(found.command, argv(&["clj", "-M:test", "-n", "a.foo-test"]));
+        assert_eq!(found.check, TestCheck::Cognitect);
+        assert_eq!(found.test_path, PathBuf::from("test/a/foo_test.clj"));
+        let shell = Command::Shell("BAR=2 clj -M:test".to_owned());
+        let found = match clj_narrow(&sample, &shell) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            Command::Shell("BAR=2 clj -M:test -n a.foo-test".to_owned())
+        );
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", TEST_DEPS);
+        write(root.path(), "src/my_app/my_file.clj", CLJ_SOURCE);
+        write(
+            root.path(),
+            "spec/my_app/my_file_spec.clj",
+            "(ns my-app.my-file-spec)\n",
+        );
+        write(
+            root.path(),
+            "test/my_app/my_file_test.clj",
+            "(ns my-app.my-file-test)\n",
+        );
+        let source = root.path().join("src/my_app/my_file.clj");
+        let sample = CljSample { root, source };
+        let found = match clj_narrow(&sample, &full) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&["clj", "-M:test", "-n", "my-app.my-file-test"])
+        );
+    }
+
+    // R102: bb test and bb spec run a project task, so they make no guess.
+    #[test]
+    fn mu_47_clojure_bb_task_no_guess() {
+        let sample = clj_sample(TEST_DEPS);
+        for command in [
+            argv(&["bb", "test"]),
+            argv(&["bb", "spec", "--tag", "~no-mutate"]),
+            Command::Shell("bb test".to_owned()),
+        ] {
+            assert_eq!(
+                clj_narrow(&sample, &command),
+                Narrowed::Refused("the test command is not clj -M:spec or clj -M:test".to_owned()),
+                "{command:?}"
+            );
+        }
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "bb.edn", "{:tasks {test {}}}");
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+        let source = root.path().join("src/a/foo.clj");
+        let sample = CljSample { root, source };
+        assert!(matches!(
+            clj_narrow(&sample, &argv(&["bb", "spec"])),
+            Narrowed::Refused(_)
+        ));
+    }
+
+    // R105: another :main-opts value of the alias, a missing deps.edn, or a missing alias makes
+    // no guess for either runner.
+    #[test]
+    fn mu_47_clojure_other_main_opts_no_guess() {
+        for (deps, runner, reason) in [
+            (
+                "{:aliases {:spec {:main-opts [\"-m\" \"other.main\"]}}}",
+                "spec",
+                "the :spec alias :main-opts is not -m speclj.main",
+            ),
+            (
+                "{:aliases {:spec {:main-opts [\"-m\" \"speclj.main\" \"--tag\" \"x\"]}}}",
+                "spec",
+                "the :spec alias :main-opts is not -m speclj.main",
+            ),
+            (
+                "{:aliases {:spec {}}}",
+                "spec",
+                "the :spec alias :main-opts is not -m speclj.main",
+            ),
+            (
+                "{:aliases {:test {:main-opts [\"-m\" \"other.runner\"]}}}",
+                "test",
+                "the :test alias :main-opts is not -m cognitect.test-runner",
+            ),
+            (
+                "{:aliases {:test {:main-opts [\"-m\" \"cognitect.test-runner\" \"-n\" \"a\"]}}}",
+                "test",
+                "the :test alias :main-opts is not -m cognitect.test-runner",
+            ),
+            (
+                "{:aliases {:other {}}}",
+                "test",
+                "the :test alias :main-opts is not -m cognitect.test-runner",
+            ),
+        ] {
+            let sample = clj_sample(deps);
+            let command = match runner {
+                "spec" => argv(&["clj", "-M:spec"]),
+                _ => argv(&["clj", "-M:test"]),
+            };
+            assert_eq!(
+                clj_narrow(&sample, &command),
+                Narrowed::Refused(reason.to_owned()),
+                "{deps}"
+            );
+        }
+        let sample = clj_sample(SPEC_DEPS);
+        fs::remove_file(sample.root.path().join("deps.edn")).expect("remove deps.edn");
+        assert_eq!(
+            clj_narrow(&sample, &argv(&["clj", "-M:spec"])),
+            Narrowed::Refused("the deps.edn file cannot be read".to_owned())
+        );
+        fs::write(sample.root.path().join("deps.edn"), "{:aliases :broken").expect("write");
+        assert_eq!(
+            clj_narrow(&sample, &argv(&["clj", "-M:spec"])),
+            Narrowed::Refused("the deps.edn file cannot be read".to_owned())
+        );
+        let broken = clj_sample("{:aliases {:test {:main-opts [\"-m\" :keyword.runner]}}}");
+        assert_eq!(
+            clj_narrow(&broken, &argv(&["clj", "-M:test"])),
+            Narrowed::Refused(
+                "the :test alias :main-opts is not -m cognitect.test-runner".to_owned()
+            )
+        );
+    }
+
+    // R102: refused command forms, flags, filters, safe names and missing tests make no guess.
+    #[test]
+    fn mu_47_clojure_refused_form() {
+        let sample = clj_sample(SPEC_DEPS);
+        for command in [
+            argv(&["clj"]),
+            argv(&["clj", "-M:other"]),
+            argv(&["clj", "-A:spec"]),
+            argv(&["clojure", "-M:spec"]),
+            argv(&["clj", "-M:spec", "--"]),
+            argv(&["clj", "-M:spec", "-v"]),
+            argv(&["clj", "-M:spec", "-f", "documentation"]),
+            argv(&["clj", "-M:spec", "--tag"]),
+            argv(&["clj", "-M:spec", "--tag", "slow"]),
+            argv(&["clj", "-M:spec", "spec/a/other_spec.clj"]),
+            argv(&[
+                "clj",
+                "-M:spec",
+                "spec/a/foo_spec.clj",
+                "--tag",
+                "~no-mutate",
+            ]),
+            Command::Shell("clj -M:spec && true".to_owned()),
+            Command::Shell("clj -M:test | cat".to_owned()),
+            Command::Shell("clj -M:spec 'x'".to_owned()),
+            Command::Shell("clj -M:spec \"x\"".to_owned()),
+        ] {
+            let result = clj_narrow(&sample, &command);
+            assert!(
+                matches!(result, Narrowed::Refused(_)),
+                "{command:?}: {result:?}"
+            );
+        }
+        let test_sample = clj_sample(TEST_DEPS);
+        for command in [
+            argv(&["clj", "-M:test", "-n", "a.foo-test"]),
+            argv(&["clj", "-M:test", "-r", ".*"]),
+            argv(&["clj", "-M:test", "extra"]),
+            argv(&["clj", "-M:test", "--"]),
+        ] {
+            let result = clj_narrow(&test_sample, &command);
+            assert!(
+                matches!(result, Narrowed::Refused(_)),
+                "{command:?}: {result:?}"
+            );
+        }
+        for (relative, source) in [
+            ("a;id/src/a/foo.clj", "a;id/src/a/foo.clj"),
+            ("src/a b/foo.clj", "src/a b/foo.clj"),
+        ] {
+            let root = tempdir().expect("tempdir");
+            write(root.path(), "deps.edn", SPEC_DEPS);
+            write(root.path(), relative, CLJ_SOURCE);
+            let spec = relative
+                .replace("src/", "spec/")
+                .replace(".clj", "_spec.clj");
+            write(root.path(), &spec, "(ns a.foo-spec)\n");
+            let source = root.path().join(source);
+            let sample = CljSample { root, source };
+            assert_eq!(
+                clj_narrow(&sample, &argv(&["clj", "-M:spec"])),
+                Narrowed::Refused("the matching test is not safe in a command".to_owned()),
+                "{relative}"
+            );
+        }
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "src/a/foo2.clj", CLJ_SOURCE);
+        let source = root.path().join("src/a/foo.clj");
+        let empty = CljSample { root, source };
+        assert_eq!(
+            clj_narrow(&empty, &argv(&["clj", "-M:spec"])),
+            Narrowed::NoMatch
+        );
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "real_spec.clj", "(ns a.foo-spec)\n");
+        fs::create_dir_all(root.path().join("spec/a")).expect("mkdir");
+        std::os::unix::fs::symlink(
+            root.path().join("real_spec.clj"),
+            root.path().join("spec/a/foo_spec.clj"),
+        )
+        .expect("link");
+        let source = root.path().join("src/a/foo.clj");
+        let linked = CljSample { root, source };
+        assert_eq!(
+            clj_narrow(&linked, &argv(&["clj", "-M:spec"])),
+            Narrowed::NoMatch
+        );
+    }
+
+    // R103: a source in a module subfolder finds the test below the same module, and the
+    // command path is relative to the command folder; no test below `src` and no source
+    // outside the command folder gives no match. The output check knows both runners.
+    #[test]
+    fn mu_47_clojure_subfolder() {
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        let source = "module/src/a/foo.clj";
+        write(root.path(), source, CLJ_SOURCE);
+        write(
+            root.path(),
+            "module/spec/a/foo_spec.clj",
+            "(ns a.foo-spec)\n",
+        );
+        let source = root.path().join(source);
+        let found = match narrow(
+            root.path(),
+            root.path(),
+            &source,
+            Language::Clojure,
+            &argv(&["clj", "-M:spec"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&["clj", "-M:spec", "module/spec/a/foo_spec.clj"])
+        );
+        assert_eq!(found.test_path, PathBuf::from("module/spec/a/foo_spec.clj"));
+        let module = root.path().join("module");
+        write(&module, "deps.edn", SPEC_DEPS);
+        let found = match narrow(
+            root.path(),
+            &module,
+            &source,
+            Language::Clojure,
+            &argv(&["clj", "-M:spec"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&["clj", "-M:spec", "spec/a/foo_spec.clj"])
+        );
+        assert_eq!(found.test_path, PathBuf::from("spec/a/foo_spec.clj"));
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+        let source = root.path().join("src/a/foo.clj");
+        let outside = tempdir().expect("tempdir");
+        assert_eq!(
+            narrow(
+                outside.path(),
+                outside.path(),
+                &source,
+                Language::Clojure,
+                &argv(&["clj", "-M:spec"])
+            ),
+            Narrowed::NoMatch
+        );
+        let weird = tempdir().expect("tempdir");
+        write(weird.path(), "deps.edn", SPEC_DEPS);
+        write(weird.path(), "app/foo.clj", CLJ_SOURCE);
+        write(weird.path(), "spec/app/foo_spec.clj", "(ns app.foo-spec)\n");
+        let source = weird.path().join("app/foo.clj");
+        let found = match narrow(
+            weird.path(),
+            weird.path(),
+            &source,
+            Language::Clojure,
+            &argv(&["clj", "-M:spec"]),
+        ) {
+            Narrowed::Guess(found) => found,
+            other => panic!("expected a guess, got {other:?}"),
+        };
+        assert_eq!(
+            found.command,
+            argv(&["clj", "-M:spec", "spec/app/foo_spec.clj"])
+        );
+        for (text, wanted) in [
+            ("2 examples, 0 failures\n", CheckResult::Ran),
+            (
+                "Filtering tags.\n\n1 examples, 0 failures\n",
+                CheckResult::Ran,
+            ),
+            ("0 examples, 0 failures\n", CheckResult::NoTest),
+            ("nothing here\n", CheckResult::NoTest),
+            ("examples without number\n", CheckResult::Unreadable),
+            ("Ran 3 tests containing 3 assertions.\n", CheckResult::Ran),
+            (
+                "Ran 0 tests containing 0 assertions.\n",
+                CheckResult::NoTest,
+            ),
+            ("Ran 1 test in 0.1 seconds\n", CheckResult::Ran),
+            ("Ran one tests\n", CheckResult::Unreadable),
+            ("Ran\n", CheckResult::NoTest),
+        ] {
+            let check = if text.starts_with("Ran") || text == "Ran\n" {
+                TestCheck::Cognitect
+            } else {
+                TestCheck::Speclj
+            };
+            assert_eq!(check_output(check, text), wanted, "{text:?}");
+        }
     }
 }

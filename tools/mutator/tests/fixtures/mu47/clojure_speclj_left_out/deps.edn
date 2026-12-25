@@ -1,0 +1,4 @@
+{:paths ["src"]
+ :aliases {:spec {:extra-paths ["spec"]
+                  :extra-deps {speclj/speclj {:mvn/version "3.4.8"}}
+                  :main-opts ["-m" "speclj.main"]}}}
