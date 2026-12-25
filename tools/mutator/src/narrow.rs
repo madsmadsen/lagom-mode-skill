@@ -1943,8 +1943,11 @@ mod java {
     }
 
     pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
-        let root = absolute(root);
-        narrowed_result(guess_for(&root, &absolute(cwd), &absolute(source), command))
+        match guess_for(&absolute(root), &absolute(cwd), &absolute(source), command) {
+            Ok(Some(guess)) => Narrowed::Guess(guess),
+            Ok(None) => Narrowed::NoMatch,
+            Err(reason) => Narrowed::Refused(reason),
+        }
     }
 
     fn guess_for(

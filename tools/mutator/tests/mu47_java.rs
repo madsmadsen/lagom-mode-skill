@@ -52,10 +52,10 @@ fn matching(root: &Path, command: &Command) -> Guess {
 }
 
 fn refused(root: &Path, command: &Command) -> String {
-    match java_narrow(root, root, FOO, command) {
-        Narrowed::Refused(reason) => reason,
-        other => panic!("expected a refusal, got {other:?}"),
-    }
+    let Narrowed::Refused(reason) = java_narrow(root, root, FOO, command) else {
+        panic!("expected a refusal for {command:?}");
+    };
+    reason
 }
 
 struct Fixture {

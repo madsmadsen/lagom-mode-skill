@@ -14,21 +14,83 @@ const GUESS_LINE: &str = "Matching test first: mvn -q test -DexcludeTags=no-muta
 const DROPPED: &str =
     "Matching test dropped: the guessed command runs a test that the full command leaves out";
 const FOO: &str = "src/main/java/com/example/Foo.java";
+const POM_VERSION: &str = "        <version>3.2.5</version>\n";
+const EXCLUDE_CONFIG: &str = "        <configuration>\n          <excludes>\n            <exclude>**/FooTest.java</exclude>\n          </excludes>\n        </configuration>\n";
+const TWO_METHOD_TEST: &str = r#"package com.example;
 
-fn sample(fixture: &str) -> tempfile::TempDir {
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class FooTest {
+    @Test
+    public void lt() {
+        assertTrue(Foo.lt(1, 2));
+        assertFalse(Foo.lt(1, 1));
+    }
+
+    @Test
+    public void eq() {
+        assertTrue(Foo.eq(1, 1));
+        assertFalse(Foo.eq(1, 2));
+    }
+}
+"#;
+const OTHER_PACKAGE_TEST: &str = r#"package org.other;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import com.example.Foo;
+import org.junit.Test;
+
+public class FooTest {
+    @Test
+    public void eq() {
+        assertTrue(Foo.eq(1, 1));
+        assertFalse(Foo.eq(1, 2));
+    }
+}
+"#;
+const METHOD_PROFILE: &str = r#"  <profiles>
+    <profile>
+      <id>leave-out-method</id>
+      <activation>
+        <property>
+          <name>!test</name>
+        </property>
+      </activation>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <test>com/example/FooTest#lt</test>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>
+"#;
+
+fn sample() -> tempfile::TempDir {
     let dir = project();
     let from = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
         .join("mu47")
-        .join(fixture);
+        .join("java");
     let copied = Command::new("cp")
         .arg("-R")
         .arg(from.join("."))
         .arg(dir.path())
         .status()
         .expect("spawn cp");
-    assert!(copied.success(), "could not copy fixture {fixture}");
+    assert!(copied.success(), "could not copy the Java fixture");
     dir
 }
 
@@ -39,11 +101,14 @@ fn mutate(dir: &Path) -> Out {
     )
 }
 
-fn guess_line(out: &Out) -> &str {
-    out.stderr
+fn guess_line(out: &Out) -> String {
+    let found = out
+        .stderr
         .lines()
-        .find(|line| line.starts_with("Matching test first: "))
+        .find(|line| line.starts_with("Matching test first: "));
+    found
         .unwrap_or_else(|| panic!("no guess line:\n{}", out.stderr))
+        .to_owned()
 }
 
 fn has_line(text: &str, wanted: &str) -> bool {
@@ -56,7 +121,7 @@ fn has_line(text: &str, wanted: &str) -> bool {
 #[test]
 #[ignore]
 fn mu_47_real_java_both_mutants_killed() {
-    let dir = sample("java");
+    let dir = sample();
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 0,
@@ -89,7 +154,12 @@ fn mu_47_real_java_both_mutants_killed() {
 #[test]
 #[ignore]
 fn mu_47_real_java_left_out_test() {
-    let dir = sample("java_left_out");
+    let dir = sample();
+    let pom_path = dir.path().join("pom.xml");
+    let clean_pom = fs::read_to_string(&pom_path).expect("pom");
+    let excluded = clean_pom.replace(POM_VERSION, &format!("{POM_VERSION}{EXCLUDE_CONFIG}"));
+    assert_ne!(excluded, clean_pom, "pom has no surefire version");
+    fs::write(&pom_path, excluded).expect("write pom");
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 3,
@@ -115,14 +185,7 @@ fn mu_47_real_java_left_out_test() {
         "stderr:\n{}",
         out.stderr
     );
-    let pom_path = dir.path().join("pom.xml");
-    let pom = fs::read_to_string(&pom_path).expect("pom");
-    let patched = pom.replace(
-        "        <configuration>\n          <excludes>\n            <exclude>**/FooTest.java</exclude>\n          </excludes>\n        </configuration>\n",
-        "",
-    );
-    assert_ne!(patched, pom, "exclude block missing from fixture pom");
-    fs::write(&pom_path, patched).expect("write pom");
+    fs::write(&pom_path, clean_pom).expect("restore pom");
     fs::remove_dir_all(dir.path().join(".metrics")).expect("remove metrics");
     let with_guess = mutate(dir.path());
     assert_eq!(
@@ -152,7 +215,10 @@ fn mu_47_real_java_left_out_test() {
 #[test]
 #[ignore]
 fn mu_47_real_java_same_class_name_in_two_packages() {
-    let dir = sample("java_same_class");
+    let dir = sample();
+    let other = dir.path().join("src/test/java/org/other/FooTest.java");
+    fs::create_dir_all(other.parent().expect("parent")).expect("create package");
+    fs::write(other, OTHER_PACKAGE_TEST).expect("write other package test");
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 0,
@@ -185,7 +251,17 @@ fn mu_47_real_java_same_class_name_in_two_packages() {
 #[test]
 #[ignore]
 fn mu_47_real_java_excluded_method_drops_guess() {
-    let dir = sample("java_left_out_method");
+    let dir = sample();
+    fs::write(
+        dir.path().join("src/test/java/com/example/FooTest.java"),
+        TWO_METHOD_TEST,
+    )
+    .expect("write two method test");
+    let pom_path = dir.path().join("pom.xml");
+    let pom = fs::read_to_string(&pom_path).expect("pom");
+    let patched = pom.replace("</project>", METHOD_PROFILE);
+    assert_ne!(patched, pom, "profile tail missing");
+    fs::write(&pom_path, patched).expect("write pom");
     let out = mutate(dir.path());
     assert_eq!(
         out.code, 3,
