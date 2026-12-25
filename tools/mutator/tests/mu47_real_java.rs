@@ -121,7 +121,7 @@ fn has_line(text: &str, wanted: &str) -> bool {
 // mutant. The proof reads the Surefire report, whose test case was not skipped.
 #[test]
 #[ignore]
-fn mu_47_real_java_both_mutants_killed() {
+fn mu_47_real_java_maven_both_mutants_killed() {
     let dir = sample();
     let out = mutate(dir.path());
     assert_eq!(
@@ -154,7 +154,7 @@ fn mu_47_real_java_both_mutants_killed() {
 // missing and the guess is dropped. With the exclude removed, the sample gets a guess.
 #[test]
 #[ignore]
-fn mu_47_real_java_left_out_test() {
+fn mu_47_real_java_maven_left_out_test() {
     let dir = sample();
     let pom_path = dir.path().join("pom.xml");
     let clean_pom = fs::read_to_string(&pom_path).expect("pom");
@@ -216,7 +216,7 @@ fn mu_47_real_java_left_out_test() {
 // either, so eq survives.
 #[test]
 #[ignore]
-fn mu_47_real_java_same_class_name_in_two_packages() {
+fn mu_47_real_java_maven_same_class_name_in_two_packages() {
     let dir = sample();
     let other = dir.path().join("src/test/java/org/other/FooTest.java");
     fs::create_dir_all(other.parent().expect("parent")).expect("create package");
@@ -259,7 +259,7 @@ fn mu_47_real_java_same_class_name_in_two_packages() {
 // anyway. The guessed report has a test case that the full report lacks, so the guess is dropped.
 #[test]
 #[ignore]
-fn mu_47_real_java_excluded_method_drops_guess() {
+fn mu_47_real_java_maven_excluded_method_drops_guess() {
     let dir = sample();
     fs::write(
         dir.path().join("src/test/java/com/example/FooTest.java"),

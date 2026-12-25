@@ -145,9 +145,9 @@ fn maven_none(_output: &str) -> CheckResult {
     CheckResult::NoTest
 }
 
-/// Reads Speclj's `N examples` count.
+/// Reads Speclj's `N examples` count, without ANSI color sequences.
 fn speclj_ran(output: &str) -> CheckResult {
-    pytest_words(output, &["examples"])
+    pytest_words(&strip_color(output), &["examples"])
 }
 
 /// Reads the output of a checked guessed run.
@@ -2277,8 +2277,8 @@ mod clojure {
     /// The matching test files and the namespace parts of the source.
     fn candidate(cwd: &Path, source: &Path) -> Option<(Found, Vec<String>, String)> {
         let relative = source.strip_prefix(cwd).ok()?;
-        let (base, directories, stem) = source_parts(relative)?;
-        let found = find_tests(cwd, &base, &directories, &stem);
+        let (directories, stem) = source_parts(relative)?;
+        let found = find_tests(cwd, &directories, &stem);
         (found.0.is_some() || found.1.is_some()).then_some((found, directories, stem))
     }
 
@@ -2292,6 +2292,9 @@ mod clojure {
         command: &Command,
     ) -> Result<Guess, String> {
         check_alias(cwd, parsed.runner)?;
+        if matches!(parsed.runner, Runner::Speclj) {
+            spec_focus_problem(cwd)?;
+        }
         let test_path = relative_test_path(test, cwd)?;
         let argument = match parsed.runner {
             Runner::Speclj => test_path.clone(),
@@ -2312,10 +2315,10 @@ mod clojure {
         })
     }
 
-    /// The module base, the namespace folders, and the stem of a source path below the command
-    /// folder. A `src` folder marks the start of the namespace folders; without it, the folders
-    /// of the source file are the namespace folders.
-    fn source_parts(relative: &Path) -> Option<(PathBuf, Vec<String>, String)> {
+    /// The namespace folders and the stem of a source path below the command folder. A `src`
+    /// folder marks the start of the namespace folders; without it, the folders of the source
+    /// file are the namespace folders.
+    fn source_parts(relative: &Path) -> Option<(Vec<String>, String)> {
         let parts: Vec<&OsStr> = relative
             .components()
             .map(|part| match part {
@@ -2331,24 +2334,46 @@ mod clojure {
             .map(|part| part.to_str().map(str::to_owned))
             .collect::<Option<_>>()?;
         match names.iter().rposition(|name| name == "src") {
-            Some(index) => {
-                let base: PathBuf = names[..index].iter().collect();
-                Some((base, names[index + 1..].to_vec(), stem))
-            }
-            None => Some((PathBuf::new(), names, stem)),
+            Some(index) => Some((names[index + 1..].to_vec(), stem)),
+            None => Some((names, stem)),
         }
     }
 
-    /// The matching Speclj and Cognitect test files of a source file.
-    fn find_tests(cwd: &Path, base: &Path, directories: &[String], stem: &str) -> Found {
+    /// The matching Speclj and Cognitect test files of a source file, below the `spec` and
+    /// `test` folders of the command folder.
+    fn find_tests(cwd: &Path, directories: &[String], stem: &str) -> Found {
         let folder = |root: &str, suffix: &str| {
-            let mut path = cwd.join(base).join(root);
+            let mut path = cwd.join(root);
             path.extend(directories);
             path.push(format!("{stem}{suffix}.clj"));
             regular_file(&path)
         };
         (folder("spec", "_spec"), folder("test", "_test"))
     }
+
+    /// Why a spec file below the command folder refuses a Speclj guess: a focus marker makes the
+    /// full run skip the matching spec when another spec file holds one.
+    fn spec_focus_problem(cwd: &Path) -> Result<(), String> {
+        let spec = cwd.join("spec");
+        let files = matching_files_with(
+            &spec,
+            |_| true,
+            |path| path.extension() == Some(OsStr::new("clj")),
+        );
+        for path in files {
+            let text = fs::read_to_string(&path)
+                .map_err(|_| "a spec file below spec/ cannot be read".to_owned())?;
+            if FOCUS.is_match(&text) {
+                return Err("a spec file below spec/ holds a focus marker".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    static FOCUS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\b(?:focus-it|focus-describe|focus-context)\b")
+            .expect("focus marker pattern")
+    });
 
     /// The path when it is a plain file and not a link.
     fn regular_file(path: &Path) -> Option<PathBuf> {
@@ -2417,7 +2442,7 @@ mod clojure {
         }
     }
 
-    /// Speclj allows the color switches and the tag filter of the default command.
+    /// Speclj allows the tag filter of the default command.
     fn speclj_flags(flags: &[String]) -> Result<(), String> {
         let mut index = 0;
         while index < flags.len() {
@@ -2428,12 +2453,6 @@ mod clojure {
 
     fn speclj_flag(flags: &[String], index: usize) -> Result<usize, String> {
         let word = &flags[index];
-        if word == "-c" || word == "-C" {
-            return Ok(index + 1);
-        }
-        if word == "--tag=~no-mutate" {
-            return Ok(index + 1);
-        }
         if word == "--tag" {
             return match flags.get(index + 1).map(String::as_str) {
                 Some("~no-mutate") => Ok(index + 2),
@@ -6834,16 +6853,14 @@ mod tests {
             found.command,
             argv(&["clj", "-M:spec", "spec/a/foo_spec.clj"])
         );
-        let shell = Command::Shell("FOO=1 clj -M:spec -c -C --tag=~no-mutate".to_owned());
+        let shell = Command::Shell("FOO=1 clj -M:spec --tag ~no-mutate".to_owned());
         let found = match clj_narrow(&sample, &shell) {
             Narrowed::Guess(found) => found,
             other => panic!("expected a guess, got {other:?}"),
         };
         assert_eq!(
             found.command,
-            Command::Shell(
-                "FOO=1 clj -M:spec -c -C --tag=~no-mutate spec/a/foo_spec.clj".to_owned()
-            )
+            Command::Shell("FOO=1 clj -M:spec --tag ~no-mutate spec/a/foo_spec.clj".to_owned())
         );
         for deps in [
             "{:aliases {:spec {:main-opts [\"-m\" \"speclj.main\" \"-c\"]}}}",
@@ -7009,6 +7026,9 @@ mod tests {
             argv(&["clojure", "-M:spec"]),
             argv(&["clj", "-M:spec", "--"]),
             argv(&["clj", "-M:spec", "-v"]),
+            argv(&["clj", "-M:spec", "-c"]),
+            argv(&["clj", "-M:spec", "-C"]),
+            argv(&["clj", "-M:spec", "--tag=~no-mutate"]),
             argv(&["clj", "-M:spec", "-f", "documentation"]),
             argv(&["clj", "-M:spec", "--tag"]),
             argv(&["clj", "-M:spec", "--tag", "slow"]),
@@ -7057,7 +7077,7 @@ mod tests {
             );
         }
         for (relative, source) in [
-            ("a;id/src/a/foo.clj", "a;id/src/a/foo.clj"),
+            ("src/a;id/foo.clj", "src/a;id/foo.clj"),
             ("src/a b/foo.clj", "src/a b/foo.clj"),
         ] {
             let root = tempdir().expect("tempdir");
@@ -7101,6 +7121,24 @@ mod tests {
             clj_narrow(&linked, &argv(&["clj", "-M:spec"])),
             Narrowed::NoMatch
         );
+        for marker in ["focus-it", "focus-describe", "focus-context"] {
+            let root = tempdir().expect("tempdir");
+            write(root.path(), "deps.edn", SPEC_DEPS);
+            write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+            write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+            write(
+                root.path(),
+                "spec/a/other_spec.clj",
+                &format!("(ns a.other-spec)\n({marker} \"focused\")\n"),
+            );
+            let source = root.path().join("src/a/foo.clj");
+            let sample = CljSample { root, source };
+            assert_eq!(
+                clj_narrow(&sample, &argv(&["clj", "-M:spec"])),
+                Narrowed::Refused("a spec file below spec/ holds a focus marker".to_owned()),
+                "{marker}"
+            );
+        }
     }
 
     // R103: a source in a module subfolder finds the test below the same module, and the
@@ -7118,6 +7156,17 @@ mod tests {
             "(ns a.foo-spec)\n",
         );
         let source = root.path().join(source);
+        assert_eq!(
+            narrow(
+                root.path(),
+                root.path(),
+                &source,
+                Language::Clojure,
+                &argv(&["clj", "-M:spec"])
+            ),
+            Narrowed::NoMatch
+        );
+        write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
         let found = match narrow(
             root.path(),
             root.path(),
@@ -7130,9 +7179,9 @@ mod tests {
         };
         assert_eq!(
             found.command,
-            argv(&["clj", "-M:spec", "module/spec/a/foo_spec.clj"])
+            argv(&["clj", "-M:spec", "spec/a/foo_spec.clj"])
         );
-        assert_eq!(found.test_path, PathBuf::from("module/spec/a/foo_spec.clj"));
+        assert_eq!(found.test_path, PathBuf::from("spec/a/foo_spec.clj"));
         let module = root.path().join("module");
         write(&module, "deps.edn", SPEC_DEPS);
         let found = match narrow(
@@ -7208,6 +7257,11 @@ mod tests {
             (
                 TestCheck::Speclj,
                 "2 examples, 0 failures\n",
+                CheckResult::Ran,
+            ),
+            (
+                TestCheck::Speclj,
+                "\u{1b}[32m2 examples, 0 failures\u{1b}[0m\n",
                 CheckResult::Ran,
             ),
             (

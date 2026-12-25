@@ -83,7 +83,7 @@ fn guess_line(out: &Out) -> &str {
 // mutant.
 #[test]
 #[ignore]
-fn mu_47_real_go_both_mutants_killed() {
+fn mu_47_real_go_go_both_mutants_killed() {
     let sample = sample("go");
     let out = mutate(&sample);
     assert_eq!(
@@ -122,7 +122,7 @@ fn mu_47_real_go_both_mutants_killed() {
 // guess and kills the mutant.
 #[test]
 #[ignore]
-fn mu_47_real_go_left_out_test() {
+fn mu_47_real_go_go_left_out_test() {
     let sample = sample("go_left_out");
     let out = mutate(&sample);
     assert_eq!(

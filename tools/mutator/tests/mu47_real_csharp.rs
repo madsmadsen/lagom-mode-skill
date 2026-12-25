@@ -84,7 +84,7 @@ fn add_compile_remove(sample: &Sample, relative: &str) {
 // says that the guess killed one mutant.
 #[test]
 #[ignore]
-fn mu_47_real_csharp_both_mutants_killed() {
+fn mu_47_real_csharp_dotnet_both_mutants_killed() {
     let sample = sample();
     let out = mutate(&sample);
     assert_eq!(
@@ -118,7 +118,7 @@ fn mu_47_real_csharp_both_mutants_killed() {
 // guess and kills the lt mutant.
 #[test]
 #[ignore]
-fn mu_47_real_csharp_left_out_test() {
+fn mu_47_real_csharp_dotnet_left_out_test() {
     let sample = sample();
     add_compile_remove(&sample, "FooTest.cs");
     let out = mutate(&sample);
@@ -202,7 +202,7 @@ namespace Demo.Other
 // would run the explicit test and kill eq.
 #[test]
 #[ignore]
-fn mu_47_real_csharp_same_class_name_in_two_namespaces() {
+fn mu_47_real_csharp_dotnet_same_class_name_in_two_namespaces() {
     let sample = sample();
     fs::remove_file(sample.dir.path().join("tests/Demo.Tests/OtherTest.cs"))
         .expect("remove OtherTest");

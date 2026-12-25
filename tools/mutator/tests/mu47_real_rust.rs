@@ -5,21 +5,24 @@
 
 mod common;
 
-use common::{project, run, write};
-
-const CARGO: &str = "[package]\nname = \"sample\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
-const LIB: &str = "pub mod foo;\n";
-const FOO: &str = "pub fn lt(a: i32, b: i32) -> bool {\n    a < b\n}\n\npub fn eq(a: i32, b: i32) -> bool {\n    a == b\n}\n";
-const FOO_TEST: &str = "use sample::foo::lt;\n\n#[test]\nfn lt_works() {\n    assert!(lt(1, 2));\n    assert!(!lt(1, 1));\n}\n";
-const OTHER_TEST: &str = "use sample::foo::eq;\n\n#[test]\nfn eq_works() {\n    assert!(eq(1, 1));\n    assert!(!eq(1, 2));\n}\n";
+use common::{project, run};
+use std::path::Path;
+use std::process::Command;
 
 fn sample() -> tempfile::TempDir {
     let dir = project();
-    write(dir.path(), "Cargo.toml", CARGO);
-    write(dir.path(), "src/lib.rs", LIB);
-    write(dir.path(), "src/foo.rs", FOO);
-    write(dir.path(), "tests/foo.rs", FOO_TEST);
-    write(dir.path(), "tests/other.rs", OTHER_TEST);
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("mu47")
+        .join("rust");
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(from.join("."))
+        .arg(dir.path())
+        .status()
+        .expect("spawn cp");
+    assert!(copied.success(), "could not copy the Rust fixture");
     dir
 }
 
@@ -27,7 +30,7 @@ fn sample() -> tempfile::TempDir {
 // Both are KILLED, stderr names the guessed command, and it says the guess killed one mutant.
 #[test]
 #[ignore]
-fn mu_47_real_rust_both_mutants_killed() {
+fn mu_47_real_rust_cargo_both_mutants_killed() {
     let dir = sample();
     let out = run(
         dir.path(),
@@ -75,7 +78,7 @@ fn mu_47_real_rust_both_mutants_killed() {
 // sample with the default command gets a guess.
 #[test]
 #[ignore]
-fn mu_47_real_rust_left_out_test_is_refused() {
+fn mu_47_real_rust_cargo_left_out_test_is_refused() {
     let dir = sample();
     let out = run(
         dir.path(),

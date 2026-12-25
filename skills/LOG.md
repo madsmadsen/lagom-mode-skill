@@ -204,3 +204,9 @@
 - `skills/mutator/SKILL.md`: a new section "Matching test first" states the guessed command, the proof order guess, guess, full, guess, the drop rules, the stderr lines, `--fast-test-command`, the Rust `mod tests` rule, the Clojure rules (two `clj` runners, `bb` no guess, `:main-opts`, the test signs), and the six outcome cases.
 - Reason: MU-47 of the mutator port changes what the skill must tell an agent. A mutant can now run a narrower test first, and some outcomes can differ from the full command.
 - Proof: the README and the skill name the same rules, and `docs/prd/mutator.md` AC-45 names the change. The change is Markdown only.
+
+## 2026-12-25: matching test first rules aligned after review (MU-47, W7 round 3, R107)
+
+- `skills/mutator/SKILL.md`: the Clojure paragraph now says the matching spec and test are below `spec/` and `test/` of the test command folder, and that a spec file with a focus marker (`focus-it`, `focus-describe`, `focus-context`) refuses a Speclj guess. The custom command sentence points at the README for the allowed forms and flags of each language.
+- Reason: W7 round 3 findings F132, F137 and F140. The tool now refuses a spec outside the command folder and a spec tree with a focus marker, and the README lists the allowed full command forms and flags.
+- Proof: the change is Markdown only. `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_clojure_` (6 passed) and the README language tables match the tool rules.

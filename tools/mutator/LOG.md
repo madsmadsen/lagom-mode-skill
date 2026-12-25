@@ -1546,3 +1546,32 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `tests/mu47_real_clojure.rs` and `tests/fixtures/mu47/clojure_speclj`, `clojure_speclj_left_out`, `clojure_cognitect`, `clojure_cognitect_left_out`: the four real Clojure cases and one non-ignored test that a run without `clj` on `PATH` fails.
 - `README.md` and `skills/mutator/SKILL.md`: state the matching test first rules, the six outcome cases, the Rust `mod tests` rule and the language rules including Clojure. `docs/prd/mutator.md`: AC-45 names the Clojure tests and the documentation.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_clojure_` (7 passed), `cargo test --manifest-path tools/mutator/Cargo.toml --test mu47_real_clojure -- --ignored` (4 passed), and the full test suite and item gate.
+
+## 2026-12-25: split the output check dispatch and the Clojure guess for the gates (MU-47, W7, R14, R33, R102 to R106)
+
+- Why: the item gate reported complexity in the Clojure guess builder and an uncovered check for the Cognitect output. Splitting the dispatch and the guess steps made each function small and covered.
+- `src/narrow.rs`: `check_output` dispatches through a `CHECKS` table, and the Clojure module splits `candidate`, `guess`, `source_parts`, `find_tests` and `guessed_command` into the steps that the unit tests reach.
+
+## 2026-12-25: pin the Clojure refusal messages (MU-47, W7, R33, R102, R105)
+
+- Why: the item gate showed a surviving mutant in the refusal flag message. The Clojure unit tests now check each refusal message, so the mutant is killed.
+- `src/narrow.rs`: the Clojure refusal forms assert the exact message of a refused flag, a `--tag` value and a test filter.
+
+## 2026-12-25: share the refused flag message and reshape the left-out spec (MU-47, W7, R102 to R106)
+
+- Why: the item gate showed a dryer pair between two refusal helpers, and the left-out Speclj fixture had the same shape as the normal one, so the tag test did not show that the full command leaves the spec out.
+- `src/narrow.rs`: both runners reuse the TypeScript extra-word refusal. `tests/fixtures/mu47/clojure_speclj_left_out/spec/a/other_spec.clj`: the other spec has its own tests so the left-out spec is distinct.
+
+## 2026-12-25: let the Clojure real tests find the Homebrew JDK (MU-47, W7, R1, R15 to R17, R34, R106)
+
+- Why: the `clj` launcher resolves `/usr/bin/java`, which fails without `JAVA_HOME` when Homebrew's keg-only openjdk is the JDK. The four real Clojure tests failed on this host for that reason.
+- `tests/mu47_real_clojure.rs`: when `JAVA_HOME` is unset and `/opt/homebrew/opt/openjdk/bin/java` exists, the test passes `JAVA_CMD` to the mutator subprocess.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_real_clojure_ -- --ignored` with `JAVA_HOME` unset (4 passed).
+
+## 2026-12-25: review fixes for Clojure narrowing, Rust fixture and README (MU-47, W7 round 3, R1, R14 to R17, R19, R33 to R37, R46, R102 to R107)
+
+- Why: the round 2 review findings F132 to F138 stayed open. Speclj could guess a spec outside the command folder or while another spec holds a focus marker, the color switch hid the Speclj example count, the command accepted unlisted flags, the Rust sample was not a fixture, the real test names lacked the runner, and the README listed no allowed full command forms and had two wrong conditions.
+- `src/narrow.rs`: the matching spec and test are below `spec/` and `test/` of the command folder, not below a module folder that the full command never loads (F132). A Speclj guess is refused when any `.clj` file below `spec/` holds `focus-it`, `focus-describe` or `focus-context` (F140). Speclj output strips ANSI color before the `N examples` check (F133). Only `--tag ~no-mutate` is accepted on a Speclj command, not `-c`, `-C` or `--tag=~no-mutate` (F134).
+- `tests/fixtures/mu47/rust`: the Rust sample lives with the other MU-47 fixtures, and `tests/mu47_real_rust.rs` copies it (F135). The Cargo, Go, Maven and dotnet real tests now name their runner in the test name (F136).
+- `README.md` and `skills/mutator/SKILL.md`: list the allowed full command forms and flags of each language, correct the Go `ignore` and Java skipped-case conditions, and state the Clojure focus and folder rules (F137).
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_clojure_`, `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_clojure_` (6 passed), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_real_clojure_ -- --ignored` (4 passed), `cargo test --manifest-path tools/mutator/Cargo.toml --test mu47_real_rust -- --ignored` (2 passed), and the full test suite.

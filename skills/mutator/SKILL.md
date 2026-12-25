@@ -81,17 +81,20 @@ stderr names what happened. It prints `Matching test first: <command>` for a gue
 a guess, and `Matching test dropped: <reason>` when the proof drops a guess. Its last line gives
 the number of mutants that the guess killed. stdout, exit codes, and snapshots do not change.
 `--fast-test-command <command>` replaces the guess, and `--fast-test-command true` turns the
-guess off. A custom `--test-command` gets a guess only for an allowed runner form and flags.
+guess off. A custom `--test-command` gets a guess only for an allowed runner form and flags;
+the README lists the allowed forms and flags of each language.
 
 A Rust source file with its tests inside it, in `mod tests`, has no matching test file, so it gets
 no guess. For Clojure, mutator gets a guess for `clj -M:spec` (Speclj) and `clj -M:test`
 (Cognitect) only. `bb test` and `bb spec` run a project task, so they get no guess. Speclj
-matches `foo_spec.clj` below `spec/` in the same namespace path and runs `clj -M:spec <path>`
-with the `--tag ~no-mutate` of the full command when it has one. Cognitect matches `foo_test.clj`
-below `test/` in the same namespace path and runs `clj -M:test -n a.foo-test`. A guess is refused
-when the `:main-opts` of the alias is not `-m speclj.main` (with or without `-c` and `-C`) or not
-`-m cognitect.test-runner`. Speclj shows a test from an `N examples` line with N above `0`, and
-Cognitect from a `Ran N tests` line with N above `0`.
+matches `foo_spec.clj` below `spec/` of the test command folder in the same namespace path and
+runs `clj -M:spec <path>` with the `--tag ~no-mutate` of the full command when it has one.
+Cognitect matches `foo_test.clj` below `test/` of the test command folder in the same namespace
+path and runs `clj -M:test -n a.foo-test`. A guess is refused when the `:main-opts` of the alias
+is not `-m speclj.main` (with or without `-c` and `-C`) or not `-m cognitect.test-runner`, or
+when a spec file below `spec/` holds a focus marker (`focus-it`, `focus-describe`, or
+`focus-context`). Speclj shows a test from an `N examples` line with N above `0`, and Cognitect
+from a `Ran N tests` line with N above `0`.
 
 Tests can share state, so a test can fail alone on a mutant although it passes inside the full
 run, and that kill is one the full command does not give. A test that fails at random gets more
