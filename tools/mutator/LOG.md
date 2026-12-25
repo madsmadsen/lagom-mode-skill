@@ -1511,3 +1511,12 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Why: the one-file item gate reported the `true` start value of the source walk on an unmapped line as one uncovered site.
 - `src/narrow.rs`: `source_files` now holds the source-file predicate in a local closure and passes the file link flag with the walk call on one covered line.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (72 passed) and a coverage check of `mu_47_csharp_guessed_command`.
+
+## 2026-12-25: C# namespace characters and declaration search comment (MU-47, W9 round 3, R18, R31, R32, R97 to R101)
+
+- Why: the round 2 review findings F124 and F125 stayed open. The comment of `solution_declarations` named only class declarations, but the function also returns the build files that the search read. A namespace taken as raw source text could hold a comment or spaces, and the guessed command put that text in the filter; with a shell command it could run shell code or split the filter.
+- `src/narrow.rs`: `is_namespace_name` accepts only identifier characters separated by dots, and `test_namespace` refuses any other namespace with `the test class namespace is not a dotted name of identifier characters` before the guess is built, for argv and shell commands (F125). The comment of `solution_declarations` now names the build files that it returns too (F124).
+- `tests/mu47_csharp.rs`: `mu_47_csharp_namespace_characters` covers a file-scoped and a block namespace with a comment holding `$(touch pwned)` or spaces, with argv and shell commands.
+- `docs/prd/mutator.md`: C# rule 4 and AC-45 item 20 name the namespace refusal.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (73 passed).
+- Not run: a real dotnet run.

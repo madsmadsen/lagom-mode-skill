@@ -2377,6 +2377,12 @@ mod csharp {
             return Err(format!("the matching test file declares no class {wanted}"));
         }
         let namespace = class_namespace(&own)?;
+        if !is_namespace_name(&namespace) {
+            return Err(
+                "the test class namespace is not a dotted name of identifier characters"
+                    .to_owned(),
+            );
+        }
         Ok((namespace, own[0].class.clone()))
     }
 
@@ -2994,7 +3000,7 @@ mod csharp {
     }
 
     /// The top level class declarations in every project of the solution, from each file that
-    /// holds the word `wanted`.
+    /// holds the word `wanted`, and every build file that the search read.
     fn solution_declarations(
         projects: &[PathBuf],
         wanted: &str,
@@ -3137,6 +3143,12 @@ mod csharp {
                 "the matching test file declares the class in more than one namespace".to_owned(),
             ),
         }
+    }
+
+    /// True when `name` is one or more identifier words separated by dots.
+    fn is_namespace_name(name: &str) -> bool {
+        name.split('.')
+            .all(|part| !part.is_empty() && part.chars().all(is_word_char))
     }
 
     /// The full name of a class in a namespace.

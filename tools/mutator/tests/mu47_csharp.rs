@@ -280,6 +280,32 @@ fn mu_47_csharp_no_namespace() {
     );
 }
 
+// R98, R100: a namespace that is not a dotted name of identifier characters refuses the guess,
+// also when the namespace holds a comment with shell syntax or spaces, in a file-scoped or a
+// block namespace and for argv or shell commands (F125).
+#[test]
+fn mu_47_csharp_namespace_characters() {
+    for text in [
+        "namespace App/* $(touch pwned) */.Tests;\npublic class FooTest { }\n",
+        "namespace App . Tests;\npublic class FooTest { }\n",
+        "namespace App/* $(touch pwned) */.Tests { public class FooTest { } }\n",
+        "namespace App . Tests { public class FooTest { } }\n",
+    ] {
+        for command in [
+            argv(&["dotnet", "test"]),
+            Command::Shell("dotnet test --no-restore".to_owned()),
+        ] {
+            let root = sample();
+            write(root.path(), TEST_PATH, text);
+            assert_eq!(
+                refused(root.path(), &command),
+                "the test class namespace is not a dotted name of identifier characters",
+                "{text:?} {command:?}"
+            );
+        }
+    }
+}
+
 // R100: the word Explicit in a file that declares the test class, or a part of it, refuses the
 // guess. A longer word that holds it keeps the guess.
 #[test]
