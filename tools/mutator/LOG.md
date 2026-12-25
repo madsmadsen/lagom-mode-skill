@@ -1520,3 +1520,12 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `docs/prd/mutator.md`: C# rule 4 and AC-45 item 20 name the namespace refusal.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (73 passed).
 - Not run: a real dotnet run.
+
+## 2026-12-25: C# declaration name characters review fixes (MU-47, W9 round 4, R18, R31, R32, R97 to R101)
+
+- Why: the round 3 review findings F126 and F127 stayed open. The namespace check covered only the matching test file, and no check covered a class name. A second file that declares a part of the test class with a space or a comment inside the namespace, or with an at sign before the class name, was compared as different raw text, so the word `Explicit` or a base class in that part was missed and a guess was made.
+- `src/narrow.rs`: `check_declaration_names` refuses a guess when any declaration that the search returned has a non-empty namespace that is not a dotted name of identifier characters, or a class name that is not made of identifier characters (F126, F127).
+- `tests/mu47_csharp.rs`: `mu_47_csharp_declaration_name_characters` covers a spaced namespace and a commented namespace in another file, and an at sign before the class name of another part.
+- `docs/prd/mutator.md`: C# rule 4 and AC-45 item 20 state the declaration namespace and class name refusal.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (74 passed).
+- Not run: a real dotnet run.

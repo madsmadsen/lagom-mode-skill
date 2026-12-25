@@ -306,6 +306,41 @@ fn mu_47_csharp_namespace_characters() {
     }
 }
 
+// R100: a declaration of the solution whose namespace holds a space or a comment, or whose
+// class name holds an at sign, refuses the guess (F126, F127).
+#[test]
+fn mu_47_csharp_declaration_name_characters() {
+    let namespace_refusal = "a class declaration in the solution has a namespace that is not a dotted name of \
+         identifier characters";
+    let class_refusal = "a class declaration in the solution has a name that is not an identifier";
+    for (test_text, part_text, reason) in [
+        (
+            "namespace App.Tests;\npublic partial class FooTest\n{\n}\n",
+            "namespace App . Tests;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+            namespace_refusal,
+        ),
+        (
+            "namespace App.Tests;\npublic partial class FooTest\n{\n}\n",
+            "namespace App/* note */.Tests;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+            namespace_refusal,
+        ),
+        (
+            "namespace App;\npublic partial class FooTest\n{\n}\n",
+            "namespace App;\npublic partial class @FooTest\n{\n    /* Explicit */\n}\n",
+            class_refusal,
+        ),
+    ] {
+        let root = sample();
+        write(root.path(), TEST_PATH, test_text);
+        write(root.path(), "tests/App.Tests/Part.cs", part_text);
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            reason,
+            "{part_text:?}"
+        );
+    }
+}
+
 // R100: the word Explicit in a file that declares the test class, or a part of it, refuses the
 // guess. A longer word that holds it keeps the guess.
 #[test]

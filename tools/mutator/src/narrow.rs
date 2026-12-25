@@ -2306,6 +2306,7 @@ mod csharp {
             .unwrap_or_default();
         let (decls, build_files) = solution_declarations(&projects, wanted)?;
         let (namespace, class) = test_namespace(&decls, &test_file, wanted)?;
+        check_declaration_names(&decls)?;
         check_class(&decls, &flags, project_index, &namespace, &class, wanted)?;
         check_files(&solution, &test_projects, &build_files)?;
         Ok(Some(build_guess(
@@ -2379,11 +2380,34 @@ mod csharp {
         let namespace = class_namespace(&own)?;
         if !is_namespace_name(&namespace) {
             return Err(
-                "the test class namespace is not a dotted name of identifier characters"
-                    .to_owned(),
+                "the test class namespace is not a dotted name of identifier characters".to_owned(),
             );
         }
         Ok((namespace, own[0].class.clone()))
+    }
+
+    /// Refuses a guess when any declaration that the search returned has a namespace that is
+    /// not a dotted name of identifier characters, or a class name that is not an identifier.
+    fn check_declaration_names(decls: &[Decl]) -> Result<(), String> {
+        if decls
+            .iter()
+            .any(|decl| !decl.namespace.is_empty() && !is_namespace_name(&decl.namespace))
+        {
+            return Err(
+                "a class declaration in the solution has a namespace that is not a dotted name of identifier characters"
+                    .to_owned(),
+            );
+        }
+        if decls
+            .iter()
+            .any(|decl| !decl.class.chars().all(is_word_char))
+        {
+            return Err(
+                "a class declaration in the solution has a name that is not an identifier"
+                    .to_owned(),
+            );
+        }
+        Ok(())
     }
 
     fn check_class(
