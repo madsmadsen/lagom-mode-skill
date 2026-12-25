@@ -210,3 +210,9 @@
 - `skills/mutator/SKILL.md`: the Clojure paragraph now says the matching spec and test are below `spec/` and `test/` of the test command folder, and that a spec file with a focus marker (`focus-it`, `focus-describe`, `focus-context`) refuses a Speclj guess. The custom command sentence points at the README for the allowed forms and flags of each language.
 - Reason: W7 round 3 findings F132, F137 and F140. The tool now refuses a spec outside the command folder and a spec tree with a focus marker, and the README lists the allowed full command forms and flags.
 - Proof: the change is Markdown only. `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_clojure_` (6 passed) and the README language tables match the tool rules.
+
+## 2026-12-25: matching test first Clojure focus rule and Go table fixes (MU-47, W7 round 4, R107)
+
+- `skills/mutator/SKILL.md`: the Clojure focus rule now names `.clj` or `.cljc` files below `spec/`, also through a link, because fresh reads its spec folders with `file-seq`.
+- Reason: W7 round 4 findings F137 and F140. The tool now refuses a focus marker in a `.cljc` spec or behind a link, and the README Go rows state the `./...` ignore condition and the default command form.
+- Proof: the change is Markdown only. `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_clojure_` (41 passed) and the README, PRD and skill state the same Clojure rules.

@@ -2355,12 +2355,7 @@ mod clojure {
     /// full run skip the matching spec when another spec file holds one.
     fn spec_focus_problem(cwd: &Path) -> Result<(), String> {
         let spec = cwd.join("spec");
-        let files = matching_files_with(
-            &spec,
-            |_| true,
-            |path| path.extension() == Some(OsStr::new("clj")),
-        );
-        for path in files {
+        for path in spec_files(&spec) {
             let text = fs::read_to_string(&path)
                 .map_err(|_| "a spec file below spec/ cannot be read".to_owned())?;
             if FOCUS.is_match(&text) {
@@ -2368,6 +2363,39 @@ mod clojure {
             }
         }
         Ok(())
+    }
+
+    /// The `.clj` and `.cljc` files below `spec`, in sorted order. Links are followed, as fresh
+    /// reads its spec folders with `file-seq`, and a folder that a link leads back to is read
+    /// once.
+    fn spec_files(spec: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![spec.to_path_buf()];
+        while let Some(current) = pending.pop() {
+            let key = current.canonicalize().unwrap_or_else(|_| current.clone());
+            if !seen.insert(key) {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&current) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if path.is_file()
+                    && matches!(
+                        path.extension().and_then(OsStr::to_str),
+                        Some("clj" | "cljc")
+                    )
+                {
+                    found.push(path);
+                }
+            }
+        }
+        found.sort();
+        found
     }
 
     static FOCUS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -7139,11 +7167,66 @@ mod tests {
                 "{marker}"
             );
         }
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+        write(
+            root.path(),
+            "spec/a/other_spec.cljc",
+            "(ns a.other-spec)\n(focus-it \"focused\")\n",
+        );
+        let source = root.path().join("src/a/foo.clj");
+        let sample = CljSample { root, source };
+        assert_eq!(
+            clj_narrow(&sample, &argv(&["clj", "-M:spec"])),
+            Narrowed::Refused("a spec file below spec/ holds a focus marker".to_owned()),
+            "cljc"
+        );
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+        write(
+            root.path(),
+            "real_spec.clj",
+            "(ns a.other-spec)\n(focus-it \"focused\")\n",
+        );
+        std::os::unix::fs::symlink(
+            root.path().join("real_spec.clj"),
+            root.path().join("spec/a/other_spec.clj"),
+        )
+        .expect("link");
+        let source = root.path().join("src/a/foo.clj");
+        let sample = CljSample { root, source };
+        assert_eq!(
+            clj_narrow(&sample, &argv(&["clj", "-M:spec"])),
+            Narrowed::Refused("a spec file below spec/ holds a focus marker".to_owned()),
+            "linked spec file"
+        );
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+        write(
+            root.path(),
+            "linked/a/other_spec.clj",
+            "(ns a.other-spec)\n(focus-it \"focused\")\n",
+        );
+        std::os::unix::fs::symlink(root.path().join("linked"), root.path().join("spec/linked"))
+            .expect("link");
+        let source = root.path().join("src/a/foo.clj");
+        let sample = CljSample { root, source };
+        assert_eq!(
+            clj_narrow(&sample, &argv(&["clj", "-M:spec"])),
+            Narrowed::Refused("a spec file below spec/ holds a focus marker".to_owned()),
+            "linked spec folder"
+        );
     }
 
-    // R103: a source in a module subfolder finds the test below the same module, and the
-    // command path is relative to the command folder; no test below `src` and no source
-    // outside the command folder gives no match. The output check knows both runners.
+    // R103: the matching test is only below `spec/` or `test/` of the command folder, and the
+    // command path is relative to that folder; a test in a module subfolder and a source
+    // outside the command folder give no match. The output check knows both runners.
     #[test]
     fn mu_47_clojure_subfolder() {
         let root = tempdir().expect("tempdir");
