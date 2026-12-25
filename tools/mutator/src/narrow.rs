@@ -2815,40 +2815,49 @@ mod csharp {
             return;
         };
         if *first == "**" {
-            if rest.is_empty() {
-                collect_files(dir, found);
-            } else {
-                collect_glob(dir, rest, found);
-                for child in subdirectories(dir) {
-                    collect_glob(&child, pattern, found);
-                }
-            }
+            collect_recursive(dir, pattern, rest, found);
+        } else if first.contains('*') {
+            collect_matching_segment(dir, first, rest, found);
+        } else {
+            collect_glob(&dir.join(first), rest, found);
+        }
+    }
+
+    /// Collects the files for a `**` pattern part: every file below `dir` when no part
+    /// follows, else the rest of the pattern in `dir` and in every folder below it.
+    fn collect_recursive(dir: &Path, pattern: &[&str], rest: &[&str], found: &mut Vec<PathBuf>) {
+        if rest.is_empty() {
+            collect_files(dir, found);
             return;
         }
-        if first.contains('*') {
-            let Ok(entries) = fs::read_dir(dir) else {
-                return;
+        collect_glob(dir, rest, found);
+        for child in subdirectories(dir) {
+            collect_glob(&child, pattern, found);
+        }
+    }
+
+    /// Collects the files for a pattern part with `*` wildcards, then the rest of the pattern.
+    fn collect_matching_segment(dir: &Path, first: &str, rest: &[&str], found: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if !segment_matches(first, &name.to_string_lossy()) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
             };
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if !segment_matches(first, &name.to_string_lossy()) {
-                    continue;
+            let path = entry.path();
+            if rest.is_empty() {
+                if kind.is_file() {
+                    found.push(path);
                 }
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                let path = entry.path();
-                if rest.is_empty() {
-                    if kind.is_file() {
-                        found.push(path);
-                    }
-                } else if kind.is_dir() {
-                    collect_glob(&path, rest, found);
-                }
+            } else if kind.is_dir() {
+                collect_glob(&path, rest, found);
             }
-            return;
         }
-        collect_glob(&dir.join(first), rest, found);
     }
 
     /// The files below `dir`, including those in its subfolders, without following links.

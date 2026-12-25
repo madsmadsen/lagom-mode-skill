@@ -1490,13 +1490,32 @@ fn mu_47_csharp_compile_include_glob_and_condition() {
         refused(root.path(), &argv(&["dotnet", "test"])),
         "a file that declares the test class holds Explicit"
     );
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"..\\Shared\\Fo*\\Part.cs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Foo/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    write(root.path(), "tests/Shared/Foo.txt", "not C#\n");
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
 }
 
 // R97, R100: a Directory.Build.props or an imported shared items file that adds C# files from
 // another folder is searched, and an import cycle stops (F108).
 #[test]
 fn mu_47_csharp_shared_build_compile_includes() {
-    for file in ["tests/Directory.Build.props", "tests/Directory.Build.targets"] {
+    for file in [
+        "tests/Directory.Build.props",
+        "tests/Directory.Build.targets",
+    ] {
         let root = sample();
         write(
             root.path(),
@@ -1556,13 +1575,21 @@ fn mu_47_csharp_shared_build_compile_includes() {
 #[test]
 fn mu_47_csharp_virtualenv_folder() {
     let root = sample();
-    write(root.path(), "tests/App.Tests/venv/pyvenv.cfg", "home = /usr/bin\n");
+    write(
+        root.path(),
+        "tests/App.Tests/venv/pyvenv.cfg",
+        "home = /usr/bin\n",
+    );
     write(
         root.path(),
         "tests/App.Tests/venv/FooTest.cs",
         "namespace App;\npublic class FooTest { }\n",
     );
-    write(root.path(), "tests/App.Tests/venv/test.runsettings", "<RunSettings/>\n");
+    write(
+        root.path(),
+        "tests/App.Tests/venv/test.runsettings",
+        "<RunSettings/>\n",
+    );
     let found = matching(root.path(), &argv(&["dotnet", "test"]));
     assert_eq!(found.test_path, PathBuf::from(TEST_PATH));
 }
