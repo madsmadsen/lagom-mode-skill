@@ -2349,7 +2349,10 @@ mod csharp {
         test_file: &Path,
         wanted: &str,
     ) -> Result<(String, String), String> {
-        let own: Vec<&Decl> = decls.iter().filter(|decl| decl.file == test_file).collect();
+        let own: Vec<&Decl> = decls
+            .iter()
+            .filter(|decl| decl.file == test_file && decl.class.eq_ignore_ascii_case(wanted))
+            .collect();
         if own.is_empty() {
             return Err(format!("the matching test file declares no class {wanted}"));
         }
@@ -2378,7 +2381,7 @@ mod csharp {
 
     fn check_parts(parts: &[&Decl]) -> Result<(), String> {
         if parts.iter().any(|decl| decl.has_base) {
-            return Err("the test class has a base class".to_owned());
+            return Err("the test class has a base class or interface".to_owned());
         }
         if parts.iter().any(|decl| decl.explicit) {
             return Err("a file that declares the test class holds Explicit".to_owned());
@@ -2416,8 +2419,11 @@ mod csharp {
         wanted: &str,
     ) -> Result<(), String> {
         let suffix = format!("{namespace}.{wanted}").to_lowercase();
+        let target = |decl: &Decl| {
+            decl.project == project_index && decl.namespace == namespace && decl.class == class
+        };
         let other = decls.iter().any(|decl| {
-            !(decl.project == project_index && decl.namespace == namespace && decl.class == class)
+            !target(decl)
                 && full_name(&decl.namespace, &decl.class)
                     .to_lowercase()
                     .ends_with(&suffix)
@@ -2425,6 +2431,14 @@ mod csharp {
         if other {
             return Err(format!(
                 "another class in the solution has a full name that ends in {namespace}.{wanted}"
+            ));
+        }
+        let namespace_other = decls
+            .iter()
+            .any(|decl| !target(decl) && decl.namespace.to_lowercase().ends_with(&suffix));
+        if namespace_other {
+            return Err(format!(
+                "another namespace in the solution ends in {namespace}.{wanted}"
             ));
         }
         Ok(())
@@ -2600,12 +2614,12 @@ mod csharp {
         found
     }
 
-    /// The declarations of class `wanted` in one file.
+    /// The declarations of the classes in one file, when the file holds the word `wanted`.
     fn class_declarations(project: usize, file: &Path, wanted: &str) -> Vec<Decl> {
         let Ok(bytes) = fs::read(file) else {
             return Vec::new();
         };
-        let text = String::from_utf8_lossy(&bytes);
+        let text = decoded_text(&bytes);
         if !text.to_lowercase().contains(&wanted.to_lowercase()) {
             return Vec::new();
         }
@@ -2617,8 +2631,33 @@ mod csharp {
         crate::ts::descendants(tree.root_node())
             .into_iter()
             .filter(|node| node.kind() == "class_declaration" && !in_class(*node))
-            .filter_map(|node| declaration(project, file, data, node, wanted, explicit))
+            .filter_map(|node| declaration(project, file, data, node, explicit))
             .collect()
+    }
+
+    /// Decodes the text of a C# source or build file. A UTF-16 byte order mark selects UTF-16.
+    fn decoded_text(bytes: &[u8]) -> String {
+        if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+            return utf16_text(rest, false);
+        }
+        if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+            return utf16_text(rest, true);
+        }
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+
+    fn utf16_text(bytes: &[u8], big_endian: bool) -> String {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|pair| {
+                if big_endian {
+                    u16::from_be_bytes([pair[0], pair[1]])
+                } else {
+                    u16::from_le_bytes([pair[0], pair[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
     }
 
     /// True when a class declaration is nested in another class.
@@ -2627,19 +2666,15 @@ mod csharp {
             .any(|ancestor| ancestor.kind() == "class_declaration")
     }
 
-    /// The declaration of class `wanted` that a class node holds, if it has that name.
+    /// The declaration that a class node holds.
     fn declaration(
         project: usize,
         file: &Path,
         data: &[u8],
         node: tree_sitter::Node<'_>,
-        wanted: &str,
         explicit: bool,
     ) -> Option<Decl> {
         let name = crate::ts::node_text(data, node.child_by_field_name("name")?);
-        if !name.eq_ignore_ascii_case(wanted) {
-            return None;
-        }
         Some(Decl {
             project,
             file: file.to_path_buf(),
@@ -2740,7 +2775,7 @@ mod csharp {
         let Ok(bytes) = fs::read(path) else {
             return false;
         };
-        let text = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
+        let text = decoded_text(&bytes).to_ascii_lowercase();
         FILTER_PROPERTIES
             .iter()
             .any(|name| text.contains(&name.to_ascii_lowercase()))
@@ -2767,10 +2802,10 @@ mod csharp {
     fn parse_command(command: &Command) -> Result<Parsed, String> {
         let words = command_words(command)?;
         let env = leading_env(&words);
-        if words[..env]
+        let command_sets = words[..env]
             .iter()
-            .any(|word| rust::env_name(word).is_some_and(is_filter_property_name))
-        {
+            .any(|word| rust::env_name(word).is_some_and(is_filter_property_name));
+        if command_sets || process_sets_filter_property() {
             return Err("the environment sets a test filter or run settings property".to_owned());
         }
         let rest = &words[env..];
@@ -2783,6 +2818,11 @@ mod csharp {
             parse_arg(word, &mut args, &mut solution)?;
         }
         Ok(Parsed { words, env })
+    }
+
+    /// True when the process environment of the tool sets a filter or run settings property.
+    fn process_sets_filter_property() -> bool {
+        std::env::vars_os().any(|(name, _)| name.to_str().is_some_and(is_filter_property_name))
     }
 
     fn is_dotnet_test(rest: &[String]) -> bool {

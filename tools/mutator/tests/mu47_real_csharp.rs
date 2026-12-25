@@ -179,14 +179,14 @@ fn mu_47_real_csharp_left_out_test() {
     );
 }
 
-const OTHER_NAMESPACE_TEST: &str = r#"using Microsoft.VisualStudio.TestTools.UnitTesting;
+const OTHER_NAMESPACE_TEST: &str = r#"using NUnit.Framework;
 
 namespace Demo.Other
 {
-    [TestClass]
+    [TestFixture]
     public class FooTest
     {
-        [TestMethod]
+        [Test, Explicit]
         public void Eq()
         {
             Assert.IsTrue(Foo.Eq(1, 1));
@@ -197,8 +197,9 @@ namespace Demo.Other
 "#;
 
 // MU-47 real dotnet: two test classes have the same name in two namespaces. The full command
-// leaves out Demo.Other.FooTest through the project file, and the guess with the Demo.FooTest
-// filter does not run it either, so eq survives.
+// leaves out the explicit test of Demo.Other.FooTest, which is in the test assembly, and the
+// guess with the Demo.FooTest filter does not run it either, so eq survives. A wider filter
+// would run the explicit test and kill eq.
 #[test]
 #[ignore]
 fn mu_47_real_csharp_same_class_name_in_two_namespaces() {
@@ -212,7 +213,6 @@ fn mu_47_real_csharp_same_class_name_in_two_namespaces() {
         OTHER_NAMESPACE_TEST,
     )
     .expect("write other namespace test");
-    add_compile_remove(&sample, "Other/Other.cs");
     let out = mutate(&sample);
     assert_eq!(
         out.code, 3,

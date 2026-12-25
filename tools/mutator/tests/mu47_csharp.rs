@@ -4,11 +4,12 @@
 
 mod common;
 
-use common::write;
+use common::{project, run_env, write};
 use mutator::model::Language;
 use mutator::narrow::{self, CheckResult, Guess, Narrowed, TestCheck};
 use mutator::runner::Command;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const APP_PROJECT: &str = "<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n";
@@ -343,7 +344,7 @@ fn mu_47_csharp_base_class() {
     );
     assert_eq!(
         refused(root.path(), &argv(&["dotnet", "test"])),
-        "the test class has a base class"
+        "the test class has a base class or interface"
     );
 
     let root = sample();
@@ -359,7 +360,7 @@ fn mu_47_csharp_base_class() {
     );
     assert_eq!(
         refused(root.path(), &argv(&["dotnet", "test"])),
-        "the test class has a base class"
+        "the test class has a base class or interface"
     );
 }
 
@@ -414,6 +415,17 @@ fn mu_47_csharp_longer_name_ends_same() {
     assert_eq!(
         refused(root.path(), &argv(&["dotnet", "test"])),
         "another class in the solution has a full name that ends in App.FooTest"
+    );
+
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/Other.cs",
+        "namespace MyApp.FooTest;\npublic class Slow { }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "another namespace in the solution ends in App.FooTest"
     );
 
     let root = sample();
@@ -866,7 +878,7 @@ fn mu_47_csharp_skipped_folders() {
     let root = sample();
     let linked = root.path().join("tests/App.Tests/Linked");
     fs::create_dir_all(&linked).expect("mkdir");
-    std::os::unix::fs::symlink(root.path().join("src/App"), linked.join("FooTest.cs"))
+    std::os::unix::fs::symlink(root.path().join(TEST_PATH), linked.join("FooTest.cs"))
         .expect("link file");
     assert!(matches!(
         csharp_narrow(
@@ -929,8 +941,8 @@ fn mu_47_csharp_nested_project_folders() {
     );
 }
 
-// R46, R100: a filter or run settings property in the environment of the command refuses the
-// guess (F89).
+// R46, R100: a filter or run settings property in the environment of the command or in the
+// inherited process environment refuses the guess (F89).
 #[test]
 fn mu_47_csharp_environment_filter_property() {
     let root = sample();
@@ -945,6 +957,61 @@ fn mu_47_csharp_environment_filter_property() {
             refused(root.path(), &command),
             "the environment sets a test filter or run settings property",
             "{command:?}"
+        );
+    }
+
+    let root = project();
+    write(root.path(), "Demo.slnx", SLNX);
+    write(root.path(), "src/App/App.csproj", APP_PROJECT);
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        TEST_PROJECT,
+    );
+    write(root.path(), SOURCE_PATH, SOURCE);
+    write(root.path(), TEST_PATH, TEST);
+    let bin = tempfile::tempdir().expect("bin");
+    let dotnet = bin.path().join("dotnet");
+    fs::write(
+        &dotnet,
+        "#!/bin/sh\necho 'Passed!  - Failed: 0, Passed: 1, Skipped: 0, Total: 1, Duration: 1 ms - App.dll'\n",
+    )
+    .expect("write fake dotnet");
+    let mut permissions = fs::metadata(&dotnet).expect("meta").permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&dotnet, permissions).expect("chmod fake dotnet");
+    let path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    for (name, value) in [
+        ("VSTestTestCaseFilter", "TestCategory=Fast"),
+        ("vstesttestcasefilter", "TestCategory=Fast"),
+        ("RunSettingsFilePath", "x.runsettings"),
+        ("RunSettingsFile", "x.runsettings"),
+    ] {
+        let out = run_env(
+            root.path(),
+            &[
+                "--no-coverage",
+                "--mutate-all",
+                "--max-workers",
+                "1",
+                SOURCE_PATH,
+            ],
+            &[("PATH", path.as_str()), (name, value)],
+        );
+        assert!(
+            out.stderr.lines().any(|line| line
+                == "No matching test first: the environment sets a test filter or run settings property"),
+            "{name}:\n{}",
+            out.stderr
+        );
+        assert!(
+            !out.stderr.contains("Matching test first:"),
+            "{name}:\n{}",
+            out.stderr
         );
     }
 }
@@ -973,7 +1040,7 @@ fn mu_47_csharp_case_insensitive_filter() {
 }
 
 // R46, R100: a source file, part file or build file with bytes that are not UTF-8 still
-// refuses the guess (F91).
+// refuses the guess (F91), also when it is UTF-16 with a byte order mark (F96).
 #[test]
 fn mu_47_csharp_non_utf8_files() {
     let root = sample();
@@ -1004,6 +1071,49 @@ fn mu_47_csharp_non_utf8_files() {
         refused(root.path(), &argv(&["dotnet", "test"])),
         "a project file sets a test filter or run settings property"
     );
+
+    let part_text = "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n";
+    for bytes in [utf16(part_text, false), utf16(part_text, true)] {
+        let root = sample();
+        write(
+            root.path(),
+            TEST_PATH,
+            "namespace App;\npublic partial class FooTest\n{\n}\n",
+        );
+        let part = root.path().join("tests/App.Tests/Part.cs");
+        fs::write(&part, bytes).expect("write part");
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a file that declares the test class holds Explicit"
+        );
+    }
+
+    let props_text = "<Project><PropertyGroup><VSTestTestCaseFilter>x</VSTestTestCaseFilter></PropertyGroup></Project>\n";
+    for bytes in [utf16(props_text, false), utf16(props_text, true)] {
+        let root = sample();
+        let props = root.path().join("Directory.Build.props");
+        fs::write(&props, bytes).expect("write props");
+        assert_eq!(
+            refused(root.path(), &argv(&["dotnet", "test"])),
+            "a project file sets a test filter or run settings property"
+        );
+    }
+}
+
+fn utf16(text: &str, big_endian: bool) -> Vec<u8> {
+    let mut bytes = if big_endian {
+        vec![0xFE, 0xFF]
+    } else {
+        vec![0xFF, 0xFE]
+    };
+    for unit in text.encode_utf16() {
+        if big_endian {
+            bytes.extend_from_slice(&unit.to_be_bytes());
+        } else {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+    }
+    bytes
 }
 
 // R100: the property names of the build tool ignore letter case (F92).

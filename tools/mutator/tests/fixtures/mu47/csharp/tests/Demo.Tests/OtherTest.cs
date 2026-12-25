@@ -1,11 +1,11 @@
-using Microsoft.VisualStudio.TestTools.UnitTesting;
+using NUnit.Framework;
 
 namespace Demo
 {
-    [TestClass]
+    [TestFixture]
     public class OtherTest
     {
-        [TestMethod]
+        [Test]
         public void Eq()
         {
             Assert.IsTrue(Foo.Eq(1, 1));
