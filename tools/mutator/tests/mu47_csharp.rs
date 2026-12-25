@@ -1187,3 +1187,38 @@ fn mu_47_csharp_deeper_namespace_filter_conflict() {
         );
     }
 }
+
+// R100: the .runsettings walk enters subfolders and skips hidden folders.
+#[test]
+fn mu_47_csharp_runsettings_folders() {
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/sub/test.runsettings",
+        "<RunSettings/>\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "the project has a .runsettings file"
+    );
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/.hidden/test.runsettings",
+        "<RunSettings/>\n",
+    );
+    write(
+        root.path(),
+        "tests/App.Tests/sub/.hidden/test.runsettings",
+        "<RunSettings/>\n",
+    );
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}

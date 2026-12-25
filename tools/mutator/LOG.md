@@ -1450,4 +1450,5 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `tests/mu47_csharp.rs`: `mu_47_csharp_deeper_namespace_filter_conflict` covers `MyApp.FooTest.Slow` and `App.FooTest.Slow` (F97). `mu_47_csharp_skipped_folders` now expects skipped hidden folders and direct `bin` and `obj`, a refusal for a conflicting class in `node_modules`, `TestResults` and deeper `bin` and `obj`, and a matching test found in `TestResults` (F100).
 - `docs/prd/mutator.md`: C# rule 4 now names a namespace that holds `Ns.FooTests` before a dot (F97).
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (57 passed) and the item gate of W6.
+- A one-file item gate run of `tools/mutator/src/narrow.rs` after the first commit exited 3 with two survivors at `src/narrow.rs:2587` in `runsettings_enter_dir` (`delete !` and `== -> !=`). `mu_47_csharp_runsettings_folders` covers a `.runsettings` file in a subfolder and in hidden folders; the test command then passed 58 tests.
 - Not run: a real dotnet run.
