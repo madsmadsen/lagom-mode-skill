@@ -7222,6 +7222,22 @@ mod tests {
             Narrowed::Refused("a spec file below spec/ holds a focus marker".to_owned()),
             "linked spec folder"
         );
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "deps.edn", SPEC_DEPS);
+        write(root.path(), "src/a/foo.clj", CLJ_SOURCE);
+        write(root.path(), "spec/a/foo_spec.clj", "(ns a.foo-spec)\n");
+        write(
+            root.path(),
+            "spec/a/notes.txt",
+            "(focus-it \"not a Clojure file\")\n",
+        );
+        let source = root.path().join("src/a/foo.clj");
+        let sample = CljSample { root, source };
+        let result = clj_narrow(&sample, &argv(&["clj", "-M:spec"]));
+        assert!(
+            matches!(result, Narrowed::Guess(_)),
+            "non-Clojure spec file: {result:?}"
+        );
     }
 
     // R103: the matching test is only below `spec/` or `test/` of the command folder, and the
