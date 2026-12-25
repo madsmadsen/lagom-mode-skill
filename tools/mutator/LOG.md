@@ -1375,8 +1375,8 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 
 ## 2026-12-25: Go narrow rules and review fixes (MU-47, W4 round 3, R27, R28, R84 to R88)
 
-- Why: a Go project gets a narrow run only when the guessed command runs only tests that the full command runs. The plan says that a guess runs no test when mutator cannot be sure (MU-47 rule 1).
-- `src/narrow.rs`: the Go guess now refuses `GOFLAGS` with `-run` or `-skip` in one-dash, two-dash and `test.`-prefixed forms. It refuses a quoted `GOFLAGS` and a `GOFLAGS` value in the Go environment file of the user, and it refuses another flag that it cannot check (F56).
+- Why: a Go project gets a narrow run only when the guessed command runs only tests that the full command runs. The plan says that mutator makes no guess when it cannot make sure of this (MU-47 rule 1).
+- `src/narrow.rs`: the Go guess now refuses `GOFLAGS` with `-run` or `-skip` in one-dash, two-dash and `test.`-prefixed forms. It refuses a quoted `GOFLAGS` and a refused `GOFLAGS` value in the Go environment file of the user, and it refuses another flag that it cannot check (F56).
 - `src/narrow.rs`: a `./...` target now refuses a package path with a component named `testdata` or `vendor`, and a module whose `go.mod` holds an `ignore` directive (F57).
 - `src/narrow.rs`: `-count=0` and a non-positive count refuse a guess, because the full command then runs no test (F58).
 - `src/narrow.rs`: a test name now passes the Rust `safe_test_name` check, and a `./...` package path passes the Python `safe_argument` check, so a space of a folder or a quote or shell sign in a name makes no guess (F59).
@@ -1385,4 +1385,13 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `docs/prd/mutator.md`: AC-45 names `tools/mutator/tests/mu47_real_go.rs`, the Go unit tests of `src/narrow.rs` and the Go cases (F61).
 - Hand check with `go1.27.5` on a copy of `tools/mutator/tests/fixtures/mu47/go`: `go test -count=1 ./pkg` printed `ok  	example.com/demo/pkg	0.065s` and returned 0 with two tests. `go test -count=1 ./pkg -run '^(TestLt)$'` printed `ok  	example.com/demo/pkg	0.068s` and returned 0 with only `TestLt`, which the full command runs. `go test -count=1 ./pkg -run '^(NoSuchTest)$'` printed `ok  	example.com/demo/pkg	0.074s [no tests to run]` and returned 0, the output that the Go check reads as no test. On a copy of `go_left_out`, the full command runs only `TestEq`, and the suite method named `TestLt` does not count, so the narrow guess is refused with `the test file has no top level Test function`.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_go_`, `cargo test --manifest-path tools/mutator/Cargo.toml --test mu47_real_go mu_47_real_go_ -- --ignored --nocapture` (both real Go tests pass), and the item gate of W4.
+- Not run: a wider Go project with a vendor tree, a `go.mod` ignore directive and a filtered `GOFLAGS`.
+
+## 2026-12-25: Go GOFLAGS allow build flags and refuse non-absolute GOENV paths (MU-47, W4 round 4, R27, R87)
+
+- Why: the Go guess must refuse only flags that select or stop tests in `GOFLAGS`, and it must not guess when the Go environment file path is relative or starts with a tilde. F64 showed that build flags such as `-mod=mod`, `-trimpath` and `-buildvcs=false` refused the guess. F67 showed that a relative or tilde `GOENV` path was read from the wrong folder and missed a `-run` filter.
+- `src/narrow.rs`: `goflags_refusal_reason` now allows plain build flags and refuses a word that is not a flag, a quoted form, `-run` or `-skip`, flags that select or stop tests (`-short`, `-list`, `-bench`, `-fuzz`, `-shuffle`, `-args`, `-c`, `-n`), a `-count` that is not a positive number and a `-tags` value that is empty or starts with `-`. `goflags_refusal` refuses a guess when any Go environment file path is not absolute (F64, F67).
+- Tests: `mu_47_go_goflags` covers the allowed build flags, the new refused flags and values, and relative, tilde and mixed paths for `GOENV`, `HOME` and `XDG_CONFIG_HOME`.
+- `docs/prd/mutator.md`: Go rule 4 and AC-45 case 18 now name these conditions (F65).
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_go_` and the item gate of W4.
 - Not run: a wider Go project with a vendor tree, a `go.mod` ignore directive and a filtered `GOFLAGS`.

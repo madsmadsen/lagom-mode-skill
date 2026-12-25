@@ -1562,7 +1562,11 @@ mod golang {
         if let Some(value) = env_value(env, "GOFLAGS").filter(|value| !value.is_empty()) {
             return goflags_refusal_reason(&value);
         }
-        goenv_files(env).iter().find_map(|path| goenv_refusal(path))
+        let paths = goenv_files(env);
+        if paths.iter().any(|path| !path.is_absolute()) {
+            return Some("the Go environment file path is not absolute".to_owned());
+        }
+        paths.iter().find_map(|path| goenv_refusal(path))
     }
 
     fn goenv_refusal(path: &Path) -> Option<String> {
@@ -1609,21 +1613,41 @@ mod golang {
         }
     }
 
-    /// Why a GOFLAGS value refuses a guess. Quoted and unknown flags are refused, so a flag
-    /// that the rule cannot read never makes a guess.
+    /// Why a GOFLAGS value refuses a guess. Quoted flags and flags that select or stop tests
+    /// are refused. Plain build flags are allowed.
     pub(super) fn goflags_refusal_reason(value: &str) -> Option<String> {
         if value.contains(['\'', '"', '\\']) {
             return Some("GOFLAGS has a quoted form that cannot be checked".to_owned());
         }
-        for word in value.split_whitespace() {
-            if matches!(goflag_name(word), Some("run" | "skip")) {
-                return Some("GOFLAGS has -run or -skip".to_owned());
+        value.split_whitespace().find_map(goflag_refusal)
+    }
+
+    /// Why one word of GOFLAGS refuses a guess.
+    fn goflag_refusal(word: &str) -> Option<String> {
+        let Some(name) = goflag_name(word).filter(|name| !name.is_empty()) else {
+            return Some(format!("the GOFLAGS word {word} is not a flag"));
+        };
+        match name {
+            "run" | "skip" => Some("GOFLAGS has -run or -skip".to_owned()),
+            "short" | "list" | "bench" | "fuzz" | "shuffle" | "args" | "c" | "n" => {
+                Some(format!("GOFLAGS has the flag {word}, which is not allowed"))
             }
-            if !goflag_allowed(word) {
-                return Some(format!("GOFLAGS has the flag {word}, which is not allowed"));
+            "count" => goflag_value_refusal(word, positive_count),
+            "tags" => {
+                goflag_value_refusal(word, |value| !value.is_empty() && !value.starts_with('-'))
             }
+            _ => None,
         }
-        None
+    }
+
+    fn goflag_value_refusal(word: &str, allowed: fn(&str) -> bool) -> Option<String> {
+        if word
+            .split_once('=')
+            .is_some_and(|(_, value)| allowed(value))
+        {
+            return None;
+        }
+        Some(format!("GOFLAGS has the flag {word}, which is not allowed"))
     }
 
     fn goflag_name(word: &str) -> Option<&str> {
@@ -1631,19 +1655,6 @@ mod golang {
         let flag = flag.strip_prefix('-').unwrap_or(flag);
         let flag = flag.strip_prefix("test.").unwrap_or(flag);
         Some(flag.split_once('=').map_or(flag, |(name, _)| name))
-    }
-
-    fn goflag_allowed(word: &str) -> bool {
-        if matches!(word, "-race" | "-failfast") {
-            return true;
-        }
-        if let Some(value) = word.strip_prefix("-count=") {
-            return positive_count(value);
-        }
-        if let Some(value) = word.strip_prefix("-tags=") {
-            return !value.is_empty() && !value.starts_with('-');
-        }
-        false
     }
 
     fn parse_flags(parsed: &mut Parsed, start: usize) -> Result<(), String> {
@@ -4382,6 +4393,33 @@ mod tests {
                 "-count=1"
             ])
         );
+        for value in [
+            "-mod=mod",
+            "-mod=vendor",
+            "-trimpath",
+            "-buildvcs=false",
+            "-v",
+        ] {
+            let flag = format!("GOFLAGS={value}");
+            let command = argv(&[flag.as_str(), "go", "test", "./pkg"]);
+            let found = match go_narrow_at(root.path(), root.path(), &source, &command) {
+                Narrowed::Guess(found) => found,
+                other => panic!("{value:?}: expected a guess, got {other:?}"),
+            };
+            assert_eq!(
+                found.command,
+                argv(&[
+                    flag.as_str(),
+                    "go",
+                    "test",
+                    "./pkg",
+                    "-run",
+                    "^(TestLt)$",
+                    "-count=1"
+                ]),
+                "{value:?}"
+            );
+        }
         let found = match go_narrow_at(
             root.path(),
             root.path(),
@@ -4410,9 +4448,23 @@ mod tests {
             ("-tags=integration", false),
             ("-tags=", true),
             ("-tags=-x", true),
+            ("-tags", true),
             ("-count=2", false),
             ("-count=0", true),
+            ("-count", true),
+            ("-count=-1", true),
+            ("-count=x", true),
+            ("-mod=mod", false),
+            ("-mod=vendor", false),
+            ("-trimpath", false),
+            ("-buildvcs=false", false),
+            ("-v", false),
+            ("-json", false),
             ("-tags integration", true),
+            ("integration", true),
+            ("-", true),
+            ("--", true),
+            ("-mod='mod'", true),
             ("-run", true),
             ("-run=TestLt", true),
             ("--run=TestLt", true),
@@ -4423,6 +4475,14 @@ mod tests {
             ("--skip=TestLt", true),
             ("-test.skip=TestLt", true),
             ("-short", true),
+            ("-list=.", true),
+            ("-test.list=TestLt", true),
+            ("-bench=.", true),
+            ("-fuzz=FuzzX", true),
+            ("-shuffle=on", true),
+            ("-args", true),
+            ("-c", true),
+            ("-n", true),
         ] {
             assert_eq!(
                 golang::goflags_refusal_reason(value).is_some(),
@@ -4502,6 +4562,39 @@ mod tests {
             ),
             Narrowed::Refused("GOFLAGS has -run or -skip".to_owned())
         );
+        for value in ["pkg/env", "~/goenv", "./env", "../goenv"] {
+            let command = Command::Argv(vec![
+                format!("GOENV={value}"),
+                "go".to_owned(),
+                "test".to_owned(),
+                "./pkg".to_owned(),
+            ]);
+            assert_eq!(
+                go_narrow_at(root.path(), root.path(), &source, &command),
+                Narrowed::Refused("the Go environment file path is not absolute".to_owned()),
+                "{value:?}"
+            );
+        }
+        let shell_tilde = Command::Shell("GOENV=~/goenv go test ./pkg".to_owned());
+        assert_eq!(
+            go_narrow_at(root.path(), root.path(), &source, &shell_tilde),
+            Narrowed::Refused("the Go environment file path is not absolute".to_owned())
+        );
+        for env_words in [
+            vec!["GOENV=", "HOME=~/home"],
+            vec!["GOENV=", "HOME=home"],
+            vec!["GOENV=", "HOME=", "XDG_CONFIG_HOME=~/cfg"],
+            vec!["GOENV=", "HOME=/home/x", "XDG_CONFIG_HOME=relcfg"],
+        ] {
+            let mut words: Vec<String> = env_words.iter().map(|word| (*word).to_owned()).collect();
+            words.extend(["go".to_owned(), "test".to_owned(), "./pkg".to_owned()]);
+            let command = Command::Argv(words);
+            assert_eq!(
+                go_narrow_at(root.path(), root.path(), &source, &command),
+                Narrowed::Refused("the Go environment file path is not absolute".to_owned()),
+                "{env_words:?}"
+            );
+        }
         let xdg = tempdir().expect("tempdir");
         let xdg_env = xdg.path().join("go/env");
         fs::create_dir_all(xdg_env.parent().expect("parent")).expect("mkdir");
