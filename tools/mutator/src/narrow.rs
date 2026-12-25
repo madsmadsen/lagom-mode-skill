@@ -24,6 +24,8 @@ pub enum TestCheck {
     Summary,
     /// Go: the package line has no `[no tests to run]`.
     Go,
+    /// Maven: a Surefire report of the matching class has a test case that was not skipped.
+    Maven,
 }
 
 /// What mutator saw in the output of a checked run.
@@ -37,6 +39,15 @@ pub enum CheckResult {
     Unreadable,
 }
 
+/// The Surefire report of the matching Java test class (MU-47).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Surefire {
+    /// The fully qualified class name of the matching test.
+    pub class: String,
+    /// The report folder, relative to the folder of the test command.
+    pub reports: PathBuf,
+}
+
 /// A guessed command and the check that a test ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guess {
@@ -46,6 +57,8 @@ pub struct Guess {
     pub check: TestCheck,
     /// The matching test file, relative to the folder of the test command.
     pub test_path: PathBuf,
+    /// The Surefire report of the matching Java test class.
+    pub surefire: Option<Surefire>,
 }
 
 /// What the matching test search and the checks give.
@@ -73,6 +86,7 @@ pub fn narrow(
         Language::Python => python::narrow(root, cwd, source, command),
         Language::TypeScript => typescript::narrow(root, cwd, source, command),
         Language::Go => golang::narrow(root, cwd, source, command),
+        Language::Java => java::narrow(root, cwd, source, command),
         _ => Narrowed::NoMatch,
     }
 }
@@ -105,6 +119,7 @@ pub fn check_output(check: TestCheck, output: &str) -> CheckResult {
         TestCheck::Unittest => unittest_ran(output),
         TestCheck::Summary => summary_tests(output),
         TestCheck::Go => go_ran(output),
+        TestCheck::Maven => CheckResult::NoTest,
     }
 }
 
@@ -396,6 +411,7 @@ mod rust {
             command: with_test(command, stem),
             check: TestCheck::RunningTests,
             test_path,
+            surefire: None,
         })
     }
 
@@ -924,6 +940,7 @@ mod python {
             command: guessed_command(command, &parsed, &argument),
             check: parsed.check(),
             test_path: PathBuf::from(test_path),
+            surefire: None,
         }))
     }
 
@@ -1211,6 +1228,7 @@ mod typescript {
             command: guessed_command(command, words, &argument),
             check: TestCheck::Summary,
             test_path: PathBuf::from(relative),
+            surefire: None,
         }))
     }
 
@@ -1459,6 +1477,7 @@ mod golang {
             command: guessed_command(command, parsed, &pattern),
             check: TestCheck::Go,
             test_path: test.strip_prefix(cwd).unwrap_or(&test).to_path_buf(),
+            surefire: None,
         }))
     }
 
@@ -1549,7 +1568,7 @@ mod golang {
     }
 
     /// The value of an environment name in the command's leading assignments, over the process.
-    fn env_value(env: &[String], name: &str) -> Option<String> {
+    pub(super) fn env_value(env: &[String], name: &str) -> Option<String> {
         let from_words = env.iter().rev().find_map(|word| {
             let (key, value) = word.split_once('=')?;
             (key == name).then(|| value.to_owned())
@@ -1898,6 +1917,228 @@ mod golang {
         match command {
             Command::Shell(_) => Command::Shell(words.join(" ")),
             Command::Argv(_) => Command::Argv(words),
+        }
+    }
+}
+
+/// The Java rules of MU-47.
+mod java {
+    use super::*;
+
+    /// The Maven flags that a full command may hold besides the `test` goal.
+    const FLAGS: [&str; 3] = ["-q", "-o", "-B"];
+
+    /// The matching test file and its Surefire report details.
+    struct Match {
+        test: PathBuf,
+        details: Details,
+    }
+
+    /// The Surefire report details of the matching test.
+    struct Details {
+        class_path: String,
+        class_name: String,
+        reports: PathBuf,
+        suffix: PathBuf,
+    }
+
+    pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
+        let root = absolute(root);
+        narrowed_result(guess_for(&root, &absolute(cwd), &absolute(source), command))
+    }
+
+    fn guess_for(
+        root: &Path,
+        cwd: &Path,
+        source: &Path,
+        command: &Command,
+    ) -> Result<Option<Guess>, String> {
+        let Some(found) = find_test(source, cwd) else {
+            return Ok(None);
+        };
+        if let Some(reason) = other_module(cwd, &found.test, &found.details.suffix) {
+            return Err(reason);
+        }
+        let words = parse_command(command)?;
+        if let Some(reason) = environment_refusal(root, cwd, &words) {
+            return Err(reason);
+        }
+        if !python::safe_argument(&found.details.class_path) {
+            return Err("the test class path is not safe in a command".to_owned());
+        }
+        Ok(Some(Guess {
+            command: guessed_command(command, &found.details.class_path),
+            check: TestCheck::Maven,
+            test_path: found
+                .test
+                .strip_prefix(cwd)
+                .unwrap_or(&found.test)
+                .to_path_buf(),
+            surefire: Some(Surefire {
+                class: found.details.class_name,
+                reports: found.details.reports,
+            }),
+        }))
+    }
+
+    /// The matching `FooTest.java` file below `src/test/java` of the source's module.
+    fn find_test(source: &Path, cwd: &Path) -> Option<Match> {
+        let relative = source.strip_prefix(cwd).ok()?;
+        let (module, package, file) = split_at_marker(relative, &["src", "main", "java"])?;
+        let stem = file.strip_suffix(".java")?;
+        let test = cwd
+            .join(&module)
+            .join("src/test/java")
+            .join(&package)
+            .join(format!("{stem}Test.java"));
+        if !fs::symlink_metadata(&test).ok()?.file_type().is_file() {
+            return None;
+        }
+        let test_relative = test.strip_prefix(cwd).ok()?;
+        let (test_module, test_package, test_file) =
+            split_at_marker(test_relative, &["src", "test", "java"])?;
+        let name = test_file.strip_suffix(".java")?;
+        let folder = test_package.to_str()?;
+        let (class_path, class_name) = if folder.is_empty() {
+            (name.to_owned(), name.to_owned())
+        } else {
+            (
+                format!("{folder}/{name}"),
+                format!("{}.{}", folder.replace('/', "."), name),
+            )
+        };
+        Some(Match {
+            test,
+            details: Details {
+                class_path,
+                class_name,
+                reports: test_module.join("target/surefire-reports"),
+                suffix: Path::new("src/test/java")
+                    .join(&test_package)
+                    .join(&test_file),
+            },
+        })
+    }
+
+    /// The module prefix, package folder and file name after a marker of a relative path.
+    fn split_at_marker(relative: &Path, marker: &[&str]) -> Option<(PathBuf, PathBuf, String)> {
+        let parts: Vec<&OsStr> = relative
+            .components()
+            .map(|part| match part {
+                Component::Normal(name) => Some(name),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        let last = parts.len().checked_sub(marker.len())?;
+        let start = (0..=last).find(|&index| {
+            parts[index..index + marker.len()]
+                .iter()
+                .zip(marker)
+                .all(|(part, wanted)| part.to_str() == Some(*wanted))
+        })?;
+        let module: PathBuf = parts[..start].iter().collect();
+        let rest = &parts[start + marker.len()..];
+        let (file, package_parts) = rest.split_last()?;
+        let package: PathBuf = package_parts.iter().collect();
+        Some((module, package, file.to_str()?.to_owned()))
+    }
+
+    /// Why another module below `cwd` holds a test class with the same package and name.
+    fn other_module(cwd: &Path, test: &Path, suffix: &Path) -> Option<String> {
+        let others = matching_files(cwd, |path| path.ends_with(suffix));
+        others
+            .iter()
+            .any(|path| path != test)
+            .then(|| {
+                "another module below the command folder holds a test class with the same package and name"
+                    .to_owned()
+            })
+    }
+
+    /// Parses the `mvn test` command against the Java table of MU-47.
+    fn parse_command(command: &Command) -> Result<Vec<String>, String> {
+        let words = command_words(command)?;
+        let env = words
+            .iter()
+            .take_while(|word| rust::env_name(word).is_some())
+            .count();
+        let rest = &words[env..];
+        if rest.first().map(String::as_str) != Some("mvn") {
+            return Err("the test command is not mvn test".to_owned());
+        }
+        let mut goal = false;
+        for word in &rest[1..] {
+            if word == "test" {
+                if goal {
+                    return Err("the command has more than one test goal".to_owned());
+                }
+                goal = true;
+            } else if FLAGS.contains(&word.as_str()) {
+                continue;
+            } else if let Some(value) = word.strip_prefix("-DexcludeTags=") {
+                if value.is_empty() {
+                    return Err("-DexcludeTags needs a value".to_owned());
+                }
+            } else if word == "-Dtest" || word.starts_with("-Dtest=") {
+                return Err("the command has -Dtest".to_owned());
+            } else {
+                return Err(format!("the flag {word} is not allowed"));
+            }
+        }
+        if !goal {
+            return Err("the test command is not mvn test".to_owned());
+        }
+        Ok(words)
+    }
+
+    /// Why `MAVEN_ARGS`, `MAVEN_OPTS` or `.mvn/maven.config` refuses a guess.
+    fn environment_refusal(root: &Path, cwd: &Path, words: &[String]) -> Option<String> {
+        let env = words
+            .iter()
+            .take_while(|word| rust::env_name(word).is_some())
+            .count();
+        for (name, reason) in [
+            ("MAVEN_ARGS", "MAVEN_ARGS has -Dtest"),
+            ("MAVEN_OPTS", "MAVEN_OPTS has -Dtest"),
+        ] {
+            if golang::env_value(&words[..env], name).is_some_and(|value| has_dtest(&value)) {
+                return Some(reason.to_owned());
+            }
+        }
+        config_refusal(root, cwd)
+    }
+
+    fn has_dtest(value: &str) -> bool {
+        value
+            .split_whitespace()
+            .any(|word| word == "-Dtest" || word.starts_with("-Dtest="))
+    }
+
+    /// Why a `.mvn/maven.config` at or above `cwd` refuses a guess.
+    fn config_refusal(root: &Path, cwd: &Path) -> Option<String> {
+        ancestor_find(root, cwd, |dir| {
+            let path = dir.join(".mvn").join("maven.config");
+            let bytes = fs::read(path).ok()?;
+            bytes
+                .windows(b"-Dtest".len())
+                .any(|window| window == b"-Dtest")
+                .then(|| ".mvn/maven.config has -Dtest".to_owned())
+        })
+    }
+
+    /// The full command with `-Dtest` and `-Dsurefire.failIfNoSpecifiedTests=false` at its end.
+    fn guessed_command(command: &Command, class_path: &str) -> Command {
+        let args = [
+            format!("-Dtest={class_path}"),
+            "-Dsurefire.failIfNoSpecifiedTests=false".to_owned(),
+        ];
+        match command {
+            Command::Shell(text) => Command::Shell(format!("{} {}", text.trim(), args.join(" "))),
+            Command::Argv(parts) => {
+                let mut guessed = parts.clone();
+                guessed.extend(args);
+                Command::Argv(guessed)
+            }
         }
     }
 }

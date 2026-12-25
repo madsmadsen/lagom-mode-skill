@@ -526,6 +526,7 @@ impl Chosen {
             Self::Guess(guess) => Some(workers::FastCommand::Guess {
                 command: &guess.command,
                 check: guess.check,
+                surefire: guess.surefire.as_ref(),
             }),
         }
     }

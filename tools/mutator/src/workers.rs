@@ -28,7 +28,7 @@ use crate::engine::timeout_for;
 use crate::fs_util::holds_extension;
 use crate::memory::{self, MemoryBudget, MemoryPool, MemoryReader, MemoryShare};
 use crate::model::{Site, Status};
-use crate::narrow::{self, CheckResult, TestCheck};
+use crate::narrow::{self, CheckResult, Surefire, TestCheck};
 use crate::runner::{Command, CommandResult, CommandRunner};
 use crate::sites::apply_site;
 
@@ -124,6 +124,7 @@ pub enum FastCommand<'a> {
     Guess {
         command: &'a Command,
         check: TestCheck,
+        surefire: Option<&'a Surefire>,
     },
 }
 
@@ -897,7 +898,7 @@ fn mutant_result(plan: &Plan<'_>, cwd: &Path, limits: Limits, slot: usize) -> Mu
                 };
             }
         }
-        Some(FastCommand::Guess { command, check }) => {
+        Some(FastCommand::Guess { command, check, .. }) => {
             let (fast_result, _) = run_checked(plan.runner, command, cwd, limits, slot);
             if outcome_of(&fast_result) == Status::Killed && !no_test_exit(check, &fast_result) {
                 return MutantRun {
@@ -1337,8 +1338,13 @@ fn setup_run<'a>(
         timeout: Duration::ZERO,
     };
     setup.timeout = match spec.fast {
-        Some(FastCommand::Guess { command, check }) => setup_guess(
+        Some(FastCommand::Guess {
+            command,
+            check,
+            surefire,
+        }) => setup_guess(
             &mut setup, root, relative, original, count, runner, spec, pool, command, check,
+            surefire,
         )?,
         _ => baseline_timeout(&setup.directories, root, runner, spec, pool)?,
     };
@@ -1358,11 +1364,21 @@ fn setup_guess<'a>(
     pool: &MemoryPool,
     command: &Command,
     check: TestCheck,
+    surefire: Option<&Surefire>,
 ) -> Result<Duration, Halt> {
     if let Some(timeout) = collection_guess(setup, root, runner, spec, pool, command, check)? {
         return Ok(timeout);
     }
-    let proofs = prove_guess(&setup.directories, root, runner, spec, pool, command, check)?;
+    let proofs = prove_guess(
+        &setup.directories,
+        root,
+        runner,
+        spec,
+        pool,
+        command,
+        check,
+        surefire,
+    )?;
     if let Some(proof) = proofs.iter().find(|proof| proof.full_failed) {
         setup.drop_guess("the full command failed after the guess");
         setup._run = RunDir(or_fail(
@@ -1496,6 +1512,7 @@ struct Proof {
 }
 
 /// Runs the four proof commands of MU-47 rule 3 in every worker at the same time.
+#[allow(clippy::too_many_arguments)]
 fn prove_guess(
     directories: &[PathBuf],
     root: &Path,
@@ -1504,6 +1521,7 @@ fn prove_guess(
     pool: &MemoryPool,
     guess: &Command,
     check: TestCheck,
+    surefire: Option<&Surefire>,
 ) -> Result<Vec<Proof>, Halt> {
     let timeout = match spec.baseline {
         Baseline::Root(timeout) => Some(timeout),
@@ -1525,6 +1543,7 @@ fn prove_guess(
                         spec.command,
                         guess,
                         check,
+                        surefire,
                         timeout,
                         pool,
                         slot,
@@ -1547,6 +1566,13 @@ fn prove_guess(
     Ok(found)
 }
 
+/// One guessed proof run of MU-47 rule 3, with the Surefire cases of a Java guess.
+struct GuessedRun {
+    result: CommandResult,
+    drop: Option<String>,
+    cases: Option<BTreeSet<TestCase>>,
+}
+
 /// Runs the proof commands of one worker in order: guess, guess, full, guess.
 #[allow(clippy::too_many_arguments)]
 fn prove_worker(
@@ -1555,18 +1581,22 @@ fn prove_worker(
     command: &Command,
     guess: &Command,
     check: TestCheck,
+    surefire: Option<&Surefire>,
     timeout: Option<Duration>,
     pool: &MemoryPool,
     slot: usize,
 ) -> Result<Proof, Halt> {
-    let first = proof_guess(runner, guess, cwd, timeout, pool, slot)?;
-    let guess_seconds = first.seconds;
-    let mut drop = guess_problem(&first, check, pool.budget());
+    let first = proof_guess_checked(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
+    let guess_seconds = first.result.seconds;
+    let mut drop = first.drop;
+    let mut guesses: Vec<BTreeSet<TestCase>> = first.cases.into_iter().collect();
     if drop.is_none() {
-        let second = proof_guess(runner, guess, cwd, timeout, pool, slot)?;
-        drop = guess_problem(&second, check, pool.budget());
+        let second = proof_guess_checked(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
+        drop = second.drop;
+        guesses.extend(second.cases);
     }
-    let full = proof_full(runner, command, cwd, timeout, pool, slot)?;
+    let (full, full_cases) =
+        proof_full_checked(runner, command, cwd, timeout, pool, slot, surefire)?;
     let full_seconds = full.seconds;
     if failed(&full) {
         return Ok(Proof {
@@ -1576,9 +1606,25 @@ fn prove_worker(
             full_seconds,
         });
     }
+    let mut full_set = None;
     if drop.is_none() {
-        let third = proof_guess(runner, guess, cwd, timeout, pool, slot)?;
-        drop = guess_problem(&third, check, pool.budget());
+        match full_cases {
+            Some(Ok(cases)) => {
+                if let Some(reason) = guesses.iter().find_map(|g| missing_case(g, &cases)) {
+                    drop = Some(reason);
+                }
+                full_set = Some(cases);
+            }
+            Some(Err(reason)) => drop = Some(reason),
+            None => {}
+        }
+    }
+    if drop.is_none() {
+        let third = proof_guess_checked(runner, guess, cwd, timeout, pool, slot, check, surefire)?;
+        drop = third.drop;
+        if let (None, Some(full), Some(guessed)) = (&drop, &full_set, &third.cases) {
+            drop = missing_case(guessed, full);
+        }
     }
     Ok(Proof {
         drop,
@@ -1586,6 +1632,230 @@ fn prove_worker(
         guess_seconds,
         full_seconds,
     })
+}
+
+/// One checked guessed proof run, including the Surefire reports of a Java guess.
+#[allow(clippy::too_many_arguments)]
+fn proof_guess_checked(
+    runner: &CommandRunner,
+    guess: &Command,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    pool: &MemoryPool,
+    slot: usize,
+    check: TestCheck,
+    surefire: Option<&Surefire>,
+) -> Result<GuessedRun, Halt> {
+    let delete_problem = surefire.and_then(|surefire| {
+        delete_surefire_reports(cwd, surefire)
+            .err()
+            .map(|_| "the Surefire reports of the matching class could not be deleted".to_owned())
+    });
+    let result = proof_guess(runner, guess, cwd, timeout, pool, slot)?;
+    if let Some(surefire) = surefire {
+        if let Some(reason) = delete_problem.or_else(|| result_problem(&result, pool.budget())) {
+            return Ok(GuessedRun {
+                result,
+                drop: Some(reason),
+                cases: None,
+            });
+        }
+        return Ok(match read_surefire_cases(cwd, surefire) {
+            Ok(cases) if cases.is_empty() => GuessedRun {
+                result,
+                drop: Some("the guessed command ran no test".to_owned()),
+                cases: None,
+            },
+            Ok(cases) => GuessedRun {
+                result,
+                drop: None,
+                cases: Some(cases),
+            },
+            Err(reason) => GuessedRun {
+                result,
+                drop: Some(reason),
+                cases: None,
+            },
+        });
+    }
+    let drop = delete_problem.or_else(|| guess_problem(&result, check, pool.budget()));
+    Ok(GuessedRun {
+        result,
+        drop,
+        cases: None,
+    })
+}
+
+/// The Surefire cases of a full proof run, or why they could not be read.
+type FullCases = Option<Result<BTreeSet<TestCase>, String>>;
+
+/// One checked full proof run, with the Surefire cases of a Java guess.
+fn proof_full_checked(
+    runner: &CommandRunner,
+    command: &Command,
+    cwd: &Path,
+    timeout: Option<Duration>,
+    pool: &MemoryPool,
+    slot: usize,
+    surefire: Option<&Surefire>,
+) -> Result<(CommandResult, FullCases), Halt> {
+    let delete_problem = surefire.and_then(|surefire| {
+        delete_surefire_reports(cwd, surefire)
+            .err()
+            .map(|_| "the Surefire reports of the matching class could not be deleted".to_owned())
+    });
+    let full = proof_full(runner, command, cwd, timeout, pool, slot)?;
+    if failed(&full) {
+        return Ok((full, None));
+    }
+    let Some(surefire) = surefire else {
+        return Ok((full, None));
+    };
+    if let Some(reason) = delete_problem {
+        return Ok((full, Some(Err(reason))));
+    }
+    Ok((full, Some(read_surefire_cases(cwd, surefire))))
+}
+
+/// Why the guessed cases are not all in the full cases.
+fn missing_case(guessed: &BTreeSet<TestCase>, full: &BTreeSet<TestCase>) -> Option<String> {
+    guessed
+        .iter()
+        .any(|case| !full.contains(case))
+        .then(|| "the guessed command runs a test that the full command leaves out".to_owned())
+}
+
+/// One non-skipped Surefire test case, compared by class and method name.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct TestCase {
+    class: String,
+    method: String,
+}
+
+static TESTCASE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?s)<testcase\b([^>]*)/>|<testcase\b([^>]*)>(.*?)</testcase>"#)
+        .expect("testcase pattern is valid")
+});
+
+static CLASSNAME_ATTR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:\s|^)classname="([^"]*)""#).expect("classname pattern is valid")
+});
+
+static NAME_ATTR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?:\s|^)name="([^"]*)""#).expect("name pattern is valid"));
+
+/// The non-skipped test cases of a Surefire report XML text.
+fn report_cases(text: &str) -> Result<BTreeSet<TestCase>, String> {
+    let mut cases = BTreeSet::new();
+    for capture in TESTCASE.captures_iter(text) {
+        let attrs = capture
+            .get(1)
+            .or_else(|| capture.get(2))
+            .map_or("", |found| found.as_str());
+        let content = capture.get(3).map_or("", |found| found.as_str());
+        if attrs.contains("skipped=") || content.contains("<skipped") {
+            continue;
+        }
+        let class = CLASSNAME_ATTR
+            .captures(attrs)
+            .and_then(|found| found.get(1))
+            .map(|found| found.as_str());
+        let method = NAME_ATTR
+            .captures(attrs)
+            .and_then(|found| found.get(1))
+            .map(|found| found.as_str());
+        let (Some(class), Some(method)) = (class, method) else {
+            return Err("a Surefire test case has no class or method name".to_owned());
+        };
+        cases.insert(TestCase {
+            class: class.to_owned(),
+            method: method.to_owned(),
+        });
+    }
+    Ok(cases)
+}
+
+/// The report folder below `cwd`, only when every folder on the way is a real folder.
+fn real_reports_dir(cwd: &Path, reports: &Path) -> Option<PathBuf> {
+    let mut current = cwd.to_path_buf();
+    for part in reports.iter() {
+        current.push(part);
+        let meta = fs::symlink_metadata(&current).ok()?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return None;
+        }
+    }
+    Some(current)
+}
+
+/// True for the Surefire report XML files of `class` and its nested classes.
+fn is_surefire_report(name: &str, class: &str) -> bool {
+    let Some(rest) = name
+        .strip_prefix("TEST-")
+        .and_then(|rest| rest.strip_suffix(".xml"))
+    else {
+        return false;
+    };
+    rest == class
+        || rest
+            .strip_prefix(class)
+            .is_some_and(|tail| tail.starts_with('$'))
+}
+
+/// Deletes the Surefire reports of `surefire` inside `cwd`, never through a link.
+fn delete_surefire_reports(cwd: &Path, surefire: &Surefire) -> io::Result<()> {
+    let Some(dir) = real_reports_dir(cwd, &surefire.reports) else {
+        return Ok(());
+    };
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !is_surefire_report(name, &surefire.class) {
+            continue;
+        }
+        let meta = fs::symlink_metadata(entry.path())?;
+        if meta.file_type().is_file() {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Reads the non-skipped Surefire test cases of `surefire` inside `cwd`, never through a link.
+fn read_surefire_cases(cwd: &Path, surefire: &Surefire) -> Result<BTreeSet<TestCase>, String> {
+    let Some(dir) = real_reports_dir(cwd, &surefire.reports) else {
+        return Ok(BTreeSet::new());
+    };
+    let entries =
+        fs::read_dir(&dir).map_err(|_| "the Surefire report folder cannot be read".to_owned())?;
+    let mut cases = BTreeSet::new();
+    for entry in entries {
+        let entry = entry.map_err(|_| "the Surefire report folder cannot be read".to_owned())?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !is_surefire_report(name, &surefire.class) {
+            continue;
+        }
+        let meta = fs::symlink_metadata(entry.path())
+            .map_err(|_| "a Surefire report cannot be read".to_owned())?;
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(entry.path())
+            .map_err(|_| "a Surefire report cannot be read".to_owned())?;
+        cases.extend(report_cases(&text)?);
+    }
+    Ok(cases)
 }
 
 /// Runs one guessed proof run, once, with the proof timeout. MU-21 does not apply to it.
@@ -1627,8 +1897,8 @@ fn proof_full(
     Ok(result)
 }
 
-/// The reason a guessed proof run drops the guess (MU-47 rule 4), or None when it passed.
-fn guess_problem(result: &CommandResult, check: TestCheck, budget: u64) -> Option<String> {
+/// The reason a guessed proof run of its own outcome drops the guess (MU-47 rule 4).
+fn result_problem(result: &CommandResult, budget: u64) -> Option<String> {
     if result.timed_out {
         return Some("the guessed command timed out".to_owned());
     }
@@ -1637,6 +1907,14 @@ fn guess_problem(result: &CommandResult, check: TestCheck, budget: u64) -> Optio
     }
     if result.code != 0 {
         return Some(format!("exit code {}", result.code));
+    }
+    None
+}
+
+/// The reason a guessed proof run drops the guess (MU-47 rule 4), or None when it passed.
+fn guess_problem(result: &CommandResult, check: TestCheck, budget: u64) -> Option<String> {
+    if let Some(reason) = result_problem(result, budget) {
+        return Some(reason);
     }
     match narrow::check_output(check, &result.output) {
         CheckResult::Ran => None,
@@ -3500,6 +3778,7 @@ mod tests {
             fast: Some(FastCommand::Guess {
                 command: &guess,
                 check: TestCheck::RunningTests,
+                surefire: None,
             }),
             cwd: root,
             baseline: Baseline::Root(Duration::from_secs(20)),
