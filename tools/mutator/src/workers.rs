@@ -1759,8 +1759,12 @@ struct TestCase {
     method: String,
 }
 
-static TESTCASE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?s)<testcase\b([^>]*)/>|<testcase\b([^>]*)>(.*?)</testcase>"#)
+static TESTCASE_SELF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?s)<testcase\b(?P<attrs>[^>]*)/>"#).expect("testcase pattern is valid")
+});
+
+static TESTCASE_PAIRED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?s)<testcase\b(?P<attrs>[^>]*)>(?P<content>.*?)</testcase>"#)
         .expect("testcase pattern is valid")
 });
 
@@ -1774,12 +1778,20 @@ static NAME_ATTR: LazyLock<Regex> =
 /// The non-skipped test cases of a Surefire report XML text.
 fn report_cases(text: &str) -> Result<BTreeSet<TestCase>, String> {
     let mut cases = BTreeSet::new();
-    for capture in TESTCASE.captures_iter(text) {
-        let attrs = capture
-            .get(1)
-            .or_else(|| capture.get(2))
-            .map_or("", |found| found.as_str());
-        let content = capture.get(3).map_or("", |found| found.as_str());
+    collect_cases(&TESTCASE_SELF, text, &mut cases)?;
+    collect_cases(&TESTCASE_PAIRED, text, &mut cases)?;
+    Ok(cases)
+}
+
+/// Adds the test cases of one testcase regex to `cases`.
+fn collect_cases(
+    pattern: &Regex,
+    text: &str,
+    cases: &mut BTreeSet<TestCase>,
+) -> Result<(), String> {
+    for capture in pattern.captures_iter(text) {
+        let attrs = capture.name("attrs").map_or("", |found| found.as_str());
+        let content = capture.name("content").map_or("", |found| found.as_str());
         if attrs.contains("skipped=") || content.contains("<skipped") {
             continue;
         }
@@ -1799,7 +1811,7 @@ fn report_cases(text: &str) -> Result<BTreeSet<TestCase>, String> {
             method: method.to_owned(),
         });
     }
-    Ok(cases)
+    Ok(())
 }
 
 /// The report folder below `cwd`, only when every folder on the way is a real folder.
@@ -1834,11 +1846,7 @@ fn delete_surefire_reports(cwd: &Path, surefire: &Surefire) -> io::Result<()> {
     let Some(dir) = real_reports_dir(cwd, &surefire.reports) else {
         return Ok(());
     };
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
+    let entries = fs::read_dir(&dir)?;
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
@@ -3877,5 +3885,73 @@ mod tests {
             ),
             Some("the guessed command collects a test that the full command leaves out".to_owned())
         );
+    }
+
+    fn java_case(class: &str, method: &str) -> TestCase {
+        TestCase {
+            class: class.to_owned(),
+            method: method.to_owned(),
+        }
+    }
+
+    // MU-47 R93, R94: Surefire report XML gives test cases by class and method name, including
+    // nested classes, and a skipped test case does not count.
+    #[test]
+    fn mu_47_java_surefire_report_cases() {
+        let text = r#"<testsuite name="com.example.FooTest">
+  <testcase name="lt" classname="com.example.FooTest" time="0.0"/>
+  <testcase classname="com.example.FooTest$Inner" name="nested"/>
+  <testcase name="skip" classname="com.example.FooTest"><skipped message="x"/></testcase>
+  <testcase name="skip2" classname="com.example.FooTest" skipped="true"/>
+  <testcase name="other" classname="com.example.OtherTest"/>
+</testsuite>"#;
+        let cases = report_cases(text).expect("report cases");
+        assert_eq!(
+            cases,
+            BTreeSet::from([
+                java_case("com.example.FooTest", "lt"),
+                java_case("com.example.FooTest$Inner", "nested"),
+                java_case("com.example.OtherTest", "other"),
+            ])
+        );
+        assert_eq!(
+            report_cases("<testsuite/>").expect("empty"),
+            BTreeSet::new()
+        );
+        assert_eq!(
+            report_cases("<testcase name=\"lt\"/>").expect_err("missing classname"),
+            "a Surefire test case has no class or method name"
+        );
+    }
+
+    // MU-47 R93, R95: the report folder must be a real folder, and only the reports of the class
+    // and its nested classes match.
+    #[test]
+    fn mu_47_java_surefire_report_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let reports = Path::new("target/surefire-reports");
+        assert!(real_reports_dir(dir.path(), reports).is_none());
+        put(dir.path(), "target/surefire-reports", "a file");
+        assert!(real_reports_dir(dir.path(), reports).is_none());
+        assert!(is_surefire_report(
+            "TEST-com.example.FooTest.xml",
+            "com.example.FooTest"
+        ));
+        assert!(is_surefire_report(
+            "TEST-com.example.FooTest$Inner.xml",
+            "com.example.FooTest"
+        ));
+        assert!(!is_surefire_report(
+            "TEST-com.example.FooTestOther.xml",
+            "com.example.FooTest"
+        ));
+        assert!(!is_surefire_report(
+            "com.example.FooTest.xml",
+            "com.example.FooTest"
+        ));
+        assert!(!is_surefire_report(
+            "TEST-com.example.FooTest.txt",
+            "com.example.FooTest"
+        ));
     }
 }
