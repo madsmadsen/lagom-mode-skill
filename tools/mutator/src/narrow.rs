@@ -208,16 +208,6 @@ fn matching_files_with(
     matching_files_inner(cwd, enter, accept, false)
 }
 
-/// Files below `cwd` that `accept` takes, in sorted order. It returns a file that is a link,
-/// and it does not follow a folder link.
-fn matching_files_with_file_links(
-    cwd: &Path,
-    enter: impl Fn(&Path) -> bool,
-    accept: impl Fn(&Path) -> bool,
-) -> Vec<PathBuf> {
-    matching_files_inner(cwd, enter, accept, true)
-}
-
 fn matching_files_inner(
     cwd: &Path,
     enter: impl Fn(&Path) -> bool,
@@ -2633,10 +2623,11 @@ mod csharp {
     /// returns a source file that is a link and does not follow a link to a folder.
     fn source_files(project: &Path) -> Vec<PathBuf> {
         let folder = parent_dir(project);
-        matching_files_with_file_links(
+        matching_files_inner(
             folder,
             |path| compiled_enter_dir(folder, path),
             |path| path.extension().and_then(OsStr::to_str) == Some("cs"),
+            true,
         )
     }
 

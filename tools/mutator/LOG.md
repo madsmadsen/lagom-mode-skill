@@ -1498,3 +1498,10 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `docs/prd/mutator.md`: C# rule 4 and AC-45 item 20 state the exact call, the start folder rule, imported build filter properties and the linked source file rule.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (72 passed), `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_csharp_` (38 passed) and `cargo test --manifest-path tools/mutator/Cargo.toml mu_47_real_csharp_ -- --ignored` (3 passed).
 - Not run: a real dotnet run beyond the ignored C# cases; the full item gate is next.
+
+## 2026-12-25: C# source walk wrapper and start folder coverage fixes (MU-47, W9 round 2, R18, R31, R32, R97 to R101)
+
+- Why: the W9 item gate showed a dryer pair above the limit between two small source walk wrappers, and mutator reported one uncovered site in the new start folder check. The start folder value without `$(MSBuildThisFileDirectory)` had no test.
+- `src/narrow.rs`: `source_files` calls `matching_files_inner` with file links enabled, so the duplicate wrapper is gone.
+- `tests/mu47_csharp.rs`: the `GetPathOfFileAbove` refusal list also covers a start folder that does not begin with `$(MSBuildThisFileDirectory)`.
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (72 passed).

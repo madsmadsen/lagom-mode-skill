@@ -1806,6 +1806,7 @@ fn mu_47_csharp_import_shared_build_closed() {
     for import in [
         "$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../../build/sub'))",
         "$([System.IO.Path]::GetDirectoryName($([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))))/eng/Shared.props",
+        "$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '../'))",
         "$([MSBuild]::GetPathOfFileAbove('Directory.Build.props'))",
     ] {
         let root = sample();
