@@ -7041,6 +7041,18 @@ mod tests {
                 "{command:?}: {result:?}"
             );
         }
+        assert_eq!(
+            clj_narrow(&sample, &argv(&["clj", "-M:spec", "--"])),
+            Narrowed::Refused("`--` is not allowed".to_owned())
+        );
+        assert_eq!(
+            clj_narrow(&sample, &argv(&["clj", "-M:spec", "-v"])),
+            Narrowed::Refused("the flag -v is not allowed".to_owned())
+        );
+        assert_eq!(
+            clj_narrow(&sample, &argv(&["clj", "-M:spec", "extra"])),
+            Narrowed::Refused("the test filter extra is not allowed".to_owned())
+        );
         let test_sample = clj_sample(TEST_DEPS);
         for command in [
             argv(&["clj", "-M:test", "-n", "a.foo-test"]),
