@@ -2211,6 +2211,8 @@ mod java {
 /// The C# rules of MU-47.
 mod csharp {
     use super::*;
+    use regex::Regex;
+    use std::sync::LazyLock;
 
     /// The suffixes of the matching test file name.
     const SUFFIXES: [&str; 2] = ["Test", "Tests"];
@@ -2230,6 +2232,14 @@ mod csharp {
     const SKIP_DIRS: [&str; 4] = ["bin", "obj", "node_modules", "TestResults"];
     /// The output folders that the build leaves out directly in a project folder.
     const OUTPUT_DIRS: [&str; 2] = ["bin", "obj"];
+    /// The `<Compile ...>` elements of a project file.
+    static COMPILE_TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<compile\b([^>]*)>").expect("compile tag regex"));
+    /// The attributes of an MSBuild element.
+    static TAG_ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)([a-z_][a-z0-9_.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+            .expect("tag attribute regex")
+    });
 
     /// A parsed `dotnet test` command.
     struct Parsed {
@@ -2247,21 +2257,11 @@ mod csharp {
         explicit: bool,
     }
 
-    pub(super) fn narrow(root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
-        narrowed_result(guess(
-            &absolute(root),
-            &absolute(cwd),
-            &absolute(source),
-            command,
-        ))
+    pub(super) fn narrow(_root: &Path, cwd: &Path, source: &Path, command: &Command) -> Narrowed {
+        narrowed_result(guess(&absolute(cwd), &absolute(source), command))
     }
 
-    fn guess(
-        root: &Path,
-        cwd: &Path,
-        source: &Path,
-        command: &Command,
-    ) -> Result<Option<Guess>, String> {
+    fn guess(cwd: &Path, source: &Path, command: &Command) -> Result<Option<Guess>, String> {
         let Some(stem) = source.file_stem().and_then(OsStr::to_str) else {
             return Ok(None);
         };
@@ -2289,7 +2289,7 @@ mod csharp {
         let decls = solution_declarations(&projects, wanted);
         let (namespace, class) = test_namespace(&decls, &test_file, wanted)?;
         check_class(&decls, &flags, project_index, &namespace, &class, wanted)?;
-        check_files(root, &solution, &projects, &test_projects)?;
+        check_files(&solution, &projects, &test_projects)?;
         Ok(Some(build_guess(
             command, &parsed, cwd, &test_file, &namespace, wanted,
         )))
@@ -2452,7 +2452,6 @@ mod csharp {
     }
 
     fn check_files(
-        root: &Path,
         solution: &Path,
         projects: &[PathBuf],
         test_projects: &[(usize, PathBuf)],
@@ -2460,7 +2459,7 @@ mod csharp {
         if has_runsettings(solution, test_projects) {
             return Err("the project has a .runsettings file".to_owned());
         }
-        if has_filter_property(root, projects) {
+        if has_filter_property(projects) {
             return Err("a project file sets a test filter or run settings property".to_owned());
         }
         Ok(())
@@ -2580,8 +2579,9 @@ mod csharp {
             .then(|| path.replace('\\', "/"))
     }
 
-    /// True when the `.runsettings` walk enters a folder below the solution or a project.
-    fn runsettings_enter_dir(path: &Path) -> bool {
+    /// True when the matching test and `.runsettings` walks enter a folder below the solution
+    /// or a project.
+    fn walk_enter_dir(path: &Path) -> bool {
         path.file_name().is_some_and(|name| {
             let name = name.as_encoded_bytes();
             !name.starts_with(b".") && !SKIP_DIRS.iter().any(|dir| name == dir.as_bytes())
@@ -2612,15 +2612,174 @@ mod csharp {
     /// The matching test files below a test project folder.
     fn matching_test_files(project: &Path, names: &[String]) -> Vec<PathBuf> {
         let folder = parent_dir(project);
-        matching_files_with(
-            folder,
-            |path| compiled_enter_dir(folder, path),
-            |path| {
-                path.file_name()
-                    .and_then(OsStr::to_str)
-                    .is_some_and(|name| names.iter().any(|wanted| wanted == name))
-            },
-        )
+        matching_files_with(folder, walk_enter_dir, |path| {
+            path.file_name()
+                .and_then(OsStr::to_str)
+                .is_some_and(|name| names.iter().any(|wanted| wanted == name))
+        })
+    }
+
+    /// The `.cs` files that a project compiles: the files below its folder and the files that
+    /// its `Compile Include` items add from other folders, in sorted order.
+    fn project_source_files(project: &Path) -> Vec<PathBuf> {
+        let mut files = source_files(project);
+        files.extend(compile_includes(project));
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// The existing `.cs` files that the `Compile Include` items of a project file add.
+    fn compile_includes(project: &Path) -> Vec<PathBuf> {
+        let Ok(bytes) = fs::read(project) else {
+            return Vec::new();
+        };
+        let text = decoded_text(&bytes);
+        let folder = parent_dir(project);
+        let mut files = Vec::new();
+        for tag in COMPILE_TAG.captures_iter(&text) {
+            for pattern in compile_patterns(&tag[1]) {
+                files.extend(expand_compile_pattern(folder, &pattern));
+            }
+        }
+        files.retain(|path| path.extension().and_then(OsStr::to_str) == Some("cs"));
+        files.sort();
+        files.dedup();
+        files
+    }
+
+    /// The `Include` patterns of one MSBuild element, split on semicolons.
+    fn compile_patterns(tag: &str) -> Vec<String> {
+        let mut patterns = Vec::new();
+        for capture in TAG_ATTRIBUTE.captures_iter(tag) {
+            if !capture[1].eq_ignore_ascii_case("include") {
+                continue;
+            }
+            let value = capture
+                .get(2)
+                .or_else(|| capture.get(3))
+                .map_or("", |value| value.as_str());
+            patterns.extend(value.split(';').map(str::trim).map(str::to_owned));
+        }
+        patterns
+    }
+
+    /// The files that one `Compile Include` pattern names, relative to the project folder.
+    fn expand_compile_pattern(folder: &Path, pattern: &str) -> Vec<PathBuf> {
+        if pattern.contains("$(") {
+            return Vec::new();
+        }
+        let joined = folder.join(pattern.replace('\\', "/"));
+        let path = normalized_path(&joined);
+        if !has_wildcard(&path) {
+            return path.is_file().then_some(path).into_iter().collect();
+        }
+        glob_files(&path)
+    }
+
+    /// The path with `.` parts dropped and `..` parts applied.
+    fn normalized_path(path: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other.as_os_str()),
+            }
+        }
+        out
+    }
+
+    /// True when a part of the path holds a `*` wildcard.
+    fn has_wildcard(path: &Path) -> bool {
+        path.components()
+            .any(|part| part.as_os_str().to_string_lossy().contains('*'))
+    }
+
+    /// The files that a normalized wildcard path names, in sorted order.
+    fn glob_files(path: &Path) -> Vec<PathBuf> {
+        let parts: Vec<String> = path
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let Some(split) = parts.iter().position(|part| part.contains('*')) else {
+            return Vec::new();
+        };
+        let mut base = PathBuf::new();
+        for part in &parts[..split] {
+            base.push(part);
+        }
+        let pattern: Vec<&str> = parts[split..].iter().map(String::as_str).collect();
+        let mut found = Vec::new();
+        collect_glob(&base, &pattern, &mut found);
+        found.sort();
+        found
+    }
+
+    /// Collects the files below `dir` that match `pattern`, one part per path segment.
+    fn collect_glob(dir: &Path, pattern: &[&str], found: &mut Vec<PathBuf>) {
+        let Some((first, rest)) = pattern.split_first() else {
+            if dir.is_file() {
+                found.push(dir.to_path_buf());
+            }
+            return;
+        };
+        if *first == "**" {
+            collect_glob(dir, rest, found);
+            for child in subdirectories(dir) {
+                collect_glob(&child, pattern, found);
+            }
+            return;
+        }
+        if first.contains('*') {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if !segment_matches(first, &name.to_string_lossy()) {
+                    continue;
+                }
+                collect_glob(&entry.path(), rest, found);
+            }
+            return;
+        }
+        collect_glob(&dir.join(first), rest, found);
+    }
+
+    /// The folders directly in `dir`.
+    fn subdirectories(dir: &Path) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect()
+    }
+
+    /// True when `name` matches one path segment with `*` wildcards.
+    fn segment_matches(pattern: &str, name: &str) -> bool {
+        let mut parts = pattern.split('*');
+        let first = parts.next().unwrap_or("");
+        let Some(rest) = name.strip_prefix(first) else {
+            return false;
+        };
+        let mut remaining: Vec<&str> = parts.collect();
+        let last = remaining.pop().unwrap_or("");
+        let Some(mut middle) = rest.strip_suffix(last) else {
+            return false;
+        };
+        for part in remaining {
+            let Some(index) = middle.find(part) else {
+                return false;
+            };
+            middle = &middle[index + part.len()..];
+        }
+        true
     }
 
     /// The top level class declarations in every project of the solution, from each file that
@@ -2632,7 +2791,7 @@ mod csharp {
             .collect();
         let mut found = Vec::new();
         for (index, project) in projects.iter().enumerate() {
-            for file in source_files(project) {
+            for file in project_source_files(project) {
                 if owns_file(&folders, index, &file) {
                     found.extend(class_declarations(index, &file, wanted));
                 }
@@ -2657,7 +2816,7 @@ mod csharp {
         let explicit = holds_word(&text, "Explicit");
         crate::ts::descendants(tree.root_node())
             .into_iter()
-            .filter(|node| node.kind() == "class_declaration" && !in_class(*node))
+            .filter(|node| is_type_declaration(*node) && !in_type(*node))
             .filter_map(|node| declaration(project, file, data, node, explicit))
             .collect()
     }
@@ -2687,10 +2846,14 @@ mod csharp {
         String::from_utf16_lossy(&units)
     }
 
-    /// True when a class declaration is nested in another class.
-    fn in_class(node: tree_sitter::Node<'_>) -> bool {
-        std::iter::successors(node.parent(), |parent| parent.parent())
-            .any(|ancestor| ancestor.kind() == "class_declaration")
+    /// True when a declaration is a class or a record, which is a class in C#.
+    fn is_type_declaration(node: tree_sitter::Node<'_>) -> bool {
+        matches!(node.kind(), "class_declaration" | "record_declaration")
+    }
+
+    /// True when a class or record declaration is nested in another class or record.
+    fn in_type(node: tree_sitter::Node<'_>) -> bool {
+        std::iter::successors(node.parent(), |parent| parent.parent()).any(is_type_declaration)
     }
 
     /// The declaration that a class node holds.
@@ -2777,7 +2940,7 @@ mod csharp {
     }
 
     fn has_runsettings_below(folder: &Path) -> bool {
-        !matching_files_with(folder, runsettings_enter_dir, |path| {
+        !matching_files_with(folder, walk_enter_dir, |path| {
             path.file_name()
                 .and_then(OsStr::to_str)
                 .is_some_and(|name| name.ends_with(".runsettings"))
@@ -2787,10 +2950,10 @@ mod csharp {
 
     /// True when a project file, `Directory.Build.props` or `Directory.Build.targets` sets a
     /// test filter or run settings property.
-    fn has_filter_property(root: &Path, projects: &[PathBuf]) -> bool {
+    fn has_filter_property(projects: &[PathBuf]) -> bool {
         projects.iter().any(|project| {
             file_has_filter_property(project)
-                || ancestor_has(root, parent_dir(project), |dir| {
+                || parent_dir(project).ancestors().any(|dir| {
                     ["Directory.Build.props", "Directory.Build.targets"]
                         .iter()
                         .any(|name| file_has_filter_property(&dir.join(name)))

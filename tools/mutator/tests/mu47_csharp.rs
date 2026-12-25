@@ -881,14 +881,33 @@ fn mu_47_csharp_skipped_folders() {
             "{folder}"
         );
     }
-    let root = sample();
-    fs::remove_file(root.path().join(TEST_PATH)).expect("remove test");
-    write(root.path(), "tests/App.Tests/TestResults/FooTest.cs", TEST);
-    let found = matching(root.path(), &argv(&["dotnet", "test"]));
-    assert_eq!(
-        found.test_path,
-        PathBuf::from("tests/App.Tests/TestResults/FooTest.cs")
-    );
+    for folder in ["TestResults", "node_modules"] {
+        let root = sample();
+        fs::remove_file(root.path().join(TEST_PATH)).expect("remove test");
+        write(
+            root.path(),
+            &format!("tests/App.Tests/{folder}/FooTest.cs"),
+            TEST,
+        );
+        assert_eq!(
+            csharp_narrow(
+                root.path(),
+                root.path(),
+                SOURCE_PATH,
+                &argv(&["dotnet", "test"])
+            ),
+            Narrowed::NoMatch,
+            "{folder}"
+        );
+        let root = sample();
+        write(
+            root.path(),
+            &format!("tests/App.Tests/{folder}/FooTest.cs"),
+            TEST,
+        );
+        let found = matching(root.path(), &argv(&["dotnet", "test"]));
+        assert_eq!(found.test_path, PathBuf::from(TEST_PATH), "{folder}");
+    }
     let root = sample();
     fs::remove_file(root.path().join(TEST_PATH)).expect("remove test");
     write(root.path(), "tests/App.Tests/Unit/FooTest.cs", TEST);
@@ -1211,6 +1230,174 @@ fn mu_47_csharp_runsettings_folders() {
         root.path(),
         "tests/App.Tests/sub/.hidden/test.runsettings",
         "<RunSettings/>\n",
+    );
+    assert!(matches!(
+        csharp_narrow(
+            root.path(),
+            root.path(),
+            SOURCE_PATH,
+            &argv(&["dotnet", "test"])
+        ),
+        Narrowed::Guess(_)
+    ));
+}
+// R100: a filter property in Directory.Build.props or Directory.Build.targets above the root
+// of the run refuses the guess (F102).
+#[test]
+fn mu_47_csharp_filter_property_above_root() {
+    for name in ["Directory.Build.props", "Directory.Build.targets"] {
+        let outer = tempfile::tempdir().expect("tempdir");
+        write(
+            outer.path(),
+            name,
+            "<Project><PropertyGroup><VSTestTestCaseFilter>x</VSTestTestCaseFilter></PropertyGroup></Project>\n",
+        );
+        let root = outer.path().join("sub");
+        write(&root, "Demo.slnx", SLNX);
+        write(&root, "src/App/App.csproj", APP_PROJECT);
+        write(&root, "tests/App.Tests/App.Tests.csproj", TEST_PROJECT);
+        write(&root, "src/App/Foo.cs", SOURCE);
+        write(&root, "tests/App.Tests/FooTest.cs", TEST);
+        assert_eq!(
+            refused(&root, &argv(&["dotnet", "test"])),
+            "a project file sets a test filter or run settings property",
+            "{name}"
+        );
+    }
+}
+
+// R100: a record is a class too, so it conflicts by a longer class name or by its namespace,
+// and a nested class or record is not a top level class (F103).
+#[test]
+fn mu_47_csharp_record_conflicts() {
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/Other.cs",
+        "namespace MyApp;\npublic record FooTest { }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "another class in the solution has a full name that ends in App.FooTest"
+    );
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/Other.cs",
+        "namespace MyApp.FooTest.Slow;\npublic record Cases { }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "another namespace in the solution ends in App.FooTest or holds it before a dot"
+    );
+    for text in [
+        "namespace MyApp;\npublic class Outer { public record FooTest { } }\n",
+        "namespace MyApp;\npublic record Outer { public class FooTest { } }\n",
+    ] {
+        let root = sample();
+        write(root.path(), "tests/App.Tests/Other.cs", text);
+        assert!(matches!(
+            csharp_narrow(
+                root.path(),
+                root.path(),
+                SOURCE_PATH,
+                &argv(&["dotnet", "test"])
+            ),
+            Narrowed::Guess(_)
+        ));
+    }
+}
+
+// R97, R100: a test project that adds C# files from a folder outside the project with a
+// Compile Include item is searched for class parts and conflicting classes (F104).
+#[test]
+fn mu_47_csharp_compile_include() {
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"..\\Shared\\**\\*.cs;\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Deep/Nested/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"..\\Shared\\F*o*.cs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Foo.cs",
+        "namespace MyApp;\npublic class FooTest { }\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "another class in the solution has a full name that ends in App.FooTest"
+    );
+    for (pattern, decoy) in [
+        ("..\\Shared\\Foo*.cs", "Xoo.cs"),
+        ("..\\Shared\\Foo*Tests.cs", "FooTest.cs"),
+        ("..\\Shared\\F*o*.cs", "Fbar.cs"),
+    ] {
+        let root = sample();
+        write(
+            root.path(),
+            "tests/App.Tests/App.Tests.csproj",
+            &format!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Include=\"{pattern}\" />\n  </ItemGroup>\n</Project>\n"
+            ),
+        );
+        write(
+            root.path(),
+            &format!("tests/Shared/{decoy}"),
+            "namespace MyApp;\npublic class FooTest { }\n",
+        );
+        assert!(
+            matches!(
+                csharp_narrow(
+                    root.path(),
+                    root.path(),
+                    SOURCE_PATH,
+                    &argv(&["dotnet", "test"])
+                ),
+                Narrowed::Guess(_)
+            ),
+            "{pattern}"
+        );
+    }
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <compile include='..\\Extra\\Only.cs' />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Extra/Only.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
+    );
+    assert_eq!(
+        refused(root.path(), &argv(&["dotnet", "test"])),
+        "a file that declares the test class holds Explicit"
+    );
+    let root = sample();
+    write(
+        root.path(),
+        "tests/App.Tests/App.Tests.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.12.0\" />\n    <Compile Remove=\"..\\Shared\\Part.cs\" />\n  </ItemGroup>\n</Project>\n",
+    );
+    write(
+        root.path(),
+        "tests/Shared/Part.cs",
+        "namespace App;\npublic partial class FooTest\n{\n    /* Explicit */\n}\n",
     );
     assert!(matches!(
         csharp_narrow(
