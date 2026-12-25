@@ -2387,7 +2387,8 @@ mod csharp {
     }
 
     /// Refuses a guess when any declaration that the search returned has a namespace that is
-    /// not a dotted name of identifier characters, or a class name that is not an identifier.
+    /// not a dotted name of identifier characters, or a class name that is not made of
+    /// identifier characters.
     fn check_declaration_names(decls: &[Decl]) -> Result<(), String> {
         if decls
             .iter()
@@ -2403,7 +2404,7 @@ mod csharp {
             .any(|decl| !decl.class.chars().all(is_word_char))
         {
             return Err(
-                "a class declaration in the solution has a name that is not an identifier"
+                "a class declaration in the solution has a name that is not made of identifier characters"
                     .to_owned(),
             );
         }
@@ -3053,7 +3054,10 @@ mod csharp {
             return Vec::new();
         };
         let text = decoded_text(&bytes);
-        if !text.to_lowercase().contains(&wanted.to_lowercase()) {
+        if !text.to_lowercase().contains(&wanted.to_lowercase())
+            && !text.contains("\\u")
+            && !text.contains("\\U")
+        {
             return Vec::new();
         }
         let Some(tree) = crate::ts::parse(&text, "csharp") else {

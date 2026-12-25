@@ -1529,3 +1529,12 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - `docs/prd/mutator.md`: C# rule 4 and AC-45 item 20 state the declaration namespace and class name refusal.
 - Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (74 passed).
 - Not run: a real dotnet run.
+
+## 2026-12-25: C# escaped declaration names and wording review fixes (MU-47, W9 round 5, R18, R31, R32, R97 to R101)
+
+- Why: the round 4 review findings F128 and F129 stayed open. The search dropped every file that did not hold the plain class name, so a second part of the test class whose name used a Unicode escape was never parsed and could hold `Explicit` or a base class unseen. The PRD rule and the refusal notice said that a class name that is not an identifier refuses the guess, but an at sign before a class name is a legal C# identifier and the check refuses it as a name outside identifier characters.
+- `src/narrow.rs`: `class_declarations` also parses a file that holds a `\u` or `\U` escape, so `check_declaration_names` refuses a class name with a Unicode escape (F128). The refusal notice now says `a class declaration in the solution has a name that is not made of identifier characters` (F129).
+- `tests/mu47_csharp.rs`: `mu_47_csharp_declaration_name_characters` adds a second part that writes the class name with `\u0066` and one with `\U00000046`, and expects the new refusal notice.
+- `docs/prd/mutator.md`: C# rule 4 now says that a class name that is not made of identifier characters refuses the guess (F129).
+- Proved with `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_csharp_` (74 passed).
+- Not run: a real dotnet run.

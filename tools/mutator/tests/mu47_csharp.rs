@@ -307,12 +307,13 @@ fn mu_47_csharp_namespace_characters() {
 }
 
 // R100: a declaration of the solution whose namespace holds a space or a comment, or whose
-// class name holds an at sign, refuses the guess (F126, F127).
+// class name holds an at sign or a Unicode escape, refuses the guess (F126, F127, F128).
 #[test]
 fn mu_47_csharp_declaration_name_characters() {
     let namespace_refusal = "a class declaration in the solution has a namespace that is not a dotted name of \
          identifier characters";
-    let class_refusal = "a class declaration in the solution has a name that is not an identifier";
+    let class_refusal =
+        "a class declaration in the solution has a name that is not made of identifier characters";
     for (test_text, part_text, reason) in [
         (
             "namespace App.Tests;\npublic partial class FooTest\n{\n}\n",
@@ -327,6 +328,16 @@ fn mu_47_csharp_declaration_name_characters() {
         (
             "namespace App;\npublic partial class FooTest\n{\n}\n",
             "namespace App;\npublic partial class @FooTest\n{\n    /* Explicit */\n}\n",
+            class_refusal,
+        ),
+        (
+            "namespace App.Tests;\npublic partial class FooTest\n{\n}\n",
+            "namespace App.Tests;\npublic partial class F\\u006foTest\n{\n    /* Explicit */\n}\n",
+            class_refusal,
+        ),
+        (
+            "namespace App.Tests;\npublic partial class FooTest\n{\n}\n",
+            "namespace App.Tests;\npublic partial class \\U00000046ooTest\n{\n    /* Explicit */\n}\n",
             class_refusal,
         ),
     ] {
