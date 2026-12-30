@@ -18,8 +18,8 @@ use crate::coverage_report::{
     incomplete_lcov_reports, load_bundle, load_named_bundle, report_paths, CoverageBundle,
 };
 use crate::discover::{
-    is_test_file, iter_source_files, language_of, CLOJURE_TEST_SUFFIXES, GO_TEST_SUFFIX,
-    JS_TEST_SUFFIXES, SKIP_DIRS, TEST_DIRS,
+    is_blood_output_path, is_test_file, iter_source_files, language_of, CLOJURE_TEST_SUFFIXES,
+    GO_TEST_SUFFIX, JS_TEST_SUFFIXES, SKIP_DIRS, TEST_DIRS,
 };
 use crate::metrics::write_metrics;
 use crate::model::{CoverageBasis, Entry};
@@ -47,6 +47,8 @@ Rust (.rs), Python (.py).
 C# (.cs) uses the TypeScript rules. It skips .cs files below a folder named
 obj, and test files named *Tests.cs or *Test.cs or below a *.Tests or *.Test
 folder.
+Blood (.blood) skips .blood files below a folder named .blood or .blood-cov,
+and test files named tests.blood or ending _tests.blood or _spec.blood.
 
 Options:
   -h, --help                    Print this help and exit.
@@ -101,6 +103,7 @@ Coverage, when it is produced:
   Rust         cargo llvm-cov, or cargo tarpaulin, in the nearest Cargo.toml
   Python       coverage.py LCOV, via pytest or unittest, per project
   C#           dotnet test with the coverlet collector, per .sln or .slnx
+  Blood        blood-cov --lcov <report> test, per nearest package.blood
 
 uml-viewer joins .metrics/crap.edn on :namespace and :name.
   Clojure      the ns, and the defn name
@@ -110,6 +113,7 @@ uml-viewer joins .metrics/crap.edn on :namespace and :name.
   Rust         crate::module, or crate::module::Type for methods
   Python       dotted module path, or module.Class for methods
   C#           Ns.Type, and the method name
+  Blood        namespace, and the function name
 "
     )
 }
@@ -456,7 +460,9 @@ fn changed_files(root: &Path) -> Result<Vec<PathBuf>, GitError> {
 fn changed_source(root: &Path) -> Result<Vec<PathBuf>, GitError> {
     Ok(changed_files(root)?
         .into_iter()
-        .filter(|path| language_of(path).is_some() && !is_test_file(path))
+        .filter(|path| {
+            language_of(path).is_some() && !is_test_file(path) && !is_blood_output_path(path)
+        })
         .collect())
 }
 
@@ -481,7 +487,7 @@ fn explicit_files(existing: &[PathBuf]) -> Vec<PathBuf> {
         .flat_map(|path| {
             if path.is_dir() {
                 iter_source_files(std::slice::from_ref(path))
-            } else if language_of(path).is_some() {
+            } else if language_of(path).is_some() && !is_blood_output_path(path) {
                 vec![path.clone()]
             } else {
                 Vec::new()
@@ -1101,6 +1107,18 @@ mod tests {
         assert!(help.contains("*.test.cts"));
         assert!(help.contains("conftest.py"));
         assert!(help.contains("  4  coverage command failed"));
+    }
+
+    // CR-51
+    #[test]
+    fn cr_51_help_text_names_blood_test_rule_and_coverage_command() {
+        let help = help_text();
+        assert!(help.contains("Blood (.blood)"), "{help}");
+        assert!(help.contains(".blood-cov"), "{help}");
+        assert!(help.contains("tests.blood"), "{help}");
+        assert!(help.contains("_tests.blood"), "{help}");
+        assert!(help.contains("_spec.blood"), "{help}");
+        assert!(help.contains("blood-cov --lcov"), "{help}");
     }
 
     // CR-2

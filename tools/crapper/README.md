@@ -1,6 +1,6 @@
 # crapper
 
-Rust port of [crapper](https://github.com/unclebob/crapper) by Robert C. Martin. It scores each function with the CRAP metric `CRAP = CC² × (1 − coverage)³ + CC` for Clojure, Java, Go, TypeScript (and JavaScript), Rust, Python, and C#. It needs no Python at run time.
+Rust port of [crapper](https://github.com/unclebob/crapper) by Robert C. Martin. It scores each function with the CRAP metric `CRAP = CC² × (1 − coverage)³ + CC` for Clojure, Java, Go, TypeScript (and JavaScript), Rust, Python, C#, and Blood. It needs no Python at run time.
 
 Requirements: `docs/prd/crapper.md` (CR-*). License: MIT (`LICENSE`). Copyright (C) 2026 Mads Madsen. crapper is based on crapper by Robert C. Martin, which uses the BSD Zero Clause License.
 
@@ -45,7 +45,7 @@ Function                       Namespace                             CC    Cov% 
 choose                         app                                    3  50.0%      4.1 branch     
 ```
 
-The `Languages:` line lists the language of each file. Files in `.js`, `.jsx`, `.mjs`, and `.cjs` are listed as `javascript`, and other TypeScript files as `typescript` (CR-27). C# files are listed as `csharp` (CR-40). The snapshot in `.metrics/crap.edn` does not change.
+The `Languages:` line lists the language of each file. Files in `.js`, `.jsx`, `.mjs`, and `.cjs` are listed as `javascript`, and other TypeScript files as `typescript` (CR-27). C# files are listed as `csharp` (CR-40). Blood files are listed as `blood` (CR-51). The snapshot in `.metrics/crap.edn` does not change.
 
 C# follows the TypeScript rules of the port (CR-40, CR-41). A method, a constructor (`.ctor` or `.cctor`), a finalizer (`.dtor`), an operator (`operator +`), a conversion operator (`operator int`), an accessor (`get_X`, `set_X`, `init_X`, `add_X`, `remove_X`, or `Item` for an indexer), an expression-bodied property or indexer (`get_X` or `get_Item`), and a field that holds a lambda are entries. In top-level statements a local function and a bound lambda are entries in the namespace `Program`. A local function and a bound lambda inside an entry are entries of their own, for example `Board.Total.add`. A `.cs` file below a folder named `obj` is left out, and a `.cs` file is a test file when its name ends in `Tests.cs` or `Test.cs` or a path part ends in `.Tests` or `.Test`.
 
@@ -56,6 +56,18 @@ C# installs `coverlet.collector` in each test project that lacks it (CR-43). The
 If the warning "Another crapper run (process <pid>) is changing the C# project files" repeats and no other crapper run is active, first run `ps -p <pid>` with the process ID from the warning. Restore the files by hand only when that command prints no process. When it prints a process that is not crapper, the process ID now belongs to another program: wait until that process ends, and the next crapper run restores the files. To restore by hand, restore only the names that the install itself writes: `root/<path>`, where `<path>` has no `..` part and its last part is `*.csproj`, `packages.lock.json`, or `Directory.Packages.props`, and `above/<path>`, where `<path>` has no `..` part and is the absolute path of the nearest `Directory.Packages.props` above `<root>` that exists, without the leading `/`. A name of `before/absent.txt` counts only when it starts with `root/`. Ignore every other name, and read only a saved copy that is a plain file: skip a copy that is a symbolic link, or that lies below a symbolic link, because the copy would hold the bytes of another file. A file needs no work when it still equals its copy from before the run, or when it is absent and `before/absent.txt` lists it. The killed run wrote a file below `<root>` when the folder has no `after/`, or when the file still equals its `after/` copy (a name in `after/absent.txt` counts only when the file is absent). It wrote a file above `<root>` only when `after/` holds its copy and the file still equals it. Copy each file in `<root>/target/.crapper-csharp-restore/before/root/` back to the same path below `<root>` only when the killed run wrote it. Copy each file in `<root>/target/.crapper-csharp-restore/before/above/` back to the absolute path that the rest of the name gives only when the killed run wrote it. Delete each file that `before/absent.txt` lists with `<root>` in place of the `root/` prefix only when the killed run wrote it. Leave each file that the killed run did not write as it is, because a file that differs from its `after/` copy is not its work. Skip a destination whose last part is a symbolic link, or whose folder below `<root>` is one, because the write would leave `<root>`, and leave that file as it is too. When you leave no file as it is, delete `<root>/target/.crapper-csharp-restore/`. When you leave a file as it is, rename the folder to `<root>/target/.crapper-csharp-restore-kept-<seconds>`, with the whole number of seconds that keeps the name free, because the bytes of each left file from before the killed run are only there, and name each left file with that folder. The kept folder stays until you remove it. If the folder has no `before/`, no file changed, so delete only the folder. If the warning "A mutator run (process <pid>) is changing the C# project files" repeats, follow the C# section of the mutator README for `<root>/target/.mutator-csharp-restore/`.
 
 Only the next crapper run restores a folder that a killed crapper run left.
+
+Blood follows CR-51. An entry is each `fn` with a body, except inside a `test` block. A trait method without a body is not an entry. A closure is not an entry. A function name joins its dotted parts, for example `Line.total`. A method lists its owner first, for example `Greeter.Plain.greet`. The namespace is the latest `namespace a.b` item before the function in file order, or the path relative to the project root without `src/` and `.blood` (CR-51). A `.blood` file is a test file when its name is `tests.blood`, or ends in `_tests.blood` or `_spec.blood`. A `.blood` file below a folder named `.blood` or `.blood-cov` is left out.
+
+Blood coverage needs the third party `blood-cov` tool on `PATH`. The port does not install it. Install it from https://github.com/jah2488/blood-cov:
+
+```sh
+git clone https://github.com/jah2488/blood-cov.git
+cd blood-cov
+blood build --release -o ~/.local/bin/blood-cov
+```
+
+crapper runs `blood-cov --lcov <report> test` once for each nearest folder that holds `package.blood`. It writes the LCOV report to `target/coverage/blood/lcov.info`, or to `target/coverage/blood/<slug>/lcov.info` below the root, and reads it as LCOV (CR-51). A project with no `package.blood` gets the warning `No package.blood; skipping Blood coverage.`. `blood-cov` writes one branch record per region, so under `--coverage-basis auto` a Blood function with branch records gets the share of taken branches, and one missed side of a `??` or `&&` in a function with no other region gives 0% (CR-51).
 
 ## Parity with the original
 
@@ -87,5 +99,6 @@ The approved differences from the original are listed in `parity/fixes.toml`. Ea
 - CR-48: The option `--coverage-basis line|branch|auto` sets the LCOV coverage rule. The default is `auto`.
 - CR-49: Under `--coverage-basis auto`, an LCOV row with fewer branch records than its decision points uses line coverage.
 - CR-50: The table has a last column `Basis` with the coverage rule of the row. The snapshot keeps the keys of the original.
+- CR-51: Blood files are scored with the vendored `tree-sitter-blood` grammar. Blood coverage runs `blood-cov` from `PATH` once for each folder of `package.blood` and reads its LCOV report. The original reads no Blood. These entries wait for approval in `parity/fixes.toml`.
 
 The naming corpus (CR-35) is the set of sources and expected rows in `tests/naming/` that `crapper` and `mutator` both check, so `crapper --lines` and `mutator --lines` name the same function. `mutator` keeps a copy of the same files. `NAMING_REGENERATE=1 cargo test --test naming_parity` makes the rows from the scanner of `crapper`, and `ci/naming-corpus.sh check|sync` compares or copies the two copies.

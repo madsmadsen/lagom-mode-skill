@@ -174,7 +174,8 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
 /// - the exit codes block (CR-3, CR-13, CR-46); the original does not document its codes.
 /// - the C# languages block and the C# uml-viewer row (CR-40); the original reads no C#.
 /// - the C# coverage row (CR-42); the original runs no C# coverage.
-const PORT_ONLY_HELP: [&[u8]; 9] = [
+/// - the Blood rules block, coverage row, and uml-viewer row (CR-51); the original reads no Blood.
+const PORT_ONLY_HELP: [&[u8]; 12] = [
     b"  --lines <n,n,...>             Score only the functions that contain one of\n                                these source lines. The report, the snapshot,\n                                and --threshold see only those functions.\n",
     b"  --coverage-only               Run --coverage-command, print the paths of the\n                                reports it wrote, one per line, and stop.\n",
     b"  --coverage-report <path>      Read this coverage report instead of running\n                                coverage. May be repeated. The file name sets\n                                the type: lcov.info, coverage.out, jacoco.xml.\n",
@@ -184,6 +185,9 @@ const PORT_ONLY_HELP: [&[u8]; 9] = [
     b"  C#           dotnet test with the coverlet collector, per .sln or .slnx\n",
     b"  --coverage-basis <rule>       Coverage rule for LCOV rows: line, branch,\n                                or auto. Default: auto.\n",
     b"  --explain <function>          Print how the coverage of a function was found\n                                on stderr. May be repeated. Takes any non-empty\n                                value, also one that starts with -; -h and\n                                --help still print this help.\n",
+    b"Blood (.blood) skips .blood files below a folder named .blood or .blood-cov,\nand test files named tests.blood or ending _tests.blood or _spec.blood.\n",
+    b"  Blood        blood-cov --lcov <report> test, per nearest package.blood\n",
+    b"  Blood        namespace, and the function name\n",
 ];
 
 const BASIS_HEADER: &[u8] = b"Basis      ";

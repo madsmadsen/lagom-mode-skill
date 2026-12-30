@@ -1,0 +1,9 @@
+namespace demo.app
+
+fn choose(x: u64) -> u64 {
+    if x > 0 { 1 } else { 0 }
+}
+
+layer Greeter.Plain: Show {
+    fn greet() {}
+}

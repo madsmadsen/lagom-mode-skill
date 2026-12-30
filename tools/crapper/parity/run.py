@@ -318,7 +318,7 @@ GO_TEST_TIME = re.compile(rb"(\t)\d+\.\d+s(\t)")
 # Help blocks that only the port has. The comparison leaves them out: the original
 # has no --lines option (CR-26), no --coverage-only option (CR-37), no
 # --coverage-report option (CR-38), does not document its exit codes (CR-3, CR-13, CR-46),
-# and reads no C# (CR-40, CR-42).
+# reads no C# (CR-40, CR-42), and reads no Blood (CR-51).
 PORT_ONLY_HELP = (
     b"  --lines <n,n,...>             Score only the functions that contain one of\n"
     b"                                these source lines. The report, the snapshot,\n"
@@ -343,6 +343,10 @@ PORT_ONLY_HELP = (
     b"                                on stderr. May be repeated. Takes any non-empty\n"
     b"                                value, also one that starts with -; -h and\n"
     b"                                --help still print this help.\n",
+    b"Blood (.blood) skips .blood files below a folder named .blood or .blood-cov,\n"
+    b"and test files named tests.blood or ending _tests.blood or _spec.blood.\n",
+    b"  Blood        blood-cov --lcov <report> test, per nearest package.blood\n",
+    b"  Blood        namespace, and the function name\n",
 )
 
 

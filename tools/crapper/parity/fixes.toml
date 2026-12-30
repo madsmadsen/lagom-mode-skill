@@ -194,6 +194,18 @@ behavior = "The port adds `coverlet.collector` to each test project of a C# unit
 fixture = "csharp-collector-install"
 approved_by = "Mads Madsen"
 
+[[fix]]
+id = "blood-language"
+description = "Difference from the original, not from an upstream issue (CR-51). Mads Madsen asked for Blood support. The original reads no Blood."
+behavior = "The port reads `.blood` files as language `blood` with the vendored `tree-sitter-blood` grammar. An entry is each `fn_item` with a body, at any depth, except inside a `test_item`. A trait method without a body is not an entry. A closure is not an entry. A function name joins its name fields with dots, for example `Line.total`. A method of a `layer_item`, an `impl_item`, or a `trait_item` lists its owner first, for example `Greeter.Plain.greet`, `P.show`, and `T.d`. The namespace is the latest `namespace a.b` item before the function in file order, or the file path relative to the project root without a leading `src/` or `./` and without `.blood`. The decisions are `if_expr`, `for_expr`, `while_expr`, `loop_expr`, each `match_arm`, each `catch_arm`, `question_expr`, each `comprehension`, a `let_statement` with `otherwise`, and each `binary_expr` with `&&`, `||`, or `??`. A filtered `comprehension` counts one more point. A closure adds its decisions to the enclosing function. The decisions of a nested `fn_item` count for no enclosing function. A `.blood` file is a test file when its name is `tests.blood`, or ends in `_tests.blood` or `_spec.blood`. A `.blood` file below a folder named `.blood` or `.blood-cov` is left out. No other language reads these rules. The help text names Blood in the rules block, the coverage table, and the uml-viewer table."
+fixture = "blood"
+
+[[fix]]
+id = "blood-coverage"
+description = "Difference from the original, not from an upstream issue (CR-51). The original reads no Blood and runs no Blood coverage."
+behavior = "The port runs the third party `blood-cov` tool from PATH as `blood-cov --lcov <report> test` once for each nearest folder of a selected `.blood` file that holds a `package.blood` file, up to the project root. A project with no such folder warns `No package.blood; skipping Blood coverage.` and runs nothing. The report path is `target/coverage/blood/lcov.info` for the project root and `target/coverage/blood/<slug>/lcov.info` for a nested module. The port deletes a stale report first. A non-zero exit prints `Blood coverage exited <code> in <module>. Blood coverage will score 0%.` The port reads the LCOV report with the rules of CR-12. Under `--coverage-basis auto`, a Blood function with branch records gets the share of taken branches. `blood-cov` writes one branch record per region, so one missed side of a `??` or `&&` in a function with no other region gives 0% coverage. The user installs `blood-cov` from https://github.com/jah2488/blood-cov on PATH. The port installs no Blood tool. The help text names Blood in the coverage table."
+fixture = "blood-coverage"
+
 # CR-46: --threshold with a table that has no row exits 6. The original exits 0 and prints no reason.
 [[fix]]
 id = "threshold-no-row-exit-6"

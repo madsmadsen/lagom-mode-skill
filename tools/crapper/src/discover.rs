@@ -30,6 +30,7 @@ const EXTENSIONS: &[(&str, &str)] = &[
     (".rs", "rust"),
     (".py", "python"),
     (".cs", "csharp"),
+    (".blood", "blood"),
 ];
 
 pub const SKIP_DIRS: &[&str] = &[
@@ -103,7 +104,32 @@ pub fn language_of(path: &Path) -> Option<&'static str> {
 }
 
 pub fn is_test_file(path: &Path) -> bool {
-    is_test_name(&file_name(path)) || in_test_dir(path) || is_csharp_test_file(path)
+    is_test_name(&file_name(path))
+        || in_test_dir(path)
+        || is_csharp_test_file(path)
+        || is_blood_test_file(path)
+}
+
+/// A `.blood` file is a test file when its name is `tests.blood`, or ends in `_tests.blood`
+/// or `_spec.blood`. No other file kind reads this rule.
+fn is_blood_test_file(path: &Path) -> bool {
+    if language_of(path) != Some("blood") {
+        return false;
+    }
+    let name = file_name(path);
+    name == "tests.blood" || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
+}
+
+/// A `.blood` file below a folder named `.blood` or `.blood-cov` is generated output.
+/// No other language reads these folder names.
+pub fn is_blood_output_path(path: &Path) -> bool {
+    language_of(path) == Some("blood")
+        && path.components().any(|part| match part {
+            Component::Normal(name) => name
+                .to_str()
+                .is_some_and(|name| name == ".blood" || name == ".blood-cov"),
+            _ => false,
+        })
 }
 
 /// A `.cs` file is a test file when its name ends in `Tests.cs` or `Test.cs`, or when a
@@ -159,6 +185,9 @@ fn collect_source(path: PathBuf, found: &mut Vec<PathBuf>, below_obj: bool) {
     if language_of(&path) == Some("csharp") && below_obj {
         return;
     }
+    if is_blood_output_path(&path) {
+        return;
+    }
     if language_of(&path).is_some() && !is_test_file(&path) {
         found.push(path);
     }
@@ -189,7 +218,13 @@ fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>, below_obj: bool) {
 
 fn walk(root: &Path) -> Vec<PathBuf> {
     match fs::metadata(root) {
-        Ok(meta) if meta.is_file() => vec![root.to_path_buf()],
+        Ok(meta) if meta.is_file() => {
+            if is_blood_output_path(root) {
+                Vec::new()
+            } else {
+                vec![root.to_path_buf()]
+            }
+        }
         Ok(meta) if meta.is_dir() => {
             let mut found = Vec::new();
             walk_dir(root, &mut found, false);
@@ -480,6 +515,48 @@ mod tests {
         for name in ["src/Demo/Board.cs", "src/Demo/Testing.cs", "src/Contest.cs"] {
             assert!(!is_test_file(Path::new(name)), "{name}");
         }
+    }
+
+    // CR-51
+    #[test]
+    fn cr_51_blood_extension_and_test_names() {
+        assert_eq!(language_of(Path::new("src/line.blood")), Some("blood"));
+        for name in ["tests.blood", "src/line_tests.blood", "src/line_spec.blood"] {
+            assert!(is_test_file(Path::new(name)), "{name}");
+        }
+        for name in [
+            "src/line.blood",
+            "src/xtests.blood",
+            "src/line_tests.rs",
+            "tests.rs",
+        ] {
+            assert!(!is_test_file(Path::new(name)), "{name}");
+        }
+    }
+
+    // CR-51
+    #[test]
+    fn cr_51_blood_output_dirs_leave_out_blood_sources_only() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        for rel in [
+            "src/a.blood",
+            "x.blood",
+            ".blood/hidden.blood",
+            ".blood/helper.py",
+            ".blood-cov/work/copy.blood",
+            ".blood-cov/work/helper.py",
+        ] {
+            write(root, rel);
+        }
+        let mut expected = vec![
+            canonical(root, ".blood-cov/work/helper.py"),
+            canonical(root, ".blood/helper.py"),
+            canonical(root, "src/a.blood"),
+            canonical(root, "x.blood"),
+        ];
+        expected.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
+        assert_eq!(iter_source_files(&[root.to_path_buf()]), expected);
     }
 
     // CR-40, R86, D10

@@ -595,6 +595,25 @@ fn cr_43_csharp_collector_install() {
     assert_csharp_install_keeps_the_project_files("csharp-collector-install");
 }
 
+// fix: blood-language (CR-51, AC-64). The port reads Blood, so the fixture reports the
+// language blood and the entries choose and Greeter.Plain.greet. The recorded original reads no Blood.
+#[test]
+fn cr_51_blood_language() {
+    check("blood-language", |out| {
+        out.code == 0
+            && out.stdout.contains("Languages: blood")
+            && namespace_and_cc(out, "choose") == Some(("demo.app", "2"))
+            && namespace_and_cc(out, "Greeter.Plain.greet") == Some(("demo.app", "1"))
+    });
+}
+
+// fix: blood-coverage (CR-51, AC-64). The port runs blood-cov with the stub and reads its
+// LCOV report, so add is covered. The recorded original reads no Blood.
+#[test]
+fn cr_51_blood_coverage() {
+    check("blood-coverage", |out| has_coverage(out, "add", "100.0%"));
+}
+
 // fix: threshold-no-row-exit-6 (CR-46, item 3). --threshold with a table that has no row exits 6 and names it on stderr.
 #[test]
 fn fix_threshold_no_row_exit_6_ends_the_run_with_exit_6() {

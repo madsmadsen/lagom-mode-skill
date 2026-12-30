@@ -755,6 +755,28 @@ requires = []
 covers = []
 fix = "csharp-collector-install"
 
+# CR-51: Blood files, entries, decisions, test names, and output folders
+[[run]]
+id = "fix-blood-language"
+fixture = "blood"
+args = ["--no-coverage"]
+# The fixture keeps its Blood sources as .txt files, so the quality gates do not score them as source of the port.
+setup = ["mv src/demo/app.blood.txt src/demo/app.blood", "mv src/demo/tests.blood.txt src/demo/tests.blood", "mv .blood/hidden.blood.txt .blood/hidden.blood", "mv .blood-cov/work/copy.blood.txt .blood-cov/work/copy.blood"]
+requires = []
+covers = []
+fix = "blood-language"
+
+# CR-51: Blood coverage with blood-cov, one report for each package.blood module
+[[run]]
+id = "fix-blood-coverage"
+fixture = "blood-coverage"
+args = []
+# The fixture keeps its Blood source as app.blood.txt, so the quality gates do not score it as source of the port.
+setup = ["mv src/demo/app.blood.txt src/demo/app.blood"]
+requires = []
+covers = []
+fix = "blood-coverage"
+
 # CR-46: --threshold with a table that has no row ends with exit 6. The original exits 0.
 [[run]]
 id = "fix-threshold-no-row-exit-6"

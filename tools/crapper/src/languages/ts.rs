@@ -21,6 +21,7 @@ pub enum Grammar {
     Tsx,
     JavaScript,
     CSharp,
+    Blood,
 }
 
 impl Grammar {
@@ -34,8 +35,19 @@ impl Grammar {
             Grammar::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
             Grammar::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
             Grammar::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+            Grammar::Blood => blood_language(),
         }
     }
+}
+
+extern "C" {
+    fn tree_sitter_blood() -> *const tree_sitter::ffi::TSLanguage;
+}
+
+/// The vendored Blood grammar, compiled by `build.rs`.
+fn blood_language() -> Language {
+    // SAFETY: the generated parser returns a pointer to a static language table.
+    unsafe { Language::from_raw(tree_sitter_blood()) }
 }
 
 /// Parses `source` with a fresh parser. Returns the UTF-8 bytes the tree indexes.

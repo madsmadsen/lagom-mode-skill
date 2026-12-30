@@ -4,6 +4,7 @@
 // upstream-commit: 6fd92c4c9bcc56efb64a2f8743d5a2993bcfd42d
 // upstream-path: src/crapper/languages/__init__.py
 
+pub mod blood;
 pub mod clojure;
 pub mod csharp;
 pub mod golang;
@@ -23,6 +24,7 @@ pub fn functions_in_file(
     project_root: &str,
 ) -> Vec<Function> {
     match language {
+        "blood" => blood::functions_in_source(source, path, project_root),
         "clojure" => clojure::functions_in_source(source, path, project_root),
         "csharp" => csharp::functions_in_source(source, path, project_root),
         "java" => java::functions_in_source(source, path, project_root),
