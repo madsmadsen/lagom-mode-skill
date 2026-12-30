@@ -12,6 +12,7 @@ pub enum Language {
     Rust,
     Python,
     CSharp,
+    Blood,
 }
 
 impl Language {
@@ -25,6 +26,7 @@ impl Language {
             Language::Rust => "rust",
             Language::Python => "python",
             Language::CSharp => "csharp",
+            Language::Blood => "blood",
         }
     }
 }
@@ -81,5 +83,11 @@ mod tests {
         assert_eq!(Language::Rust.name(), "rust");
         assert_eq!(Language::Python.name(), "python");
         assert_eq!(Language::CSharp.name(), "csharp");
+    }
+
+    // DR-21: Blood reports the lowercase name `blood`.
+    #[test]
+    fn dr21_blood_language_name_is_blood() {
+        assert_eq!(Language::Blood.name(), "blood");
     }
 }

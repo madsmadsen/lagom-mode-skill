@@ -223,9 +223,9 @@ def apply_git_setup(root, mode):
 
 
 def fixture_source_name(name):
-    """DR-19, DR-20: a fixture source stored as `<name>.txt` is a source file in the copy."""
+    """DR-19, DR-20, DR-21: a fixture source stored as `<name>.txt` is a source file in the copy."""
     stem = name[:-len(".txt")] if name.endswith(".txt") else name
-    return stem if stem.endswith((".cs", ".ts")) else name
+    return stem if stem.endswith((".blood", ".cs", ".ts")) else name
 
 
 def rename_fixture_sources(proj):

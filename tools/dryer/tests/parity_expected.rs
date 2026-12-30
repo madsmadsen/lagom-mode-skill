@@ -259,11 +259,17 @@ fn apply_changed_setup(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// DR-19, DR-20: a fixture source that is stored as `<name>.txt` loses the `.txt` in the copy.
+/// DR-19, DR-20, DR-21: a fixture source that is stored as `<name>.txt` loses the `.txt` in the copy.
 fn fixture_source_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
     let text = name.to_string_lossy();
     match text.strip_suffix(".txt") {
-        Some(stem) if stem.ends_with(".cs") || stem.ends_with(".ts") => stem.into(),
+        Some(stem)
+            if [".blood", ".cs", ".ts"]
+                .iter()
+                .any(|ext| stem.ends_with(ext)) =>
+        {
+            stem.into()
+        }
         _ => name.to_os_string(),
     }
 }
@@ -681,8 +687,9 @@ fn parse_edn_bytes(bytes: &[u8]) -> Result<Edn, String> {
 /// AC-1, AC-8, DR-2, DR-3, DR-4, DR-14, DR-15: every coverage.toml case, run on
 /// the port, matches its recording (exit code, stdout, dry.edn). A fix case
 /// matches the port's own recording and still differs from the original's. A
-/// fixture source stored as `.cs.txt` or `.ts.txt` loses the `.txt` in the copy
-/// (DR-19, DR-20), so the `csharp` and `nullish-assign` cases read their sources.
+/// fixture source stored as `.blood.txt`, `.cs.txt`, or `.ts.txt` loses the
+/// `.txt` in the copy (DR-19, DR-20, DR-21), so the `blood`, `csharp`, and
+/// `nullish-assign` cases read their sources.
 #[test]
 fn ac1_dr2_dr3_dr4_every_case_matches_recorded_original() {
     let cases = load_cases();

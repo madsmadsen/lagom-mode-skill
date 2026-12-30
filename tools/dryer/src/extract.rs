@@ -47,6 +47,7 @@ fn grammar_for(language: Language, path: &str) -> &'static str {
         Language::Rust => "rust",
         Language::TypeScript => typescript_grammar(path),
         Language::CSharp => "csharp",
+        Language::Blood => "blood",
         // Clojure is read by clojure::read_source and never reaches the tree-sitter path.
         Language::Clojure => "clojure",
     }
@@ -272,6 +273,16 @@ fn rust_nodes<'a>(data: &[u8], root: Node<'a>) -> Vec<Node<'a>> {
         .collect()
 }
 
+/// DR-21: every Blood `fn_item` with a body is a form at any depth, except inside a test item.
+fn blood_form(node: Node) -> Option<Node> {
+    let has_body = node.child_by_field_name("body").is_some();
+    (node.kind() == "fn_item" && has_body && !inside(node, &["test_item"])).then_some(node)
+}
+
+fn blood_nodes(root: Node) -> Vec<Node> {
+    forms_where(root, blood_form)
+}
+
 fn pick_nodes<'a>(language: Language, data: &[u8], root: Node<'a>) -> Vec<Node<'a>> {
     match language {
         Language::Java => java_nodes(root),
@@ -280,6 +291,7 @@ fn pick_nodes<'a>(language: Language, data: &[u8], root: Node<'a>) -> Vec<Node<'
         Language::TypeScript => typescript_nodes(root),
         Language::Rust => rust_nodes(data, root),
         Language::CSharp => csharp_nodes(root),
+        Language::Blood => blood_nodes(root),
         Language::Clojure => Vec::new(),
     }
 }
@@ -1120,6 +1132,40 @@ fn plain() {
     fn dr20_csharp_callback_stays_inside() {
         let source = "class Board {\n    int Run(int[] xs) {\n        return xs.Select(x => x + 1).Count();\n    }\n}\n";
         assert_eq!(spans(Language::CSharp, "a.cs", source), vec![(2, 4)]);
+    }
+
+    // DR-21: every Blood fn item with a body is a form, including a method at any depth.
+    #[test]
+    fn dr21_blood_functions_and_methods_with_a_body_are_forms() {
+        let source = r#"pub fn Line.total(l: Line) -> u64 {
+    l.qty * 3
+}
+fn alpha(xs: List<u64>) -> u64 {
+    let f = |x: u64| x + 1
+    f(1)
+}
+fn declared(xs: List<u64>) -> u64;
+"#;
+        assert_eq!(
+            spans(Language::Blood, "a.blood", source),
+            vec![(1, 3), (4, 7)]
+        );
+        let nested = r#"impl Show for Board {
+    fn render(b: Board) -> u64 {
+        b.qty
+    }
+}
+"#;
+        assert_eq!(spans(Language::Blood, "a.blood", nested), vec![(2, 4)]);
+    }
+
+    // DR-21: a Blood test block is not a form, and a fn inside one is not a form.
+    #[test]
+    fn dr21_blood_test_blocks_are_not_forms() {
+        let closure = "test \"checks\" {\n    let f = |x: u64| x\n    f(1)\n}\n";
+        assert_eq!(spans(Language::Blood, "a.blood", closure), vec![]);
+        let nested = "test \"checks\" {\n    fn inner(x: u64) -> u64 { x }\n}\n";
+        assert_eq!(spans(Language::Blood, "a.blood", nested), vec![]);
     }
 
     // DR-20 (D17, EVIDENCE §27, §34): each `#if`, `#elif`, and `#else` branch holds real

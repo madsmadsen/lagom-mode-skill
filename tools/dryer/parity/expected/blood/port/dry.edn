@@ -1,0 +1,8 @@
+{:candidates [
+ {:score 1.0
+  :language "blood"
+  :left {:file "src/a.blood", :start-line 1, :end-line 6}
+  :right {:file "src/b.blood", :start-line 1, :end-line 6}
+  :left-nodes 94
+  :right-nodes 94}
+]}

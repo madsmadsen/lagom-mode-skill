@@ -69,7 +69,7 @@ pub fn help_text() -> String {
         r#"Usage: dryer [options] [path-or-filter ...]
 
 Find candidate duplicate code in Clojure, Java, Go, TypeScript, JavaScript,
-C#, Rust, and Python. Each form is normalized — call and method names, operators,
+C#, Blood, Rust, and Python. Each form is normalized — call and method names, operators,
 and tree shape stay; local names, field names, and literals do not — and
 compared with the other forms of the same language. The score is Jaccard
 similarity of those structural fingerprints, the same score as dry4clj.
@@ -77,8 +77,8 @@ similarity of those structural fingerprints, the same score as dry4clj.
 Prints a report and writes .metrics/dry.edn.
 
 Languages: Clojure (.clj .cljc .cljs .cljd .bb), Java (.java), Go (.go),
-TypeScript (.ts .tsx .mts .cts), JavaScript (.js .jsx .mjs .cjs), C# (.cs), Rust (.rs),
-Python (.py).
+TypeScript (.ts .tsx .mts .cts), JavaScript (.js .jsx .mjs .cjs), C# (.cs), Blood (.blood),
+Rust (.rs), Python (.py).
 
 Options:
   -h, --help                    Print this help and exit.
@@ -333,7 +333,7 @@ mod tests {
     const GOLDEN_HELP: &str = r#"Usage: dryer [options] [path-or-filter ...]
 
 Find candidate duplicate code in Clojure, Java, Go, TypeScript, JavaScript,
-C#, Rust, and Python. Each form is normalized — call and method names, operators,
+C#, Blood, Rust, and Python. Each form is normalized — call and method names, operators,
 and tree shape stay; local names, field names, and literals do not — and
 compared with the other forms of the same language. The score is Jaccard
 similarity of those structural fingerprints, the same score as dry4clj.
@@ -341,8 +341,8 @@ similarity of those structural fingerprints, the same score as dry4clj.
 Prints a report and writes .metrics/dry.edn.
 
 Languages: Clojure (.clj .cljc .cljs .cljd .bb), Java (.java), Go (.go),
-TypeScript (.ts .tsx .mts .cts), JavaScript (.js .jsx .mjs .cjs), C# (.cs), Rust (.rs),
-Python (.py).
+TypeScript (.ts .tsx .mts .cts), JavaScript (.js .jsx .mjs .cjs), C# (.cs), Blood (.blood),
+Rust (.rs), Python (.py).
 
 Options:
   -h, --help                    Print this help and exit.

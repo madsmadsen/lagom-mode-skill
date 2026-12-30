@@ -22,6 +22,7 @@ const SKIP: &[&str] = &[
 
 const IDENTIFIERS: &[&str] = &[
     "identifier",
+    "raw_identifier",
     "type_identifier",
     "field_identifier",
     "property_identifier",
@@ -65,6 +66,12 @@ const LITERALS: &[&str] = &[
     "interpolated_string_expression",
     "regex",
     "regex_literal",
+    "char",
+    "boolean",
+    "raw_string",
+    "block_string",
+    "bytes_string",
+    "c_string",
 ];
 
 const OPERATORS: &[&str] = &[
@@ -91,6 +98,9 @@ const ATTRIBUTES: &[&str] = &[
     "field_expression",
     "member_access_expression",
     "member_binding_expression",
+    "member_expr",
+    "applied_member_expr",
+    "implicit_variant",
 ];
 
 const SCOPED: &[&str] = &[
@@ -98,6 +108,10 @@ const SCOPED: &[&str] = &[
     "scoped_type_identifier",
     "qualified_name",
 ];
+
+const BLOOD_CALLS: &[&str] = &["call_expr", "generic_call_expr"];
+const TRANSPARENT_WRAPPERS: &[&str] =
+    &["primary", "statement", "path", "path_segment", "tuple_expr"];
 
 const ARG_LISTS: &[&str] = &["argument_list", "arguments"];
 const TYPE_ARGS: &[&str] = &["type_arguments", "type_parameters", "type_argument_list"];
@@ -142,11 +156,31 @@ fn symbol_named(node: Node, data: &[u8]) -> Norm {
     Norm::List(vec![Norm::Kw("symbol"), Norm::Str(node_text(data, node))])
 }
 
+fn is_blood(node: Node) -> bool {
+    let language = node.language();
+    language.name() == Some("blood")
+}
+
 fn is_path(node: Node) -> bool {
-    SCOPED.contains(&node.kind()) || matches!(node.kind(), "generic_type" | "generic_name")
+    SCOPED.contains(&node.kind())
+        || matches!(node.kind(), "generic_type" | "generic_name")
+        || (node.kind() == "path" && is_blood(node))
+}
+
+fn transparent_child<'a>(node: Node<'a>) -> Option<Node<'a>> {
+    if !TRANSPARENT_WRAPPERS.contains(&node.kind()) || !is_blood(node) {
+        return None;
+    }
+    match named_children(node).as_slice() {
+        [only] => Some(*only),
+        _ => None,
+    }
 }
 
 fn value(node: Node, mode: Mode, head: bool, data: &[u8]) -> Option<Norm> {
+    if let Some(only) = transparent_child(node) {
+        return value(only, mode, head, data);
+    }
     match try_leaf(node, mode, head, data) {
         Leaf::Done(result) => result,
         Leaf::Pending => assemble(node, mode, head, data),
@@ -201,15 +235,18 @@ fn named_leaf(node: Node, head: bool, data: &[u8]) -> Leaf {
     }
 }
 
+fn has_interpolation(node: Node) -> bool {
+    children(node).iter().any(|child| {
+        matches!(
+            child.kind(),
+            "interpolation" | "interpolation_expression" | "interpolation_name"
+        )
+    })
+}
+
 fn is_literal(node: Node) -> bool {
     let kind = node.kind();
-    if !LITERALS.contains(&kind) {
-        return false;
-    }
-    !(kind == "string"
-        && children(node)
-            .iter()
-            .any(|child| child.kind() == "interpolation"))
+    LITERALS.contains(&kind) && !(kind == "string" && has_interpolation(node))
 }
 
 fn assemble(node: Node, mode: Mode, head: bool, data: &[u8]) -> Option<Norm> {
@@ -226,6 +263,12 @@ fn assemble_norm(node: Node, head: bool, data: &[u8]) -> Option<Norm> {
             return value(*only, Mode::Norm, head, data);
         }
     }
+    if kind == "construct_expr" {
+        return Some(assemble_head(node, data));
+    }
+    if BLOOD_CALLS.contains(&kind) {
+        return Some(assemble_blood_call(node, data));
+    }
     if CALLS.contains(&kind) {
         return Some(assemble_call(node, data));
     }
@@ -236,6 +279,12 @@ fn assemble_norm(node: Node, head: bool, data: &[u8]) -> Option<Norm> {
 }
 
 fn callee_value(node: Node, data: &[u8]) -> Option<Norm> {
+    if let Some(only) = transparent_child(node) {
+        return callee_value(only, data);
+    }
+    if node.kind() == "applied_head" {
+        return Some(assemble_head(node, data));
+    }
     if ATTRIBUTES.contains(&node.kind()) {
         return Some(assemble_attr(node, true, data));
     }
@@ -274,6 +323,37 @@ fn split_type_args(nodes: Vec<Node<'_>>) -> (Vec<Node<'_>>, Vec<Node<'_>>) {
     nodes
         .into_iter()
         .partition(|child| !TYPE_ARGS.contains(&child.kind()))
+}
+
+/// DR-21: a Blood construct keeps the constructed type name, and an applied head keeps
+/// the type name of its postfix head.
+fn assemble_head(node: Node, data: &[u8]) -> Norm {
+    let mut out = vec![Norm::Kw(kind_static(node))];
+    for (index, child) in named_children(node).into_iter().enumerate() {
+        let item = if index == 0 {
+            callee_value(child, data)
+        } else {
+            normalize(child, data)
+        };
+        push_some(&mut out, item);
+    }
+    Norm::List(out)
+}
+
+/// DR-21: a Blood call has its callee in the `function` field and its arguments as direct
+/// `argument` children.
+fn assemble_blood_call(node: Node, data: &[u8]) -> Norm {
+    let function = node.child_by_field_name("function");
+    let mut out = vec![Norm::Kw(kind_static(node))];
+    for child in named_children(node) {
+        let item = if function.is_some_and(|callee| callee.id() == child.id()) {
+            callee_value(child, data)
+        } else {
+            normalize(child, data)
+        };
+        push_some(&mut out, item);
+    }
+    Norm::List(out)
 }
 
 fn assemble_call(node: Node, data: &[u8]) -> Norm {
@@ -316,6 +396,8 @@ fn assemble_path(node: Node, data: &[u8]) -> Norm {
     for child in named_children(node) {
         if IDENTIFIERS.contains(&child.kind()) {
             parts.push(symbol_named(child, data));
+        } else if child.kind() == "path_segment" {
+            push_some(&mut parts, callee_value(child, data));
         } else if is_path(child) {
             parts.push(assemble_path(child, data));
         } else {
@@ -840,6 +922,173 @@ mod tests {
             r#"[:function_item :symbol [:parameters [:parameter :symbol :symbol]] [:primitive_type] [:block [:let_declaration :symbol [:symbol "="] [:binary_expression [:binary_expression [:field_expression [:field_expression :symbol :literal] :literal] [:symbol "=="] :literal] [:symbol "&&"] [:binary_expression [:field_expression [:field_expression :symbol :literal] :literal] [:symbol ">"] :literal]]] [:binary_expression [:call_expression [:field_expression [:field_expression [:field_expression :symbol :literal] :literal] [:symbol "is_some"]] [:arguments]] [:symbol "||"] [:unary_expression [:symbol "!"] :symbol]]]]"#,
             77,
         );
+    }
+
+    // DR-21: Blood drops local names, field names, and literals, and keeps call names.
+    #[test]
+    fn dr21_blood_norm_drops_locals_fields_and_literals() {
+        let left = first_norm(
+            "blood",
+            "fn_item",
+            "pub fn Line.total(l: Line) -> u64 {\n    let base = l.qty * 3\n    let kept = l.items.filter(|x| x.qty > base)\n    kept.count()\n}\n",
+        )
+        .expect("norm");
+        let right = first_norm(
+            "blood",
+            "fn_item",
+            "pub fn Order.sum(o: Order) -> u64 {\n    let start = o.price * 7\n    let kept = o.rows.filter(|y| y.price > start)\n    kept.count()\n}\n",
+        )
+        .expect("norm");
+        assert_eq!(left, right);
+        assert!(contains_subtree(&left, &sym("filter")));
+        assert!(contains_subtree(&left, &sym("count")));
+        assert!(!contains_subtree(&left, &sym("qty")));
+        assert!(!contains_subtree(&left, &sym("price")));
+        assert!(contains_subtree(&left, &Norm::Kw("literal")));
+    }
+
+    // DR-21: Blood keeps the names of the called functions and path segments.
+    #[test]
+    fn dr21_blood_norm_keeps_called_names() {
+        let filter = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(xs: List<u64>) -> u64 {\n    xs.filter(|x| x > 0).count()\n}\n",
+        )
+        .expect("norm");
+        let map = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(xs: List<u64>) -> u64 {\n    xs.map(|x| x > 0).count()\n}\n",
+        )
+        .expect("norm");
+        assert_ne!(filter, map);
+        assert!(contains_subtree(&filter, &sym("filter")));
+        assert!(contains_subtree(&map, &sym("map")));
+
+        let foo = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(x: u64) -> u64 {\n    foo(x)\n}\n",
+        )
+        .expect("norm");
+        let bar = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(x: u64) -> u64 {\n    bar(x)\n}\n",
+        )
+        .expect("norm");
+        assert_ne!(foo, bar);
+        assert!(contains_subtree(&foo, &sym("foo")));
+        assert!(contains_subtree(&bar, &sym("bar")));
+    }
+
+    // DR-21: a Blood path with several segments keeps each name in callee position.
+    #[test]
+    fn dr21_blood_norm_callee_path_keeps_each_name() {
+        let source = "fn alpha() -> u64 {\n    std.u64.MAX\n}\n";
+        let data = source.as_bytes();
+        let tree = parse("blood", data);
+        let path = descendants(tree.root_node())
+            .into_iter()
+            .find(|node| node.kind() == "path")
+            .expect("path node");
+        let norm = callee_value(path, data).expect("callee norm");
+        for name in ["std", "u64", "MAX"] {
+            assert!(contains_subtree(&norm, &sym(name)), "{name}");
+        }
+    }
+
+    // DR-21: Blood literals collapse to one marker, but interpolated strings stay structural.
+    #[test]
+    fn dr21_blood_norm_literals_and_interpolation() {
+        let literals = [
+            ("number", "1"),
+            ("char", "'a'"),
+            ("boolean", "true"),
+            ("string", "\"text\""),
+            ("raw_string", "r\"text\""),
+            ("block_string", "\"\"\"text\"\"\""),
+            ("bytes_string", "b\"text\""),
+            ("c_string", "c\"text\""),
+        ];
+        for (label, literal) in literals {
+            let source = format!("fn alpha(x: u64) -> u64 {{\n    let v = {literal}\n    x\n}}\n");
+            let norm = first_norm("blood", "fn_item", &source).expect("norm");
+            assert!(contains_subtree(&norm, &Norm::Kw("literal")), "{label}");
+        }
+        for text in ["\"hi $name\"", "\"hi ${name}\""] {
+            let source = format!("fn alpha(name: str) -> str {{\n    {text}\n}}\n");
+            let norm = first_norm("blood", "fn_item", &source).expect("norm");
+            assert!(!contains_subtree(&norm, &Norm::Kw("literal")), "{text}");
+        }
+    }
+
+    // DR-21: Blood member names are kept only as callees, and construct types stay.
+    #[test]
+    fn dr21_blood_norm_members_and_constructs() {
+        for call in ["xs.length", "xs<u64>.length"] {
+            let plain = first_norm(
+                "blood",
+                "fn_item",
+                &format!("fn alpha(xs: List<u64>) -> u64 {{\n    {call}\n}}\n"),
+            )
+            .expect("norm");
+            assert!(!contains_subtree(&plain, &sym("length")), "{call}");
+            let called = first_norm(
+                "blood",
+                "fn_item",
+                &format!("fn alpha(xs: List<u64>) -> u64 {{\n    {call}()\n}}\n"),
+            )
+            .expect("norm");
+            assert!(contains_subtree(&called, &sym("length")), "{call}");
+        }
+        let left = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(x: u64) -> Line {\n    Line { qty: x, name: \"a\" }\n}\n",
+        )
+        .expect("norm");
+        let right = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(x: u64) -> Line {\n    Line { price: x, label: \"b\" }\n}\n",
+        )
+        .expect("norm");
+        assert_eq!(left, right);
+        assert!(contains_subtree(&left, &sym("Line")));
+        let other = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(x: u64) -> Order {\n    Order { price: x, label: \"b\" }\n}\n",
+        )
+        .expect("norm");
+        assert_ne!(left, other);
+        assert!(contains_subtree(&other, &sym("Order")));
+    }
+
+    // DR-21: Blood raw identifiers are identifiers, and single-child wrappers unwrap.
+    #[test]
+    fn dr21_blood_norm_raw_identifiers_and_wrappers() {
+        let raw = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(r#type: u64) -> u64 {\n    r#run(r#type)\n}\n",
+        )
+        .expect("norm");
+        assert!(contains_subtree(&raw, &sym("r#run")));
+        assert!(!contains_subtree(&raw, &sym("r#type")));
+        assert!(contains_subtree(&raw, &Norm::Kw("symbol")));
+
+        let paren = first_norm(
+            "blood",
+            "fn_item",
+            "fn alpha(x: u64) -> u64 {\n    (x)\n}\n",
+        )
+        .expect("norm");
+        let plain =
+            first_norm("blood", "fn_item", "fn alpha(x: u64) -> u64 {\n    x\n}\n").expect("norm");
+        assert_eq!(paren, plain);
     }
 
     // DR-9: golden from the original Python dryer, TypeScript private (#) member in callee and non-head position.

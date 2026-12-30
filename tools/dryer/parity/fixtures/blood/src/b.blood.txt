@@ -1,0 +1,6 @@
+fn alpha(o: Line) -> u64 {
+    let start = o.price * 7
+    let kept = o.rows.filter(|y| y.price > start)
+    let count = kept.count()
+    count + 2
+}

@@ -7,13 +7,30 @@ use std::collections::HashMap;
 
 use tree_sitter::{Language, Node, Parser, Tree};
 
+extern "C" {
+    fn tree_sitter_blood() -> *const tree_sitter::ffi::TSLanguage;
+}
+
+fn blood_language() -> Language {
+    // SAFETY: the generated parser returns a pointer to a static language table.
+    unsafe { Language::from_raw(tree_sitter_blood()) }
+}
+
 fn language_for(grammar: &str) -> Option<Language> {
     match grammar {
+        "blood" => Some(blood_language()),
         "csharp" => Some(tree_sitter_c_sharp::LANGUAGE.into()),
         "java" => Some(tree_sitter_java::LANGUAGE.into()),
         "go" => Some(tree_sitter_go::LANGUAGE.into()),
         "python" => Some(tree_sitter_python::LANGUAGE.into()),
         "rust" => Some(tree_sitter_rust::LANGUAGE.into()),
+        _ => script_language_for(grammar),
+    }
+}
+
+/// DR-14: the grammars of the TypeScript and JavaScript files.
+fn script_language_for(grammar: &str) -> Option<Language> {
+    match grammar {
         "typescript" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
         "tsx" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
         "javascript" => Some(tree_sitter_javascript::LANGUAGE.into()),
@@ -170,6 +187,15 @@ mod tests {
         assert!(child_of_type(function, &["parameters"]).is_some());
         assert!(child_of_type(function, &["identifier"]).is_some());
         assert!(child_of_type(function, &["return_statement"]).is_none());
+    }
+
+    // DR-21: the bundled Blood grammar parses Blood source without error nodes.
+    #[test]
+    fn dr21_blood_grammar_parses_a_function() {
+        let source = "pub fn Line.total(l: Line) -> u64 {\n    l.qty * 3\n}\n";
+        let tree = parse("blood", source.as_bytes());
+        assert!(!tree.root_node().has_error());
+        assert!(language_for("blood").is_some());
     }
 
     // DR-9: kind_static returns equal strs for two different nodes of the same kind.

@@ -361,6 +361,16 @@ fixture = "nested-csharp"
 args = ["--threshold", "0.6"]
 fix = "nested-csharp-function-own-form"
 
+# DR-21: the original does not read Blood. The two functions of this fixture pair at score 1.00 in
+# the port. The sources are stored as .blood.txt, so the repository gates never score fixture code.
+# The case carries the fix id, so the runner compares the port with
+# parity/expected/blood/port/, not with the original.
+[[case]]
+name = "blood"
+fixture = "blood"
+args = []
+fix = "blood-forms"
+
 # DR-18: in the original, a Python method of a class inside a function pairs with that function,
 # which holds it (score 0.87 on this fixture). The port never pairs a form with a form that holds it.
 [[case]]

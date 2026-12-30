@@ -27,6 +27,7 @@ const EXTENSIONS: &[(&str, Language)] = &[
     (".rs", Language::Rust),
     (".py", Language::Python),
     (".cs", Language::CSharp),
+    (".blood", Language::Blood),
 ];
 
 // DR-6: directories that the walk never enters.
@@ -102,6 +103,7 @@ pub fn is_test_file(path: &Path) -> bool {
             .components()
             .any(|part| is_test_dir_part(part.as_os_str()))
         || is_csharp_test_path(path)
+        || is_blood_test_path(path)
 }
 
 /// DR-20 (D10): a `.cs` file is a test file when a path part ends in `.Tests` or `.Test`.
@@ -117,6 +119,16 @@ fn is_csharp_test_path(path: &Path) -> bool {
             .is_some_and(|text| text.ends_with(".Tests") || text.ends_with(".Test")),
         _ => false,
     })
+}
+
+/// DR-21: a `.blood` file is a test file when its name is `tests.blood` or ends in
+/// `_tests.blood` or `_spec.blood`. No other file kind reads this rule.
+fn is_blood_test_path(path: &Path) -> bool {
+    if language_of(path) != Some(Language::Blood) {
+        return false;
+    }
+    let name = file_name_of(path);
+    name == "tests.blood" || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
 }
 
 pub fn is_skip_dir_name(name: &str) -> bool {
@@ -159,19 +171,43 @@ fn walk(root: &Path) -> Vec<PathBuf> {
         Ok(meta) if meta.is_file() => vec![root.to_path_buf()],
         Ok(meta) if meta.is_dir() => {
             let mut found = Vec::new();
-            walk_dir(root, &mut found, false);
+            walk_dir(root, &mut found, Below::default());
             found
         }
         _ => Vec::new(),
     }
 }
 
-// DR-20 (D14): a `.cs` file below a folder named `obj` is generated build output.
-fn csharp_below_obj(path: &Path, below_obj: bool) -> bool {
-    below_obj && language_of(path) == Some(Language::CSharp)
+/// DR-21: `.blood` and `.blood-cov` hold generated Blood sources.
+pub fn is_blood_output_dir(name: &str) -> bool {
+    name == ".blood" || name == ".blood-cov"
 }
 
-fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>, below_obj: bool) {
+/// Directories on the current path that hide generated sources of one language.
+#[derive(Clone, Copy, Default)]
+struct Below {
+    obj: bool,
+    blood: bool,
+}
+
+impl Below {
+    fn enter(self, name: &str) -> Self {
+        Self {
+            obj: self.obj || name == "obj",
+            blood: self.blood || is_blood_output_dir(name),
+        }
+    }
+
+    fn hides(self, path: &Path) -> bool {
+        match language_of(path) {
+            Some(Language::CSharp) => self.obj,
+            Some(Language::Blood) => self.blood,
+            _ => false,
+        }
+    }
+}
+
+fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>, below: Below) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -183,18 +219,19 @@ fn walk_dir(dir: &Path, found: &mut Vec<PathBuf>, below_obj: bool) {
         if kind.is_symlink() && fs::metadata(&path).is_ok_and(|meta| meta.is_dir()) {
             continue;
         }
-        if !kind.is_dir() {
-            keep_file(path, found, below_obj);
-        } else if !skipped_dir(&entry.file_name().to_string_lossy()) {
-            let child_obj =
-                below_obj || entry.file_name().to_str().is_some_and(|name| name == "obj");
-            walk_dir(&path, found, child_obj);
+        if kind.is_dir() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !skipped_dir(&name) {
+                walk_dir(&path, found, below.enter(&name));
+            }
+        } else {
+            keep_file(path, found, below);
         }
     }
 }
 
-fn keep_file(path: PathBuf, found: &mut Vec<PathBuf>, below_obj: bool) {
-    if csharp_below_obj(&path, below_obj) {
+fn keep_file(path: PathBuf, found: &mut Vec<PathBuf>, below: Below) {
+    if below.hides(&path) {
         return;
     }
     if language_of(&path).is_some() && !is_test_file(&path) {
@@ -480,6 +517,51 @@ mod tests {
         let mut expected = vec![
             resolve(&proj.join("src/Demo/obj/helper.go")),
             resolve(&proj.join("src/Demo/obj/helper.py")),
+        ];
+        expected.sort_by_key(|path| posix(path));
+        assert_eq!(iter_source_files(std::slice::from_ref(&proj)), expected);
+    }
+
+    // DR-21: `.blood` files are Blood and the Blood test names are test files.
+    #[test]
+    fn dr21_blood_extension_and_test_names() {
+        assert_eq!(
+            language_of(Path::new("src/line.blood")),
+            Some(Language::Blood)
+        );
+        for name in ["tests.blood", "src/line_tests.blood", "src/line_spec.blood"] {
+            assert!(is_test_file(Path::new(name)), "{name}");
+        }
+        for name in [
+            "src/line.blood",
+            "src/xtests.blood",
+            "src/line_tests.rs",
+            "tests.rs",
+        ] {
+            assert!(!is_test_file(Path::new(name)), "{name}");
+        }
+    }
+
+    // DR-21: `.blood` and `.blood-cov` hide Blood sources only, and a file named x.blood
+    // in another folder is not affected by the rule.
+    #[test]
+    fn dr21_blood_output_dirs_leave_out_blood_sources_only() {
+        let (_tmp, proj) = project();
+        for rel in [
+            "src/a.blood",
+            "x.blood",
+            ".blood/hidden.blood",
+            ".blood/helper.py",
+            ".blood-cov/work/copy.blood",
+            ".blood-cov/work/helper.py",
+        ] {
+            write(&proj, rel);
+        }
+        let mut expected = vec![
+            resolve(&proj.join(".blood-cov/work/helper.py")),
+            resolve(&proj.join(".blood/helper.py")),
+            resolve(&proj.join("src/a.blood")),
+            resolve(&proj.join("x.blood")),
         ];
         expected.sort_by_key(|path| posix(path));
         assert_eq!(iter_source_files(std::slice::from_ref(&proj)), expected);

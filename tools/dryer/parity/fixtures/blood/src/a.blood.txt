@@ -1,0 +1,6 @@
+fn alpha(l: Line) -> u64 {
+    let base = l.qty * 3
+    let kept = l.items.filter(|x| x.qty > base)
+    let count = kept.count()
+    count + 1
+}

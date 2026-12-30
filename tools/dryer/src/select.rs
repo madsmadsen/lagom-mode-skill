@@ -4,7 +4,9 @@
 // _changed_source, _explicit_files, _selected, _apply_filters, select_files.
 
 use crate::args::Options;
-use crate::discover::{is_test_file, iter_source_files, language_of, posix, resolve, SKIP_DIRS};
+use crate::discover::{
+    is_blood_output_dir, is_test_file, iter_source_files, language_of, posix, resolve, SKIP_DIRS,
+};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -144,6 +146,15 @@ fn check_parts(path: &Path, root: Option<&Path>) -> Option<Vec<String>> {
     }
 }
 
+/// DR-20 (D14), DR-21: output folders that hide generated sources of one language.
+fn hidden_output_dir(language: Option<crate::model::Language>, parts: &[String]) -> bool {
+    match language {
+        Some(crate::model::Language::CSharp) => parts.iter().any(|part| part == "obj"),
+        Some(crate::model::Language::Blood) => parts.iter().any(|part| is_blood_output_dir(part)),
+        _ => false,
+    }
+}
+
 /// Whether `path` is a source file that a scan should analyze.
 pub fn tracked_source(path: &Path, root: Option<&Path>) -> bool {
     let Some(parts) = check_parts(path, root) else {
@@ -152,13 +163,11 @@ pub fn tracked_source(path: &Path, root: Option<&Path>) -> bool {
     if parts.iter().any(|part| SKIP_DIRS.contains(&part.as_str())) {
         return false;
     }
-    // DR-20 (D14): a `.cs` file below a folder named `obj` is generated build output.
-    if language_of(path) == Some(crate::model::Language::CSharp)
-        && parts.iter().any(|part| part == "obj")
-    {
+    let language = language_of(path);
+    if hidden_output_dir(language, &parts) {
         return false;
     }
-    if language_of(path).is_none() {
+    if language.is_none() {
         return false;
     }
     !is_test_file(path)
@@ -427,6 +436,27 @@ mod tests {
             &dir.join("src/Demo/obj/helper.py"),
             Some(&dir)
         ));
+    }
+
+    // DR-21: Blood test files and Blood files below `.blood-cov` or `.blood` are left out
+    // of --changed, while another language below those folders stays in.
+    #[test]
+    fn dr21_blood_changed_skips_blood_tests_and_output_dirs() {
+        let tmp = TempDir::new().unwrap();
+        let dir = proj(&tmp);
+        init_repo(&dir);
+        write(&dir, "src/a.blood", "fn a() -> u64 { 1 }\n");
+        write(&dir, "src/a_tests.blood", "fn a() -> u64 { 1 }\n");
+        write(&dir, "tests.blood", "fn a() -> u64 { 1 }\n");
+        write(&dir, ".blood-cov/work/b.blood", "fn b() -> u64 { 1 }\n");
+        write(&dir, ".blood/workspace/c.blood", "fn c() -> u64 { 1 }\n");
+        write(&dir, ".blood-cov/work/helper.py", "x = 1\n");
+        let root = root_arg(&dir);
+        let chosen = select_files(&options(&["--root", &root, "--changed"])).unwrap();
+        assert_eq!(
+            relative(&chosen, &dir),
+            vec![".blood-cov/work/helper.py", "src/a.blood"]
+        );
     }
 
     // DR-6

@@ -637,6 +637,59 @@ fn dr20_help_names_csharp() {
     }
 }
 
+// DR-21: fix blood-forms. Two Blood functions that differ only in local names, literals, and
+// field names score 1.00, while a different called function name breaks the identical pair.
+#[test]
+fn dr21_blood_pair_and_called_name() {
+    let project = Project::new();
+    project
+        .write(
+            "src/a.blood",
+            "fn alpha(l: Line) -> u64 {\n    let base = l.qty * 3\n    let kept = l.items.filter(|x| x.qty > base)\n    let count = kept.count()\n    count + 1\n}\n",
+        )
+        .write(
+            "src/b.blood",
+            "fn alpha(o: Line) -> u64 {\n    let start = o.price * 7\n    let kept = o.rows.filter(|y| y.price > start)\n    let count = kept.count()\n    count + 2\n}\n",
+        );
+    let out = project.run(&[
+        "--threshold",
+        "1.0",
+        "--min-lines",
+        "3",
+        "--min-nodes",
+        "10",
+    ]);
+    assert_eq!(
+        text_of(&out),
+        "DUPLICATE score=1.00\n  src/a.blood:1-6\n  src/b.blood:1-6\n"
+    );
+
+    let changed = Project::new();
+    changed
+        .write(
+            "src/a.blood",
+            "fn alpha(xs: List<u64>) -> u64 {\n    xs.filter(|x| x > 0)\n}\n",
+        )
+        .write(
+            "src/b.blood",
+            "fn alpha(xs: List<u64>) -> u64 {\n    xs.map(|x| x > 0)\n}\n",
+        );
+    let out = changed.run(&["--threshold", "1.0", "--min-lines", "3", "--min-nodes", "5"]);
+    assert_eq!(text_of(&out), NO_CANDIDATES);
+}
+
+// DR-21: fixes help-long-names-blood and help-short-names-blood. The help text names Blood
+// and lists the `.blood` extension.
+#[test]
+fn dr21_help_names_blood() {
+    let project = Project::new();
+    for flag in ["--help", "-h"] {
+        let out = project.run(&[flag]);
+        let text = text_of(&out);
+        assert!(text.contains("Blood (.blood)"), "{flag}: {text}");
+    }
+}
+
 // DR-20: a .cs file below a folder named obj is not compared, and a Python file there is.
 #[test]
 fn dr20_csharp_obj_files_are_left_out() {

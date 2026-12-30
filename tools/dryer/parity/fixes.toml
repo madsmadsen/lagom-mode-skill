@@ -188,3 +188,30 @@ upstream = "https://github.com/unclebob/dryer/pull/9"
 original_behavior = "The help text of the original lists the languages Clojure, Java, Go, TypeScript, Rust, and Python and does not name C# or the extension .cs."
 changed_behavior = "The help text of the port also names C# and lists .cs, because the port reads this file kind (DR-20)."
 test = "tests/cli.rs::dr20_help_names_csharp"
+
+[[fix]]
+id = "blood-forms"
+requirement = "DR-21"
+fixture = "blood"
+upstream = "none: Mads Madsen asked for Blood support."
+original_behavior = "The original at the pinned commit does not read Blood. On the fixture blood it prints No source files to analyze. and writes no snapshot."
+changed_behavior = "The port reads .blood files as language blood with the vendored tree-sitter-blood grammar (DR-21). On this fixture it prints DUPLICATE score=1.00 for src/a.blood:1-6 and src/b.blood:1-6."
+test = "tests/cli.rs::dr21_blood_pair_and_called_name, src/extract.rs::dr21_blood_functions_and_methods_with_a_body_are_forms, src/astnorm.rs::dr21_blood_norm_drops_locals_fields_and_literals, src/discover.rs::dr21_blood_extension_and_test_names"
+
+[[fix]]
+id = "help-long-names-blood"
+requirement = "DR-21"
+fixture = "help-long"
+upstream = "none: Mads Madsen asked for Blood support."
+original_behavior = "The help text of the original lists the languages Clojure, Java, Go, TypeScript, Rust, and Python and does not name Blood or the extension .blood."
+changed_behavior = "The help text of the port also names Blood and lists .blood, because the port reads this file kind (DR-21)."
+test = "tests/cli.rs::dr21_help_names_blood"
+
+[[fix]]
+id = "help-short-names-blood"
+requirement = "DR-21"
+fixture = "help-short"
+upstream = "none: Mads Madsen asked for Blood support."
+original_behavior = "The help text of the original lists the languages Clojure, Java, Go, TypeScript, Rust, and Python and does not name Blood or the extension .blood."
+changed_behavior = "The help text of the port also names Blood and lists .blood, because the port reads this file kind (DR-21)."
+test = "tests/cli.rs::dr21_help_names_blood"
