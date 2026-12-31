@@ -221,3 +221,7 @@
 
 - Added Blood to the language paragraphs of the three tool skills. Added a Blood coverage section to `crapper` and `mutator`. Reason: Mads Madsen asked for Blood support in lagom mode, and the three tools now read `.blood` files (DR-21, CR-51, MU-48).
 - Added a Blood section to `lagom-mode` and the Blood test file names. Reason: the `blood` skill asks for `blood check` and `blood lint` before the work is done, and the gates need `blood-cov`.
+
+## Correction: the blood-cov repository (2026-12-31)
+
+- The blood-cov repository of this project is https://github.com/madsmadsen/blood-cov, which supports Blood 0.0.28. Earlier entries and texts that name `jah2488/blood-cov`, or only Blood 0.0.21 and 0.0.22, are wrong. Reason: Mads Madsen reported the error. A run with the installed binary on Blood 0.0.28, without `BLOOD_TOOLCHAIN`, gave the same results on the fixture.

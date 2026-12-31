@@ -145,7 +145,7 @@ Only the next mutator run restores a folder that a killed mutator run left.
 
 ## Blood coverage and tests
 
-Blood coverage comes from `blood-cov`, a third party tool (https://github.com/jah2488/blood-cov). The tool does not install it. Before the first gate on a `.blood` file, make sure that `command -v blood-cov` prints a path. If it prints no path, ask the user to install `blood-cov`. Without it, every Blood function has 0% coverage.
+Blood coverage comes from `blood-cov`, a third party tool (https://github.com/madsmadsen/blood-cov). The tool does not install it. Before the first gate on a `.blood` file, make sure that `command -v blood-cov` prints a path. If it prints no path, ask the user to install `blood-cov`. Without it, every Blood function has 0% coverage.
 
 mutator runs `blood-cov --lcov <report> test` in each folder that holds a `package.blood` file above a selected file. The default test command is `blood test`, in the nearest such folder, else in the project root. mutator makes no matching test guess for Blood, so each mutant runs the full test command. A Blood worker holds real copies of the package files, because Blood refuses symbolic links. The copy leaves out `.blood`, `.blood-cov`, and `target`.
 

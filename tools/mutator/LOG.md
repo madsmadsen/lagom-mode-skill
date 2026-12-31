@@ -1619,3 +1619,7 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - README: `tools/mutator/README.md` lists Blood in the language list, adds the five Blood entries in the differences list, adds the Blood row of the matching-test table, adds the "Blood coverage" section with the `blood-cov` install commands, and says the port installs no Blood coverage tool.
 - Checks: `cargo test` in `tools/mutator` passed (1131 passed, 25 ignored, 47 suites). A mutator baseline run reported one failure of `mu_47_shared_memory_kill_of_mutant_guess_goes_to_full` under load. The final `cargo test` run passed.
 - Not run: the Python parity runner, and no recording of the original was made. A recording needs the original tool.
+
+## Correction: the blood-cov repository (2026-12-31)
+
+- The blood-cov repository of this project is https://github.com/madsmadsen/blood-cov, which supports Blood 0.0.28. Earlier entries and texts that name `jah2488/blood-cov`, or only Blood 0.0.21 and 0.0.22, are wrong. Reason: Mads Madsen reported the error. A run with the installed binary on Blood 0.0.28, without `BLOOD_TOOLCHAIN`, gave the same results on the fixture.

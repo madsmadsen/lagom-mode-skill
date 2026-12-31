@@ -904,3 +904,7 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Replay fixture: restored `parity/fixtures/rust/target/coverage/rust/lcov.info` with the bytes of commit `f1406c6`. The `rust-existing` replay tests failed at the start of this change because the file was absent in HEAD and ignored by Git.
 - Checks: `cargo test` had one failure, `ac_24_fixes_entries_approved`, as the new entries have no approval. `cargo test -- --skip ac_24_fixes_entries_approved` passed (820 tests).
 - CR-51 gates: `mutator` found survivors in the path namespace and type name code of `src/languages/blood.rs`, so both were simplified and tests were added for a type owner with arguments and for a path without `src`. `mutator` and `crapper` skipped `ac_24_fixes_entries_approved`, which fails until Mads Madsen approves the open `fixes.toml` entries.
+
+## Correction: the blood-cov repository (2026-12-31)
+
+- The blood-cov repository of this project is https://github.com/madsmadsen/blood-cov, which supports Blood 0.0.28. Earlier entries and texts that name `jah2488/blood-cov`, or only Blood 0.0.21 and 0.0.22, are wrong. Reason: Mads Madsen reported the error. A run with the installed binary on Blood 0.0.28, without `BLOOD_TOOLCHAIN`, gave the same results on the fixture.

@@ -59,10 +59,10 @@ Only the next crapper run restores a folder that a killed crapper run left.
 
 Blood follows CR-51. An entry is each `fn` with a body, except inside a `test` block. A trait method without a body is not an entry. A closure is not an entry. A function name joins its dotted parts, for example `Line.total`. A method lists its owner first, for example `Greeter.Plain.greet`. The namespace is the latest `namespace a.b` item before the function in file order, or the path relative to the project root without `src/` and `.blood` (CR-51). A `.blood` file is a test file when its name is `tests.blood`, or ends in `_tests.blood` or `_spec.blood`. A `.blood` file below a folder named `.blood` or `.blood-cov` is left out.
 
-Blood coverage needs the third party `blood-cov` tool on `PATH`. The port does not install it. Install it from https://github.com/jah2488/blood-cov:
+Blood coverage needs the third party `blood-cov` tool on `PATH`. The port does not install it. Install it from https://github.com/madsmadsen/blood-cov:
 
 ```sh
-git clone https://github.com/jah2488/blood-cov.git
+git clone https://github.com/madsmadsen/blood-cov.git
 cd blood-cov
 blood build --release -o ~/.local/bin/blood-cov
 ```

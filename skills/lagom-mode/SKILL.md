@@ -29,7 +29,7 @@ Three tools give the same verdict for the same files. You cannot argue with them
 When the feature changes a `.blood` file, do these things too:
 
 * Load the `blood` skill before step 3. It gives the language rules.
-* Before step 3, make sure that `command -v blood-cov` prints a path. `crapper` and `mutator` need it for coverage. If it prints no path, ask the user to install it from https://github.com/jah2488/blood-cov.
+* Before step 3, make sure that `command -v blood-cov` prints a path. `crapper` and `mutator` need it for coverage. If it prints no path, ask the user to install it from https://github.com/madsmadsen/blood-cov.
 * Run the tests with `blood test`.
 * In steps 6 and 11, "all tests pass" also means that `blood check` and `blood lint` exit 0.
 

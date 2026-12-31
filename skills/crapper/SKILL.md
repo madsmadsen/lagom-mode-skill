@@ -62,7 +62,7 @@ Only the next crapper run restores a folder that a killed crapper run left.
 
 ## Blood coverage
 
-Blood coverage comes from `blood-cov`, a third party tool (https://github.com/jah2488/blood-cov). The tool does not install it. Before the first gate on a `.blood` file, make sure that `command -v blood-cov` prints a path. If it prints no path, ask the user to install `blood-cov`. Without it, every Blood function has 0% coverage.
+Blood coverage comes from `blood-cov`, a third party tool (https://github.com/madsmadsen/blood-cov). The tool does not install it. Before the first gate on a `.blood` file, make sure that `command -v blood-cov` prints a path. If it prints no path, ask the user to install `blood-cov`. Without it, every Blood function has 0% coverage.
 
 crapper runs `blood-cov --lcov <report> test` in each folder that holds a `package.blood` file above a selected file. The report is `target/coverage/blood/lcov.info`, or `target/coverage/blood/<slug>/lcov.info` for a package below the root. A file with no `package.blood` above it gets no default coverage.
 

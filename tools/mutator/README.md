@@ -399,10 +399,10 @@ runs nothing. When `blood-cov` is not on `PATH`, the port warns
 the reports.
 
 Blood coverage needs the third party `blood-cov` tool on `PATH`. The port does not install it.
-Install it from https://github.com/jah2488/blood-cov:
+Install it from https://github.com/madsmadsen/blood-cov:
 
 ```sh
-git clone https://github.com/jah2488/blood-cov.git
+git clone https://github.com/madsmadsen/blood-cov.git
 cd blood-cov
 blood build --release -o ~/.local/bin/blood-cov
 ```
