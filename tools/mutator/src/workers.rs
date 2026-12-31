@@ -34,6 +34,8 @@ use crate::sites::apply_site;
 
 // Build output and the worker tree itself must not be shared. A link to `target` would point a
 // worker at the directory that contains the worker.
+const BLOOD_OUTPUTS: &[&str] = &[".blood", ".blood-cov"];
+
 const SKIP_LINK: &[&str] = &[
     ".git",
     ".hg",
@@ -89,6 +91,7 @@ const CONFIGS: &[&str] = &[
     "tsconfig.json",
     "Cargo.toml",
     "Cargo.lock",
+    "package.blood",
     "pyproject.toml",
     "pytest.ini",
     "setup.cfg",
@@ -241,6 +244,7 @@ fn link_to(link: &Path, target: &Path) -> io::Result<()> {
 fn in_skip_list(name: &OsStr, extra: &[&str]) -> bool {
     SKIP_LINK
         .iter()
+        .chain(BLOOD_OUTPUTS)
         .chain(extra)
         .any(|skipped| OsStr::new(skipped) == name)
 }
@@ -482,6 +486,9 @@ fn build_worker(
     cwd: &Path,
 ) -> io::Result<()> {
     fs::create_dir_all(worker)?;
+    if is_blood(relative) {
+        return build_blood_worker(worker, root, relative, original);
+    }
     copy_configs(worker, root, relative)?;
     if is_csharp(relative) {
         return build_csharp_worker(worker, root, relative, original, cwd);
@@ -489,9 +496,81 @@ fn build_worker(
     let first = relative.split('/').next().unwrap_or_default();
     link_children(worker, root, &[first])?;
     overlay(worker, root, relative, original)?;
-    copies
-        .iter()
-        .try_for_each(|copy| copy_importer(worker, root, copy))
+    for copy in copies {
+        copy_importer(worker, root, copy)?;
+    }
+    Ok(())
+}
+
+/// Whether `relative` names a Blood source file.
+fn is_blood(relative: &str) -> bool {
+    Path::new(relative).extension().and_then(OsStr::to_str) == Some("blood")
+}
+
+/// Builds a Blood worker with real copies of the package or workspace files, because `blood
+/// test` refuses any symbolic link in a package. The `.blood`, `.blood-cov`, and `target`
+/// folders stay out, as for every worker.
+fn build_blood_worker(
+    worker: &Path,
+    root: &Path,
+    relative: &str,
+    original: &[u8],
+) -> io::Result<()> {
+    let source_root = blood_project_root(root, relative);
+    let destination = blood_destination(worker, root, &source_root);
+    copy_real_tree(&source_root, &destination)?;
+    let source = worker.join(relative);
+    if let Some(parent) = source.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(source, original)
+}
+
+/// The shallowest directory from the project root to the source that holds `package.blood` or
+/// `workspace.blood`, or the project root when there is no marker.
+fn blood_project_root(root: &Path, relative: &str) -> PathBuf {
+    root.join(relative)
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(root))
+        .filter(|dir| is_blood_project(dir))
+        .last()
+        .map_or_else(|| root.to_path_buf(), Path::to_path_buf)
+}
+
+fn is_blood_project(dir: &Path) -> bool {
+    dir.join("package.blood").is_file() || dir.join("workspace.blood").is_file()
+}
+
+fn blood_destination(worker: &Path, root: &Path, source: &Path) -> PathBuf {
+    source
+        .strip_prefix(root)
+        .map_or_else(|_| worker.to_path_buf(), |relative| worker.join(relative))
+}
+
+/// Copies each directory as a real directory and each regular file as a real file, skipping
+/// the worker skip list (`target`, `.blood`, `.blood-cov`, `.git`, and the other build output).
+fn copy_real_tree(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        if !in_skip_list(&entry.file_name(), &[]) {
+            copy_real_entry(&entry, to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies one directory entry into `to`. A symlink or a special file is left out.
+fn copy_real_entry(entry: &fs::DirEntry, to: &Path) -> io::Result<()> {
+    let kind = entry.file_type()?;
+    let destination = to.join(entry.file_name());
+    if kind.is_dir() {
+        copy_real_tree(&entry.path(), &destination)?;
+    } else if kind.is_file() {
+        fs::copy(entry.path(), destination)?;
+    }
+    Ok(())
 }
 
 /// Whether `name` has this file extension, as in `has_extension(name, "csproj")`.
@@ -2357,6 +2436,142 @@ mod tests {
         assert!(overlaid.is_file() && !overlaid.is_symlink());
         assert_eq!(fs::read(overlaid).unwrap(), original);
         delete_tree(&base).unwrap();
+    }
+
+    // MU-48: a Blood worker copies package.blood and never copies or links the generated
+    // `.blood` and `.blood-cov` folders.
+    #[test]
+    fn mu_48_blood_worker_skips_blood_output_dirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "package.blood", "[package]\n");
+        put(root, "app.blood", "fn app() { 1 > 0 }\n");
+        put(root, ".blood/hidden.blood", "fn hidden() {}\n");
+        put(root, ".blood-cov/work/copy.blood", "fn copy() {}\n");
+        put(root, ".blood-cov/work/page.html", "<div>x</div>\n");
+        let original = fs::read(root.join("app.blood")).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "app.blood", &original, 1, root).unwrap()[0].clone();
+        assert!(fs::symlink_metadata(worker.join(".blood")).is_err());
+        assert!(fs::symlink_metadata(worker.join(".blood-cov")).is_err());
+        assert!(!worker.join(".blood-cov/work/page.html").exists());
+        let package = worker.join("package.blood");
+        assert!(package.is_file() && !package.is_symlink());
+        assert_eq!(fs::read_to_string(package).unwrap(), "[package]\n");
+        let source = worker.join("app.blood");
+        assert!(source.is_file() && !source.is_symlink());
+        assert_eq!(fs::read(source).unwrap(), original);
+        delete_tree(&base).unwrap();
+
+        let nested_root = tempfile::tempdir().unwrap();
+        let nested = nested_root.path();
+        put(nested, "svc/package.blood", "[package]\n");
+        put(nested, "svc/src/app.blood", "fn app() { 1 > 0 }\n");
+        let nested_original = fs::read(nested.join("svc/src/app.blood")).unwrap();
+        let nested_base = new_run_dir(&nested.join("target/mutation-workers")).unwrap();
+        let nested_worker = create_workers(
+            &nested_base,
+            nested,
+            "svc/src/app.blood",
+            &nested_original,
+            1,
+            &nested.join("svc"),
+        )
+        .unwrap()[0]
+            .clone();
+        let package = nested_worker.join("svc/package.blood");
+        assert!(package.is_file() && !package.is_symlink());
+        assert_eq!(fs::read_to_string(package).unwrap(), "[package]\n");
+        let source = nested_worker.join("svc/src/app.blood");
+        assert!(source.is_file() && !source.is_symlink());
+        assert_eq!(fs::read(source).unwrap(), nested_original);
+        delete_tree(&nested_base).unwrap();
+    }
+
+    // MU-48: every file and directory of a Blood package or workspace in a worker is a real
+    // copy, with no symbolic link among them, and `.blood`, `.blood-cov`, and `target` stay out.
+    // MU-48: the worker copies the shallowest directory that holds a Blood manifest.
+    #[test]
+    fn mu_48_blood_project_root_is_the_shallowest_manifest_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "svc/package.blood", "[package]\n");
+        put(root, "svc/lib/package.blood", "[package]\n");
+        assert_eq!(
+            blood_project_root(root, "svc/lib/src/app.blood"),
+            root.join("svc")
+        );
+        put(root, "workspace.blood", "[workspace]\n");
+        assert_eq!(blood_project_root(root, "svc/lib/src/app.blood"), root);
+        let bare = tempfile::tempdir().unwrap();
+        assert_eq!(
+            blood_project_root(bare.path(), "src/app.blood"),
+            bare.path()
+        );
+    }
+
+    #[test]
+    fn mu_48_blood_worker_has_no_symlinks_in_package_or_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "workspace.blood", "[workspace]\n");
+        put(root, "package.blood", "[package]\n");
+        put(root, "package.lock", "lock\n");
+        put(root, "notes.txt", "notes\n");
+        put(root, "src/app.blood", "fn app() { 1 > 0 }\n");
+        put(root, "src/app_tests.blood", "test \"app\" {}\n");
+        put(root, "src/deep/helper.blood", "fn helper() {}\n");
+        put(root, "syntax/package.blood", "[package]\n");
+        put(root, "syntax/codec.blood", "fn codec() {}\n");
+        put(root, "syntax/codec_tests.blood", "test \"codec\" {}\n");
+        put(root, ".blood/hidden.blood", "fn hidden() {}\n");
+        put(root, ".blood-cov/work/copy.blood", "fn copy() {}\n");
+        put(root, "target/old.blood", "fn old() {}\n");
+        let original = fs::read(root.join("src/app.blood")).unwrap();
+        let base = new_run_dir(&root.join("target/mutation-workers")).unwrap();
+        let worker =
+            create_workers(&base, root, "src/app.blood", &original, 1, root).unwrap()[0].clone();
+        assert_no_symlinks(&worker);
+        for relative in [
+            "workspace.blood",
+            "package.blood",
+            "package.lock",
+            "notes.txt",
+            "src/app.blood",
+            "src/app_tests.blood",
+            "src/deep/helper.blood",
+            "syntax/package.blood",
+            "syntax/codec.blood",
+            "syntax/codec_tests.blood",
+        ] {
+            let path = worker.join(relative);
+            assert!(path.is_file() && !path.is_symlink(), "{relative}");
+            assert_eq!(
+                fs::read(&path).unwrap(),
+                fs::read(root.join(relative)).unwrap(),
+                "{relative}"
+            );
+        }
+        for relative in [".blood", ".blood-cov", "target"] {
+            assert!(
+                fs::symlink_metadata(worker.join(relative)).is_err(),
+                "{relative} is in the worker"
+            );
+        }
+        delete_tree(&base).unwrap();
+    }
+
+    fn assert_no_symlinks(dir: &Path) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            let kind = fs::symlink_metadata(&path).unwrap().file_type();
+            assert!(!kind.is_symlink(), "symlink {}", path.display());
+            if kind.is_dir() {
+                assert_no_symlinks(&path);
+            }
+        }
     }
 
     // MU-17: a module reached by a relative import is copied, not linked, so Node loads the copy.

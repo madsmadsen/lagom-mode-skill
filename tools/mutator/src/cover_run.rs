@@ -28,7 +28,7 @@ const MAVEN: &[&str] = &[
 ];
 const CLOJURE_LCOV: &[&str] = &["clj", "-M:cov", "--lcov"];
 const CLOJURE_PLAIN: &[&str] = &["clj", "-M:cov"];
-const COVERAGE_DIRS: &[&str] = &["typescript", "rust", "go", "python", "csharp"];
+const COVERAGE_DIRS: &[&str] = &["typescript", "rust", "go", "python", "csharp", "blood"];
 const VITEST_CONFIGS: &[&str] = &[
     "vitest.config.ts",
     "vitest.config.mts",
@@ -47,7 +47,7 @@ const PYTHON_MARKERS: &[&str] = &[
     "tox.ini",
 ];
 const PYTEST_CONFIGS: &[&str] = &["pyproject.toml", "setup.cfg", "tox.ini"];
-const COVER_ORDER: [Language; 7] = [
+const COVER_ORDER: [Language; 8] = [
     Language::Clojure,
     Language::Java,
     Language::Go,
@@ -55,6 +55,7 @@ const COVER_ORDER: [Language; 7] = [
     Language::Python,
     Language::Rust,
     Language::CSharp,
+    Language::Blood,
 ];
 
 type ManifestSnapshot = Vec<(PathBuf, Option<Vec<u8>>)>;
@@ -413,6 +414,7 @@ fn cover_language(
         Language::Python => cover_python(root, files, limit),
         Language::Rust => cover_rust(root, files, limit),
         Language::CSharp => cover_csharp(root, files, limit),
+        Language::Blood => cover_blood(root, files, limit),
     }
 }
 
@@ -1033,8 +1035,13 @@ fn cover_python(root: &Path, files: &[PathBuf], limit: MemoryLimit) -> Result<()
 // Rust
 
 fn rust_modules(root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+    resolved_modules(root, files, "rs", "Cargo.toml")
+}
+
+/// The resolved directories of the `marker` files above the `extension` sources.
+fn resolved_modules(root: &Path, files: &[PathBuf], extension: &str, marker: &str) -> Vec<PathBuf> {
     let root = resolve(root);
-    modules_with(files, "rs", "Cargo.toml", &root)
+    modules_with(files, extension, marker, &root)
         .into_iter()
         .map(|module| resolve(&module))
         .collect()
@@ -1263,6 +1270,75 @@ fn cover_rust(root: &Path, files: &[PathBuf], limit: MemoryLimit) -> Result<(), 
         cover_rust_module(root, &module, tool, limit)?;
     }
     Ok(())
+}
+
+// Blood
+
+fn blood_modules(root: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+    resolved_modules(root, files, "blood", "package.blood")
+}
+
+fn blood_coverage_command(report: &Path) -> Command {
+    Command::Argv(vec![
+        "blood-cov".to_owned(),
+        "--lcov".to_owned(),
+        report.display().to_string(),
+        "test".to_owned(),
+    ])
+}
+
+fn blood_unavailable() -> &'static str {
+    "blood-cov is not installed. Blood coverage will score 0%."
+}
+
+/// Runs `blood-cov` for each `package.blood` module. The injected `exec`, `notify`, and
+/// `available` closures let a test check the run without the tool.
+fn cover_blood_with(
+    root: &Path,
+    files: &[PathBuf],
+    exec: &mut Exec<'_>,
+    notify: &mut dyn FnMut(&str),
+    available: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), CoverageStop> {
+    let root = resolve(root);
+    let modules = blood_modules(&root, files);
+    if modules.is_empty() {
+        notify("No package.blood; skipping Blood coverage.");
+        return Ok(());
+    }
+    if !available("blood-cov") {
+        notify(blood_unavailable());
+        return Ok(());
+    }
+    for module in &modules {
+        cover_blood_module(&root, module, exec, notify)?;
+    }
+    Ok(())
+}
+
+fn cover_blood_module(
+    root: &Path,
+    module: &Path,
+    exec: &mut Exec<'_>,
+    notify: &mut dyn FnMut(&str),
+) -> Result<(), CoverageStop> {
+    let report = coverage_report(root, module, Language::Blood);
+    reset_report(&report);
+    let code = exec(&blood_coverage_command(&report), module)?;
+    if let Some(message) = failure_text(Some(&scored_exit("Blood", module)), code) {
+        notify(&message);
+    }
+    Ok(())
+}
+
+fn cover_blood(root: &Path, files: &[PathBuf], limit: MemoryLimit) -> Result<(), CoverageStop> {
+    cover_blood_with(
+        root,
+        files,
+        &mut |command, cwd| run_shell(command, cwd, limit),
+        &mut warn,
+        &mut |name| which(name).is_some(),
+    )
 }
 
 // C#
@@ -3645,6 +3721,112 @@ mod tests {
         let dir = tempdir().expect("tempdir");
         assert!(holds(&Check::LastRunOk, dir.path(), 0, roomy()).unwrap());
         assert!(!holds(&Check::LastRunOk, dir.path(), 1, roomy()).unwrap());
+    }
+
+    // MU-48: blood-cov runs once per package.blood module with the LCOV report path, and a
+    // failing run warns with the Blood failure text.
+    #[test]
+    fn mu_48_blood_coverage_runs_blood_cov_per_package() {
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        write(&root, "package.blood", "");
+        write(&root, "svc/package.blood", "");
+        let files = vec![
+            write(&root, "src/app.blood", "fn app() {}\n"),
+            write(&root, "svc/src/line.blood", "fn line() {}\n"),
+        ];
+        let stale = write(&root, "target/coverage/blood/lcov.info", "stale");
+        let mut calls: Vec<(Command, PathBuf)> = Vec::new();
+        let mut codes = [0, 3].into_iter();
+        let mut warnings = Vec::new();
+        let mut exec = |command: &Command, cwd: &Path| -> Result<i32, CoverageStop> {
+            calls.push((command.clone(), cwd.to_path_buf()));
+            Ok(codes.next().unwrap_or(0))
+        };
+        cover_blood_with(
+            &root,
+            &files,
+            &mut exec,
+            &mut |message| warnings.push(message.to_string()),
+            &mut |name| {
+                assert_eq!(name, "blood-cov");
+                true
+            },
+        )
+        .unwrap();
+        let root_report = coverage_report(&root, &root, Language::Blood);
+        let svc = root.join("svc");
+        let svc_report = coverage_report(&root, &svc, Language::Blood);
+        assert_eq!(
+            calls,
+            [
+                (blood_coverage_command(&root_report), root.clone()),
+                (blood_coverage_command(&svc_report), svc.clone()),
+            ]
+        );
+        assert!(!stale.exists());
+        assert_eq!(
+            warnings,
+            [format!(
+                "Blood coverage exited 3 in {}. Blood coverage will score 0%.",
+                svc.display()
+            )]
+        );
+        let report = PathBuf::from("/tmp/my module/target/coverage/blood/lcov.info");
+        assert_eq!(
+            blood_coverage_command(&report),
+            Command::Argv(vec![
+                "blood-cov".to_owned(),
+                "--lcov".to_owned(),
+                "/tmp/my module/target/coverage/blood/lcov.info".to_owned(),
+                "test".to_owned(),
+            ])
+        );
+    }
+
+    // MU-48: a project without package.blood warns and runs nothing; a missing blood-cov tool
+    // warns that Blood coverage scores 0% and runs nothing.
+    #[test]
+    fn mu_48_blood_coverage_skips_without_package_or_tool() {
+        let empty = tempdir().unwrap();
+        cover_language(Language::Blood, empty.path(), &[], roomy()).unwrap();
+        assert!(!empty.path().join("target").exists());
+        let tmp = tempdir().unwrap();
+        let root = resolve(tmp.path());
+        let app = write(&root, "src/app.blood", "fn app() {}\n");
+        let files = std::slice::from_ref(&app);
+        let calls = std::cell::Cell::new(0);
+        let mut warnings = Vec::new();
+        let mut exec = |_: &Command, _: &Path| -> Result<i32, CoverageStop> {
+            calls.set(calls.get() + 1);
+            Ok(0)
+        };
+        cover_blood_with(
+            &root,
+            files,
+            &mut exec,
+            &mut |message| warnings.push(message.to_string()),
+            &mut |_| panic!("no tool lookup without package.blood"),
+        )
+        .unwrap();
+        assert_eq!(calls.get(), 0);
+        assert_eq!(warnings, ["No package.blood; skipping Blood coverage."]);
+        write(&root, "package.blood", "");
+        warnings.clear();
+        cover_blood_with(
+            &root,
+            files,
+            &mut exec,
+            &mut |message| warnings.push(message.to_string()),
+            &mut |name| {
+                assert_eq!(name, "blood-cov");
+                false
+            },
+        )
+        .unwrap();
+        assert_eq!(calls.get(), 0);
+        assert_eq!(warnings, [blood_unavailable()]);
+        assert!(!root.join("target").exists());
     }
 
     // C# coverage (MU-45)

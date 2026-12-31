@@ -1,0 +1,9 @@
+namespace demo.app
+
+pub fn choose(x: u64) -> u64 {
+    if x > 0 { 1 } else { 0 }
+}
+
+fn gate(ready: bool, ok: bool) -> bool {
+    ready && !ok
+}

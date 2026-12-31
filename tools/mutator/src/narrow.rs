@@ -96,6 +96,7 @@ pub fn narrow(
         Language::Java => java::narrow(root, cwd, source, command),
         Language::CSharp => csharp::narrow(root, cwd, source, command),
         Language::Clojure => clojure::narrow(root, cwd, source, command),
+        Language::Blood => Narrowed::NoMatch,
     }
 }
 
@@ -4222,6 +4223,26 @@ mod mu_47_shared_tests {
                 &sample.source,
                 Language::Python,
                 &argv(&["cargo", "test"]),
+            ),
+            Narrowed::NoMatch
+        );
+    }
+
+    // MU-48: Blood has no matching-test guess, even with a matching test file.
+    #[test]
+    fn mu_48_blood_has_no_matching_test_guess() {
+        let root = tempdir().expect("tempdir");
+        write(root.path(), "package.blood", "");
+        write(root.path(), "src/foo.blood", "fn foo() {}\n");
+        write(root.path(), "src/foo_tests.blood", "test \"t\" {}\n");
+        let source = root.path().join("src/foo.blood");
+        assert_eq!(
+            narrow(
+                root.path(),
+                root.path(),
+                &source,
+                Language::Blood,
+                &argv(&["blood", "test"]),
             ),
             Narrowed::NoMatch
         );

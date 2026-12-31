@@ -24,8 +24,8 @@ name = "flag-help-short"
 fixture = "fixtures/python"
 args = ["-h"]
 expect_exit = 0
-fix = ["worker-cap-half-the-cores", "max-memory-limit", "memory-cap", "coverage-command-exit-code", "coverage-only", "coverage-report", "sole-worker-baseline", "fast-test-command", "help-short-names-csharp", "matching-test-first"]
-# Fix worker-cap-half-the-cores (parity/fixes.toml): worker_count and cap_for in src/workers.rs cap workers at half the cores, as tests/worker_cap.rs checks, so the help text differs from the original on purpose. Fix max-memory-limit adds the --max-memory-mb lines. Fix memory-cap changes the --max-memory-mb lines, the sentence about the root baseline, and the worker paragraph. Fix coverage-command-exit-code adds the exit code 4 line. Fix coverage-only adds the --coverage-only lines. Fix coverage-report adds the --coverage-report lines. Fix sole-worker-baseline changes the baseline text of --max-memory-mb and the worker paragraph. Fix fast-test-command adds the --fast-test-command lines. Fix help-short-names-csharp adds the C# language lines and the C# coverage row.
+fix = ["worker-cap-half-the-cores", "max-memory-limit", "memory-cap", "coverage-command-exit-code", "coverage-only", "coverage-report", "sole-worker-baseline", "fast-test-command", "help-short-names-csharp", "help-short-names-blood", "matching-test-first"]
+# Fix worker-cap-half-the-cores (parity/fixes.toml): worker_count and cap_for in src/workers.rs cap workers at half the cores, as tests/worker_cap.rs checks, so the help text differs from the original on purpose. Fix max-memory-limit adds the --max-memory-mb lines. Fix memory-cap changes the --max-memory-mb lines, the sentence about the root baseline, and the worker paragraph. Fix coverage-command-exit-code adds the exit code 4 line. Fix coverage-only adds the --coverage-only lines. Fix coverage-report adds the --coverage-report lines. Fix sole-worker-baseline changes the baseline text of --max-memory-mb and the worker paragraph. Fix fast-test-command adds the --fast-test-command lines. Fix help-short-names-csharp adds the C# language lines and the C# coverage row. Fix help-short-names-blood adds the Blood language lines, the Blood rule paragraph, and the Blood coverage row.
 covers = ["-h", "exit 0"]
 
 [[run]]
@@ -33,8 +33,8 @@ name = "flag-help-long"
 fixture = "fixtures/python"
 args = ["--help"]
 expect_exit = 0
-fix = ["worker-cap-half-the-cores", "max-memory-limit", "memory-cap", "coverage-command-exit-code", "coverage-only", "coverage-report", "sole-worker-baseline", "fast-test-command", "help-long-names-csharp", "matching-test-first"]
-# Fix worker-cap-half-the-cores (parity/fixes.toml): worker_count and cap_for in src/workers.rs cap workers at half the cores, as tests/worker_cap.rs checks, so the help text differs from the original on purpose. Fix max-memory-limit adds the --max-memory-mb lines. Fix memory-cap changes the --max-memory-mb lines, the sentence about the root baseline, and the worker paragraph. Fix coverage-command-exit-code adds the exit code 4 line. Fix coverage-only adds the --coverage-only lines. Fix coverage-report adds the --coverage-report lines. Fix sole-worker-baseline changes the baseline text of --max-memory-mb and the worker paragraph. Fix fast-test-command adds the --fast-test-command lines. Fix help-long-names-csharp adds the C# language lines and the C# coverage row.
+fix = ["worker-cap-half-the-cores", "max-memory-limit", "memory-cap", "coverage-command-exit-code", "coverage-only", "coverage-report", "sole-worker-baseline", "fast-test-command", "help-long-names-csharp", "help-long-names-blood", "matching-test-first"]
+# Fix worker-cap-half-the-cores (parity/fixes.toml): worker_count and cap_for in src/workers.rs cap workers at half the cores, as tests/worker_cap.rs checks, so the help text differs from the original on purpose. Fix max-memory-limit adds the --max-memory-mb lines. Fix memory-cap changes the --max-memory-mb lines, the sentence about the root baseline, and the worker paragraph. Fix coverage-command-exit-code adds the exit code 4 line. Fix coverage-only adds the --coverage-only lines. Fix coverage-report adds the --coverage-report lines. Fix sole-worker-baseline changes the baseline text of --max-memory-mb and the worker paragraph. Fix fast-test-command adds the --fast-test-command lines. Fix help-long-names-csharp adds the C# language lines and the C# coverage row. Fix help-long-names-blood adds the Blood language lines, the Blood rule paragraph, and the Blood coverage row.
 covers = ["--help", "exit 0"]
 
 [[run]]
@@ -402,3 +402,27 @@ args = ["--no-coverage", "--test-command", "sh check.sh"]
 expect_exit = 0
 covers = ["MU-42", "exit 0"]
 fix = "csharp-mutation-rules"
+
+# MU-48: Blood files, test names, output folders, entries, and the Blood language label.
+# The fixture keeps its source as a *.blood.txt file, so the quality gates do not read it as
+# source of the port. The setup renames it. The original finds no source file and writes no
+# .metrics folder, so the setup excludes .metrics in the local git config of each tree.
+[[run]]
+name = "fix-blood-language"
+fixture = "fixtures/blood"
+setup = ["mv src/demo/app.blood.txt src/demo/app.blood", "echo .metrics/ >> .git/info/exclude"]
+args = ["--scan", "--no-coverage"]
+expect_exit = 0
+covers = ["MU-48", "--scan", "exit 0"]
+fix = "blood-language"
+
+# MU-48: the Rust mutation row on Blood. The fixture keeps its source as a *.blood.txt file,
+# and the test command is a shell script, so no Blood tool is needed.
+[[run]]
+name = "fix-blood-mutation-rules"
+fixture = "fixtures/blood"
+setup = ["mv src/demo/app.blood.txt src/demo/app.blood", "echo .metrics/ >> .git/info/exclude"]
+args = ["--no-coverage", "--test-command", "sh check.sh"]
+expect_exit = 0
+covers = ["MU-48", "exit 0"]
+fix = "blood-mutation-rules"

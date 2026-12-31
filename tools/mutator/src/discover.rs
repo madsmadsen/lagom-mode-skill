@@ -50,6 +50,7 @@ const EXTENSIONS: &[(&str, Language)] = &[
     ("rs", Language::Rust),
     ("py", Language::Python),
     ("cs", Language::CSharp),
+    ("blood", Language::Blood),
 ];
 
 const TEST_SUFFIXES: &[&str] = &[
@@ -97,6 +98,28 @@ pub fn is_test_file(path: &Path) -> bool {
             .iter()
             .any(|part| part.to_str().is_some_and(|text| TEST_DIRS.contains(&text)))
         || is_csharp_test_file(path)
+        || is_blood_test_file(path)
+}
+
+/// A `.blood` file is a test file when its name is `tests.blood`, or ends in `_tests.blood`
+/// or `_spec.blood`. No other file kind reads this rule.
+fn is_blood_test_file(path: &Path) -> bool {
+    if language_of(path) != Some(Language::Blood) {
+        return false;
+    }
+    let name = name_of(path);
+    name == "tests.blood" || name.ends_with("_tests.blood") || name.ends_with("_spec.blood")
+}
+
+/// A `.blood` file below a folder named `.blood` or `.blood-cov` is generated output.
+/// No other language reads these folder names.
+pub fn is_blood_output_path(path: &Path) -> bool {
+    language_of(path) == Some(Language::Blood)
+        && path.components().any(|part| {
+            part.as_os_str()
+                .to_str()
+                .is_some_and(|name| name == ".blood" || name == ".blood-cov")
+        })
 }
 
 fn is_csharp_test_file(path: &Path) -> bool {
@@ -169,7 +192,11 @@ fn is_skipped_dir(name: &OsStr) -> bool {
 
 fn walk(root: &Path) -> Vec<PathBuf> {
     if root.is_file() {
-        return vec![root.to_path_buf()];
+        return if is_blood_output_path(root) {
+            Vec::new()
+        } else {
+            vec![root.to_path_buf()]
+        };
     }
     let mut found = Vec::new();
     let mut pending = vec![(root.to_path_buf(), false)];
@@ -216,6 +243,9 @@ fn keep_source(path: PathBuf, found: &mut Vec<PathBuf>, below_obj: bool) {
     if language_of(&path) == Some(Language::CSharp) && below_obj {
         return;
     }
+    if is_blood_output_path(&path) {
+        return;
+    }
     if language_of(&path).is_some() && !is_test_file(&path) {
         found.push(path);
     }
@@ -233,6 +263,48 @@ mod tests {
 
     fn canonical(root: &Path, relative: &str) -> PathBuf {
         fs::canonicalize(root.join(relative)).unwrap()
+    }
+
+    // MU-48: Blood is detected by `.blood`, its test names are skipped, and generated Blood
+    // output folders hide only Blood files.
+    #[test]
+    fn mu_48_blood_extension_test_names_and_output_dirs() {
+        assert_eq!(
+            language_of(Path::new("src/line.blood")),
+            Some(Language::Blood)
+        );
+        for name in ["tests.blood", "src/line_tests.blood", "src/line_spec.blood"] {
+            assert!(is_test_file(Path::new(name)), "{name}");
+        }
+        for name in ["src/line.blood", "src/xtests.blood", "src/line_test.blood"] {
+            assert!(!is_test_file(Path::new(name)), "{name}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in [
+            "src/a.blood",
+            "tests.blood",
+            "src/b_tests.blood",
+            "src/c_spec.blood",
+            ".blood/hidden.blood",
+            ".blood/helper.py",
+            ".blood-cov/work/copy.blood",
+            ".blood-cov/work/helper.py",
+            "x.blood",
+        ] {
+            write_file(root, name);
+        }
+        let found = iter_source_files(&[root.to_path_buf()]);
+        assert_eq!(
+            found,
+            vec![
+                canonical(root, ".blood-cov/work/helper.py"),
+                canonical(root, ".blood/helper.py"),
+                canonical(root, "src/a.blood"),
+                canonical(root, "x.blood"),
+            ]
+        );
+        assert!(iter_source_files(&[canonical(root, ".blood-cov/work/copy.blood")]).is_empty());
     }
 
     #[test]

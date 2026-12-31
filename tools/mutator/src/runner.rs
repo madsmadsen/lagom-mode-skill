@@ -668,6 +668,10 @@ fn plan(language: Language, root: &Path, source: &Path) -> (Command, PathBuf) {
                 .unwrap_or_else(|| root.to_path_buf());
             (argv(["dotnet", "test"]), directory)
         }
+        Language::Blood => {
+            let directory = nearest_marker(source, root, &["package.blood"]);
+            (argv(["blood", "test"]), directory)
+        }
     }
 }
 
@@ -1889,6 +1893,25 @@ mod tests {
         write_file(&source, "\n");
         let (command, directory) = test_plan(&root, &source, Language::Rust, None);
         assert_eq!(command, argv(["cargo", "test"]));
+        assert_eq!(directory, root.canonicalize().expect("canonical root"));
+    }
+
+    // MU-48: blood runs `blood test` in the nearest folder with package.blood.
+    #[test]
+    fn mu_48_blood_test_plan_uses_the_nearest_package() {
+        let tmp = tempdir().expect("tempdir");
+        let root = tmp.path().join("proj");
+        let module = root.join("svc");
+        write_file(&module.join("package.blood"), "");
+        let source = module.join("src/app.blood");
+        write_file(&source, "fn app() {}\n");
+        let (command, directory) = test_plan(&root, &source, Language::Blood, None);
+        assert_eq!(command, argv(["blood", "test"]));
+        assert_eq!(directory, module.canonicalize().expect("canonical module"));
+        let bare = root.join("src/app.blood");
+        write_file(&bare, "fn app() {}\n");
+        let (command, directory) = test_plan(&root, &bare, Language::Blood, None);
+        assert_eq!(command, argv(["blood", "test"]));
         assert_eq!(directory, root.canonicalize().expect("canonical root"));
     }
 

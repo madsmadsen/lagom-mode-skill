@@ -763,6 +763,37 @@ mod tests {
         Some(numbers.iter().copied().collect())
     }
 
+    // MU-48: Blood reads LCOV with absolute SF paths, DA and BRDA records, and its report path
+    // is listed for `--coverage-only`.
+    #[test]
+    fn mu_48_blood_lcov_report_and_paths_are_read() {
+        let dir = TempDir::new().expect("temp dir");
+        let source_text = "fn add(a: u64, b: u64) -> u64 {\n    a + b\n}\n";
+        write(dir.path(), "src/demo/app.blood", source_text);
+        let source = dir.path().join("src/demo/app.blood");
+        let report = format!(
+            "SF:{}\nDA:2,1\nDA:3,0\nBRDA:2,0,0,1\nBRDA:2,0,1,0\nend_of_record\n",
+            absolute(&source)
+        );
+        write(dir.path(), "target/coverage/blood/lcov.info", &report);
+        assert_eq!(
+            covered_lines(dir.path(), &source, Language::Blood),
+            lines(&[2])
+        );
+        let named = dir.path().join("named/lcov.info");
+        fs::create_dir_all(named.parent().unwrap()).expect("dir");
+        fs::write(&named, &report).expect("write named report");
+        assert_eq!(
+            covered_lines_named(&[named], &source, Language::Blood),
+            lines(&[2])
+        );
+        let paths = report_paths(dir.path(), &BTreeSet::from([Language::Blood]));
+        assert_eq!(
+            paths,
+            vec![dir.path().join("target/coverage/blood/lcov.info")]
+        );
+    }
+
     #[test]
     fn mu_10_lcov_exact_absolute_match() {
         // MU-10: an LCOV SF with the absolute source path matches that source.

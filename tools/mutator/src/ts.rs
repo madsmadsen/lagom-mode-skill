@@ -6,6 +6,10 @@ use crate::fs_util::resolve;
 use std::path::Path;
 use tree_sitter::{Node, Parser, Tree};
 
+unsafe extern "C" {
+    fn tree_sitter_blood() -> *const tree_sitter::ffi::TSLanguage;
+}
+
 /// Parses `source` with the named grammar; None for an unknown grammar or a failed parse.
 pub fn parse(source: &str, grammar: &str) -> Option<Tree> {
     let mut parser = Parser::new();
@@ -73,14 +77,28 @@ fn grammar_language(grammar: &str) -> Option<tree_sitter::Language> {
     Some(match grammar {
         "java" => tree_sitter_java::LANGUAGE.into(),
         "go" => tree_sitter_go::LANGUAGE.into(),
-        "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
-        "javascript" => tree_sitter_javascript::LANGUAGE.into(),
         "rust" => tree_sitter_rust::LANGUAGE.into(),
         "python" => tree_sitter_python::LANGUAGE.into(),
         "csharp" => tree_sitter_c_sharp::LANGUAGE.into(),
-        _ => return None,
+        "blood" => blood_language(),
+        _ => return script_language(grammar),
     })
+}
+
+/// The grammars of the TypeScript and JavaScript files.
+fn script_language(grammar: &str) -> Option<tree_sitter::Language> {
+    match grammar {
+        "typescript" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
+        "tsx" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
+        "javascript" => Some(tree_sitter_javascript::LANGUAGE.into()),
+        _ => None,
+    }
+}
+
+/// The vendored Blood grammar, compiled by `build.rs`.
+fn blood_language() -> tree_sitter::Language {
+    // SAFETY: the generated parser returns a pointer to a static language table.
+    unsafe { tree_sitter::Language::from_raw(tree_sitter_blood()) }
 }
 
 #[cfg(test)]
@@ -112,6 +130,14 @@ mod tests {
                 reference_preorder(child, out);
             }
         }
+    }
+
+    #[test]
+    // MU-48: the vendored Blood grammar parses a Blood source without errors.
+    fn mu_48_blood_grammar_parses() {
+        let tree = parse("pub fn choose(x: u64) -> u64 { x > 0 }\n", "blood")
+            .expect("blood is a known grammar");
+        assert!(!tree.root_node().has_error());
     }
 
     #[test]

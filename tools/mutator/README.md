@@ -1,6 +1,6 @@
 # mutator
 
-Mutation testing for Clojure, Java, Go, TypeScript (and JavaScript), Rust, Python, and C#. This is a Rust
+Mutation testing for Clojure, Java, Go, TypeScript (and JavaScript), Rust, Python, C#, and Blood. This is a Rust
 port of [mutator](https://github.com/unclebob/mutator) by Robert C. Martin. It needs no Python and no
 `crapper` checkout. It writes the same `.metrics/mutate/<namespace>.edn` snapshots that
 [uml-viewer](https://github.com/unclebob/uml-viewer) reads.
@@ -267,6 +267,41 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
     that the port cannot read is dropped, and the full command decides. The section "Matching
     test first" gives the rules, the outcome cases, and the rules of each language. The original
     runs the full test command for every mutant.
+26. `blood-language` (MU-48). The port reads `.blood` files with the vendored grammar
+    `anomalyco/tree-sitter-blood` at commit `53868306130cb4039580b2d12bf9d57684f93ab8`, recorded
+    in `vendor/tree-sitter-blood/UPSTREAM`. A `.blood` file is a test file when its name is
+    `tests.blood`, or ends in `_tests.blood` or `_spec.blood`. A `.blood` file below a folder named
+    `.blood` or `.blood-cov` is left out, and no other language reads those two folder rules. An
+    entry is each `fn` with a body, at any depth, except inside a `test` block. A trait method
+    without a body is not an entry, and a closure is not an entry. A name joins its dotted parts,
+    for example `Line.total`, and lists the enclosing functions, layers, impl types, and traits
+    first, for example `Greeter.Plain.greet` and `T.d`. The namespace is the latest `namespace a.b`
+    item before the function, or the file path relative to the project root without the part through
+    `src/` and without `.blood`. An entry is private unless its declaration is `pub`, and the rule
+    reads the declaration header. Blood has no matching-test guess. The help text names Blood in
+    its language list, its Blood rule paragraph, and its coverage table. The original reads no
+    Blood file.
+27. `blood-mutation-rules` (MU-48). A Blood file gets the rules of the Rust row: `true/false`,
+    `==/!=`, `</<=`, `>/>=`, `+/-`, `*/`, `&&/||`, `delete !`, `delete unary -`, and `0/1`.
+    `??`, `mut`, and `move` are not mutated. A `test` block gives no entry and no site. A contract
+    clause, an attribute, and a type position give no site. The original reads no Blood file.
+28. `blood-default-test-command` (MU-48). A Blood file without `--test-command` runs `blood test`
+    as an argument vector, with no filter, in the nearest folder above the source file that holds
+    a `package.blood` file, else in the project root. Blood has no matching-test guess, even when
+    a matching `_tests.blood` file exists. The original reads no Blood file.
+29. `blood-worker-files` (MU-48). A Blood worker holds real copies of the files and folders of its
+    Blood package or workspace, because `blood test` refuses symbolic links. The source folder is
+    the shallowest folder from the project root to the mutated file that holds a `package.blood`
+    or `workspace.blood` file, else the project root. The worker copies each file and folder as
+    real files and folders, and leaves out the worker skip list, including `target`, `.blood`,
+    and `.blood-cov`. It copies no symbolic link and no special file. Its run folder is below
+    `target/mutation-workers`. The original reads no Blood file.
+30. `blood-coverage` (MU-48). A Blood file gets coverage from the third party `blood-cov` tool on
+    `PATH`, run as `blood-cov --lcov <report> test` in each nearest folder that holds a
+    `package.blood` file. A folder below the project root writes its report to
+    `target/coverage/blood/<slug>/lcov.info`, and the root folder writes
+    `target/coverage/blood/lcov.info`. The port reads the report as `lcov.info`, and
+    `--coverage-report` and `--coverage-only` work with it. The original reads no Blood file.
 
 ## Matching test first
 
@@ -328,6 +363,7 @@ file gets no guess.
 |Go|`foo_test.go` in the same folder|the full command with `-run '^(TestA\|TestB)$'` and `-count=1`; a `./...` target becomes the package of the file|the file has no top level `func TestX(t *testing.T)`, the command or `GOFLAGS` has `-run` or `-skip`, or the command is `./...` and a folder of the package starts with `_` or `.` or the module has an `ignore` directive|
 |Java|`FooTest.java` in the same package below `src/test/java`|the full command with `-Dtest=com/example/FooTest -Dsurefire.failIfNoSpecifiedTests=false`|the class is `FooTests`, the command, environment, or Maven configuration has `-Dtest`, another module holds the same class, or a test case that the guess runs is not in the full run, or the guessed run has no test case that was not skipped|
 |C#|`FooTests.cs` or `FooTest.cs` in a test project of the solution|the full command with `--filter "FullyQualifiedName~Ns.FooTests."`|the class has no namespace, a name is not made of identifier characters, a declaration holds `Explicit` or `ExplicitAttribute`, also with Unicode escapes in the name, the class has a base class or interface, the same name is in another test project, a longer name ends in the same text, the project has a `.runsettings` file or a filter property, or the command has `--filter` or `--settings`|
+|Blood|none|none|every file, because Blood has no matching-test guess|
 |Clojure|Speclj: `foo_spec.clj` below `spec/` in the folder of the test command, in the same namespace path; Cognitect: `foo_test.clj` below `test/` in the folder of the test command, in the same namespace path|Speclj: `clj -M:spec <path>`, with the `--tag ~no-mutate` of the full command when it has one; Cognitect: `clj -M:test -n a.foo-test`|the command is not one of the two `clj` runners (so `bb test` and `bb spec` get no guess), the `:main-opts` of the alias is not `-m speclj.main` (with or without `-c` and `-C`) or not `-m cognitect.test-runner`, or a `.clj` or `.cljc` file below `spec/`, also through a link, holds a focus marker (`focus-it`, `focus-describe`, or `focus-context`)|
 
 The full command of each language accepts only these forms and flags. Any other flag, target, or
@@ -345,6 +381,35 @@ filter gives no guess:
 
 mutator sees a Speclj test from an `N examples` line with N above 0, and a Cognitect test from a
 `Ran N tests` line with N above 0.
+
+## Blood coverage
+
+MU-48: a Blood run runs the third party `blood-cov` tool from `PATH` once for each nearest folder
+above a selected `.blood` file that holds a `package.blood` file, up to the project root. It runs
+`blood-cov --lcov <report> test` in that folder. A folder below the project root writes its report
+to `target/coverage/blood/<slug>/lcov.info`, and the root folder writes
+`target/coverage/blood/lcov.info`. The slug is the relative folder path with each `/` replaced by
+`__`. The port deletes a stale report first, and reads the report as `lcov.info`.
+`--coverage-report` and `--coverage-only` work with the report.
+
+A project with no `package.blood` gets the warning `No package.blood; skipping Blood coverage.` and
+runs nothing. When `blood-cov` is not on `PATH`, the port warns
+`blood-cov is not installed. Blood coverage will score 0%.` and runs nothing. A non-zero exit warns
+`Blood coverage exited <code> in <module>. Blood coverage will score 0%.` and the port still reads
+the reports.
+
+Blood coverage needs the third party `blood-cov` tool on `PATH`. The port does not install it.
+Install it from https://github.com/jah2488/blood-cov:
+
+```sh
+git clone https://github.com/jah2488/blood-cov.git
+cd blood-cov
+blood build --release -o ~/.local/bin/blood-cov
+```
+
+Blood workers hold real copies of the package or workspace files, because `blood test` refuses
+symbolic links. A Blood file without `--test-command` runs `blood test` in the nearest folder above
+it that holds a `package.blood` file, else in the project root. Blood has no matching-test guess.
 
 ## C# coverage
 
@@ -425,7 +490,8 @@ tree:
 | C# | `dotnet restore <solution>` | The NuGet cache and the restore outputs of the solution, with the collector edit in place. The port restores the edited files before the test run. |
 
 The port installs nothing else. In particular it installs no Python package into the project
-requirements, and it changes no `Cargo.toml`.
+requirements, and it changes no `Cargo.toml`. It installs no Blood coverage tool. `blood-cov` is
+third party software, and the user installs it on `PATH` as the "Blood coverage" section says.
 
 ## Restore from the backup
 

@@ -11,8 +11,8 @@ use crate::bind::splitlines;
 use crate::cover_run;
 use crate::coverage::{ReportType, covered_lines, covered_lines_named, report_paths};
 use crate::discover::{
-    SKIP_DIRS, TEST_DIRS, below_obj, is_test_file, iter_source_files, language_of,
-    skipped_directory_text,
+    SKIP_DIRS, TEST_DIRS, below_obj, is_blood_output_path, is_test_file, iter_source_files,
+    language_of, skipped_directory_text,
 };
 use crate::engine::{Baselines, MutateOptions, mutate_file, restore_backups, scan_file};
 use crate::fs_util::resolve;
@@ -28,7 +28,7 @@ const UNREADABLE_CODE: i32 = 2;
 const HELP_TEMPLATE: &str = r#"Usage: mutator [options] [path-or-filter ...]
 
 Discover mutation sites in Clojure, Java, Go, TypeScript, JavaScript, Rust,
-Python, and C#, run the project's tests against each one, and write
+Python, C#, and Blood, run the project's tests against each one, and write
 `.metrics/mutate` for uml-viewer. Namespaces and function names are the ones
 crapper writes into `.metrics/crap.edn`.
 
@@ -107,6 +107,10 @@ Arguments:
 
 With no paths, source files under the project root are mutated. Directories
 named {skipped} are skipped.
+Blood (.blood) files run `blood test` in the nearest folder with
+`package.blood`. A `.blood` file is a test file when its name is `tests.blood`,
+or ends in `_tests.blood` or `_spec.blood`. A `.blood` file below a folder
+named `.blood` or `.blood-cov` is skipped.
 
 The default, once a snapshot exists, reruns survivors and sites in functions
 whose text changed. Killed mutants in unchanged functions are kept.
@@ -135,6 +139,7 @@ Coverage, when it is produced, uses the same commands as crapper:
   Rust         cargo llvm-cov or cargo tarpaulin
   Python       coverage.py LCOV
   C#           dotnet test with the coverlet collector
+  Blood        blood-cov --lcov <report> test, per package.blood
 
 A site on a line the report does not mark as hit is uncovered and is not run.
 "#;
@@ -589,7 +594,7 @@ fn in_skipped_dir(path: &Path, root: &Path, skip: &HashSet<&str>) -> bool {
 }
 
 fn is_source(path: &Path) -> bool {
-    language_of(path).is_some() && !is_test_file(path)
+    language_of(path).is_some() && !is_test_file(path) && !is_blood_output_path(path)
 }
 
 /// A changed C# file below a folder named `obj` is left out, as the walk leaves it out (D14).
@@ -631,6 +636,8 @@ fn explicit_sources(existing: &[PathBuf]) -> Vec<PathBuf> {
             files.push(path.clone());
         } else if is_test_file(path) {
             eprintln!("Skipping test file {}", path.display());
+        } else if is_blood_output_path(path) {
+            eprintln!("Skipping generated Blood file {}", path.display());
         }
     }
     files
@@ -1561,6 +1568,79 @@ mod tests {
         assert!(options.message.contains("__pycache__"));
         assert!(options.message.contains("testdata"));
         assert!(!options.message.contains("{skipped}"));
+    }
+
+    // MU-48: the help text names Blood, `.blood`, the test-file rule, the default test
+    // command, and the Blood coverage command.
+    #[test]
+    fn mu_48_blood_help_names_the_language_rules_and_commands() {
+        let message = parse_args(&args(&["--help"])).message;
+        for wanted in [
+            "Blood (.blood)",
+            ".blood-cov",
+            "tests.blood",
+            "_tests.blood",
+            "_spec.blood",
+            "blood test",
+            "package.blood",
+            "blood-cov --lcov <report> test",
+        ] {
+            assert!(
+                message.contains(wanted),
+                "missing {wanted:?} in:\n{message}"
+            );
+        }
+    }
+
+    // MU-48: Blood test files and Blood files below `.blood` or `.blood-cov` are never selected,
+    // by a walk, by an explicit path, or by `--changed`.
+    #[test]
+    fn mu_48_blood_test_files_and_output_dirs_are_never_selected() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = resolve(dir.path());
+        for name in [
+            "src/app.blood",
+            "tests.blood",
+            "src/a_tests.blood",
+            "src/a_spec.blood",
+            ".blood/hidden.blood",
+            ".blood-cov/work/copy.blood",
+            ".blood-cov/work/helper.py",
+        ] {
+            write(&root.join(name), "content\n");
+        }
+        let root_text = root.to_str().expect("utf-8 path");
+        let select = |items: &[&str]| {
+            let mut all = vec!["--root", root_text];
+            all.extend_from_slice(items);
+            select_files(&parse_args(&args(&all)), &root).expect("selects")
+        };
+        assert_eq!(
+            select(&[]),
+            vec![
+                root.join(".blood-cov/work/helper.py"),
+                root.join("src/app.blood"),
+            ]
+        );
+        assert_eq!(
+            select(&[
+                "src/app.blood",
+                "tests.blood",
+                ".blood/hidden.blood",
+                ".blood-cov/work/copy.blood",
+            ]),
+            vec![root.join("src/app.blood")]
+        );
+        run_git(&root, &["init", "-q"]);
+        let mut changed = changed_sources(&root).expect("git status reads");
+        changed.sort();
+        assert_eq!(
+            changed,
+            vec![
+                root.join(".blood-cov/work/helper.py"),
+                root.join("src/app.blood"),
+            ]
+        );
     }
 
     /// MU-3: the help text carries the exit-code table, and `--help` returns 0.

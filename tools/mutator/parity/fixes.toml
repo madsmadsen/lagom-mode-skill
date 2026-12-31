@@ -1,5 +1,6 @@
 # MU-PB-3: every difference from the original. MU-PB-6: Mads Madsen approves each entry.
-# Each entry names a test (MU-PB-4, AC-12) in `tools/mutator/tests/`.
+# Each entry names a test (MU-PB-4, AC-12) in `tools/mutator/tests/` or a unit test in
+# `tools/mutator/src/`.
 # A difference that no parity run can show names that test file as its `fixture`, with a
 # note in brackets when the test builds its project inline. `tests/fixes_toml.rs` checks
 # that the file exists and holds the named fn.
@@ -438,5 +439,109 @@ killed. The help text describes the guess."""
 changed_behavior = "A source file with one matching test file gets a guessed command that runs that test first, after proof runs in each worker. A failed, timed-out, memory-killed, testless or unreadable guess is dropped with one notice and the full command decides. `--fast-test-command` replaces the guess. stdout, exit codes and snapshots stay unchanged."
 fixture = "tests/mu47_shared.rs (project built inline)"
 test = "tests/mu47_shared.rs::mu_47_shared_no_fast_command_makes_a_guess"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "blood-language"
+requirement = "MU-48"
+description = """The original reads the six languages of its README and has no Blood scanner. The port reads
+`.blood` files with the vendored `anomalyco/tree-sitter-blood` grammar at commit
+`53868306130cb4039580b2d12bf9d57684f93ab8` in `vendor/tree-sitter-blood/UPSTREAM` (MU-8, MU-48).
+A `.blood` file is a test file when its name is `tests.blood`, or ends in `_tests.blood` or
+`_spec.blood`, and a `.blood` file below `.blood` or `.blood-cov` is left out (MU-6). An entry is
+each `fn` with a body, at any depth, except inside a `test` block. The name lists the enclosing
+functions, layers, impl types, and traits, and the namespace is the latest `namespace` item or the
+file path. An entry is private unless its declaration is `pub`. Blood has no matching-test guess.
+The help text names Blood."""
+changed_behavior = "A `.blood` file is a source file. Its entries have the Blood names, namespaces, and line ranges. A private entry gives the form id `defn-`, a `.blood` test file and a `.blood` file below `.blood` or `.blood-cov` are skipped, Blood has no matching-test guess, and `--help` names Blood."
+fixture = "fixtures/blood"
+test = "src/functions/blood.rs::mu_48_blood_names_namespaces_and_owners_match_crapper"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "help-short-names-blood"
+requirement = "MU-48"
+description = """The short help text of the original names its six languages. The port reads Blood too, so the
+port adds Blood to the language list of `-h`, the Blood rule paragraph, and the Blood row of the
+coverage table. The parity run `flag-help-short` compares the two texts and names this
+difference."""
+changed_behavior = "The short help text names Blood in the language list, the Blood rule paragraph, and the coverage table."
+fixture = "src/cli.rs (unit test)"
+test = "src/cli.rs::mu_48_blood_help_names_the_language_rules_and_commands"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "help-long-names-blood"
+requirement = "MU-48"
+description = """The long help text of the original names its six languages. The port reads Blood too, so the
+port adds Blood to the language list of `--help`, the Blood rule paragraph, and the Blood row of
+the coverage table. The parity run `flag-help-long` compares the two texts and names this
+difference."""
+changed_behavior = "The long help text names Blood in the language list, the Blood rule paragraph, and the coverage table."
+fixture = "src/cli.rs (unit test)"
+test = "src/cli.rs::mu_48_blood_help_names_the_language_rules_and_commands"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "blood-mutation-rules"
+requirement = "MU-48"
+description = """The original reads no Blood file. The port gives a Blood file the Rust mutation row: `true/false`,
+`==/!=`, `</<=`, `>/>=`, `+/-`, `*/`, `&&/||`, `delete !`, `delete unary -`, and `0/1`. It does not
+mutate `??`, `mut`, or `move`. A `test` block gives no entry and no site. It makes no site in a
+contract clause, an attribute, or a type position. The fixture `fixtures/blood` runs the ported
+rules with a shell script as the test command."""
+changed_behavior = "A Blood file gets sites for the Rust row and no sites for `??`, `mut`, `move`, tests, contracts, attributes, or types."
+fixture = "fixtures/blood"
+test = "src/sites.rs::mu_48_blood_applies_the_rust_mutant_kinds"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "blood-default-test-command"
+requirement = "MU-48"
+description = """The original has no Blood default test command. The port runs `blood test` as an argument
+vector, with no filter, in the nearest folder above the source file that holds a `package.blood`
+file, else in the project root. Blood has no matching-test guess."""
+changed_behavior = "A Blood file without `--test-command` runs `blood test` at the nearest `package.blood` folder, or in the project root when no folder holds one. A matching `_tests.blood` file still gives no guess."
+fixture = "src/runner.rs (unit test)"
+test = "src/runner.rs::mu_48_blood_test_plan_uses_the_nearest_package"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "blood-worker-files"
+requirement = "MU-48"
+description = """The original has no Blood worker layout. The port makes the files and folders of each Blood
+package or workspace real copies in each worker, because `blood test` refuses symbolic links. The
+source folder is the shallowest folder from the project root to the mutated file that holds a
+`package.blood` or `workspace.blood` file, else the project root. The worker leaves out the worker
+skip list, including `target`, `.blood`, and `.blood-cov`, and copies no symbolic link and no
+special file. The run folder is below `target/mutation-workers` (MU-17)."""
+changed_behavior = "A Blood worker holds real copies of its package or workspace files, with no symbolic link, and leaves out `target`, `.blood`, and `.blood-cov`."
+fixture = "src/workers.rs (unit test)"
+test = "src/workers.rs::mu_48_blood_worker_has_no_symlinks_in_package_or_workspace"
+changes_snapshot_keys_or_shape = false
+approved = false
+
+[[fix]]
+id = "blood-coverage"
+requirement = "MU-48"
+description = """The original reads no Blood and runs no Blood coverage. The port runs the third party `blood-cov`
+tool from `PATH` as `blood-cov --lcov <report> test` once for each nearest folder of a selected
+`.blood` file that holds a `package.blood` file, up to the project root. A project with no such
+folder warns `No package.blood; skipping Blood coverage.` and runs nothing. A missing tool warns
+`blood-cov is not installed. Blood coverage will score 0%.` and runs nothing. The report path is
+`target/coverage/blood/lcov.info` for the project root and
+`target/coverage/blood/<slug>/lcov.info` for a module below the root. The port deletes a stale
+report first. A non-zero exit warns `Blood coverage exited <code> in <module>. Blood coverage will
+score 0%.` and the port still reads the reports. It reads the report as `lcov.info`, and
+`--coverage-report` and `--coverage-only` work with it. The port installs no Blood coverage tool."""
+changed_behavior = "A Blood file gets coverage from `blood-cov` on `PATH`, one LCOV report for each nearest `package.blood` folder, and the port reads that report."
+fixture = "src/cover_run.rs (unit test)"
+test = "src/cover_run.rs::mu_48_blood_coverage_runs_blood_cov_per_package"
 changes_snapshot_keys_or_shape = false
 approved = false

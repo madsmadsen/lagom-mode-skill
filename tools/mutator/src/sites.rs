@@ -35,6 +35,7 @@ const BINARY_PARENTS: &[&str] = &[
     "comparison_operator",
     "boolean_operator",
     "augmented_assignment",
+    "binary_expr",
 ];
 
 const PYTHON_OPERATORS: &[(&str, &str)] = &[
@@ -53,7 +54,12 @@ const PYTHON_OPERATORS: &[(&str, &str)] = &[
     ("/=", "*="),
 ];
 
-const UNARY_PARENTS: &[&str] = &["unary_expression", "unary_operator", "not_operator"];
+const UNARY_PARENTS: &[&str] = &[
+    "unary_expression",
+    "unary_operator",
+    "not_operator",
+    "unary_expr",
+];
 
 const BOOLEANS: &[(&str, &str)] = &[
     ("true", "false"),
@@ -143,7 +149,7 @@ fn discover_tree(source: &str, language: Language, path: &str) -> Vec<RawSite> {
     let mut stack: Vec<(Node, usize)> = vec![(tree.root_node(), 0)];
     while let Some((node, depth)) = stack.pop() {
         ancestors.truncate(depth);
-        if language == Language::Rust && rust::is_test_item(data, node) {
+        if skip_test_code(language, data, node) {
             continue;
         }
         visit_node(
@@ -161,6 +167,14 @@ fn discover_tree(source: &str, language: Language, path: &str) -> Vec<RawSite> {
         ancestors.push(node);
     }
     found
+}
+
+fn skip_test_code(language: Language, data: &[u8], node: Node) -> bool {
+    match language {
+        Language::Rust => rust::is_test_item(data, node),
+        Language::Blood => node.kind() == "test_item",
+        _ => false,
+    }
 }
 
 fn grammar(language: Language, path: &str) -> &'static str {
@@ -575,6 +589,9 @@ fn visit_node(at: At, data: &[u8], language: Language, found: &mut Vec<RawSite>)
     if language == Language::TypeScript && in_type(at) {
         return;
     }
+    if language == Language::Blood && in_blood_no_site(at) {
+        return;
+    }
     if language == Language::CSharp && in_csharp_no_site(at, data) {
         return;
     }
@@ -583,6 +600,29 @@ fn visit_node(at: At, data: &[u8], language: Language, found: &mut Vec<RawSite>)
     } else {
         visit_compound(at, data, language, found);
     }
+}
+
+fn in_blood_no_site(at: At) -> bool {
+    std::iter::once(&at.node)
+        .chain(at.ancestors.iter())
+        .any(|node| is_blood_no_site_kind(node.kind()))
+}
+
+const BLOOD_NO_SITE_NODES: &[&str] = &[
+    "requires_clause",
+    "ensures_clause",
+    "where_clause",
+    "attribute",
+    "type_item",
+    "type_path",
+    "type_arguments",
+    "type_parameters",
+    "type_parameter",
+    "type_segment",
+];
+
+fn is_blood_no_site_kind(kind: &str) -> bool {
+    BLOOD_NO_SITE_NODES.contains(&kind) || kind.ends_with("_type")
 }
 
 // A Python `is not` or `not in` is one non-leaf node under a comparison, so it is visited here.
@@ -803,6 +843,74 @@ mod tests {
         );
         assert!(has(&found, "?.", "."));
         assert!(has(&found, "??", "||"));
+    }
+
+    // MU-48: Blood applies the Rust operator, unary, boolean, and number mutants, and never
+    // mutates `??`, `mut`, or `move`.
+    #[test]
+    fn mu_48_blood_applies_the_rust_mutant_kinds() {
+        let source = r#"fn place(mut x: u64, ok: bool) -> u64 {
+    let a = x + 1 - 2 * 3 / 4 > 0 && !ok || x >= 1
+    let b = x == 0 || x != 1
+    let c = x < 2 && x <= 3
+    let d = true
+    let e = false
+    let f = -x
+    let g = x ?? 0
+    let h = move x
+    g
+}
+"#;
+        let found = discover_raw(source, Language::Blood, "src/app.blood");
+        for (original, mutant) in [
+            ("+", "-"),
+            ("-", "+"),
+            ("*", "/"),
+            ("/", "*"),
+            (">", ">="),
+            (">=", ">"),
+            ("<", "<="),
+            ("<=", "<"),
+            ("==", "!="),
+            ("!=", "=="),
+            ("&&", "||"),
+            ("||", "&&"),
+            ("!", ""),
+            ("-", ""),
+            ("true", "false"),
+            ("false", "true"),
+            ("0", "1"),
+            ("1", "0"),
+        ] {
+            assert!(
+                has(&found, original, mutant),
+                "missing {original} -> {mutant}: {:?}",
+                pairs(&found)
+            );
+        }
+        assert!(!found.iter().any(|site| site.original == "??"));
+        assert!(!found.iter().any(|site| site.original == "move"));
+        assert!(!found.iter().any(|site| site.original == "mut"));
+    }
+
+    // MU-48: no Blood site lies in a test item, a contract, a type position, or an attribute.
+    #[test]
+    fn mu_48_blood_skips_tests_contracts_types_and_attributes() {
+        let source = r#"@tag(0)
+pub fn choose(x: [u8; 0]) -> [u8; 1] requires x > 0 && x < 9 ensures x != 0 where T: A {
+    x > 1
+}
+
+test "inner" {
+    let k = 1 + 2
+    if k > 0 { 1 } else { 2 }
+}
+
+type X = [u8; 0]
+struct S { b: [u8; 1] }
+"#;
+        let found = discover_raw(source, Language::Blood, "src/app.blood");
+        assert_eq!(pairs(&found), vec![(">", ">="), ("1", "0")]);
     }
 
     /// MU-12: the Rust row: the Java set, with `&&`/`||`, `!` and unary `-` deleted.

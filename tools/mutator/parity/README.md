@@ -113,3 +113,9 @@ typescript, rust, and python. Each has a `check.sh` test command that greps a fe
 pinned tokens, so some mutants die and some survive. Each fixture is a source
 tree only; there are no expected outputs. The expected results come from running
 the original.
+
+The fixtures `fixtures/csharp` and `fixtures/blood` hold the sources of the added
+languages as `.cs.txt` and `.blood.txt` files. The setup of their runs renames the
+source files to `.cs` and `.blood`, so the repository quality gates do not score
+fixture code. The original reads no C# or Blood file, so a recording of the
+original for these fixtures needs the original tool and shows no source file.

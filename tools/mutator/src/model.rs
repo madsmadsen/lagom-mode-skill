@@ -15,6 +15,7 @@ pub enum Language {
     Rust,
     Python,
     CSharp,
+    Blood,
 }
 
 impl Language {
@@ -28,6 +29,7 @@ impl Language {
             Language::Rust => "rust",
             Language::Python => "python",
             Language::CSharp => "csharp",
+            Language::Blood => "blood",
         }
     }
 }
@@ -298,6 +300,12 @@ mod tests {
                 "csharp"
             ]
         );
+    }
+
+    // MU-48: Blood is a language and its report name is `blood`.
+    #[test]
+    fn mu_48_blood_language_name_is_blood() {
+        assert_eq!(Language::Blood.name(), "blood");
     }
 
     #[test]

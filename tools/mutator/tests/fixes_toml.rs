@@ -110,7 +110,7 @@ fn mu_pb_3_every_fix_block_has_the_required_keys() {
 /// the part before the ` (note)`. `None` when the value does not name a test file.
 fn test_file_of(value: &str) -> Option<&str> {
     let path = value.split_once(" (").map_or(value, |(before, _)| before);
-    path.starts_with("tests/").then_some(path)
+    (path.starts_with("tests/") || path.starts_with("src/")).then_some(path)
 }
 
 /// Whether the fn `name` is declared in `source` as `fn name(`, on a line that is not a
@@ -124,9 +124,9 @@ fn declares_fn(source: &str, name: &str) -> bool {
 }
 
 /// The fixture problems of a fixes.toml text. A `fixture` value is a parity fixture
-/// directory below `parity/` or a test file below `tests/`, and it must exist. A test file
-/// must hold the fn that the `test` value names, and that value must name the same file. A
-/// `test` value without `::` is a problem. One message per problem (MU-PB-3).
+/// directory below `parity/` or a test file below `tests/` or `src/`, and it must exist. A
+/// test file must hold the fn that the `test` value names, and that value must name the same
+/// file. A `test` value without `::` is a problem. One message per problem (MU-PB-3).
 fn fixture_problems(text: &str, root: &Path) -> Vec<String> {
     let mut problems: Vec<String> = Vec::new();
     for block in fix_blocks(text) {

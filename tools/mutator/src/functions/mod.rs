@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! Port of crapper languages/__init__.py.
 
+pub mod blood;
 pub mod clojure;
 pub mod csharp;
 pub mod golang;
@@ -33,6 +34,7 @@ pub fn functions_in_file(
         Language::Rust => rust::functions_in_source(source, path, root),
         Language::Python => python::functions_in_source(source, path, root),
         Language::CSharp => csharp::functions_in_source(source, path, root),
+        Language::Blood => blood::functions_in_source(source, path, root),
     }
 }
 
@@ -94,6 +96,23 @@ pub(crate) fn named_ancestors(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // MU-48: the Blood reader is selected for Language::Blood.
+    #[test]
+    fn mu_48_dispatches_blood_source_to_blood_reader() {
+        let source = "pub fn run() {}\n";
+        let found = functions_in_file(
+            Language::Blood,
+            source,
+            "src/app.blood",
+            "/nonexistent-mu48",
+        );
+        let pairs: Vec<(&str, &str)> = found
+            .iter()
+            .map(|f| (f.namespace.as_str(), f.name.as_str()))
+            .collect();
+        assert_eq!(pairs, vec![("app", "run")]);
+    }
 
     /// MU-9: the Java reader is selected for Language::Java.
     #[test]

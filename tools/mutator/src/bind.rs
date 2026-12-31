@@ -139,6 +139,16 @@ fn is_pub_item(header: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(char::is_whitespace))
 }
 
+/// True when a Blood declaration is `pub`. Attribute and comment lines do not count, unless
+/// the declaration shares its line with an attribute.
+fn blood_pub_item(header: &str) -> bool {
+    header
+        .lines()
+        .map(str::trim_start)
+        .find(|line| !line.starts_with("//") && (!line.starts_with('@') || line.contains(" fn ")))
+        .is_some_and(|line| is_pub_item(line) || line.contains(" pub fn "))
+}
+
 /// True when the Python mutator treats the function as private in its language. A rule that
 /// reads the name reads the own name of a nested entry (MU-31).
 pub fn is_private(language: Language, name: &str, source: &str, start: usize, end: usize) -> bool {
@@ -152,6 +162,7 @@ pub fn is_private(language: Language, name: &str, source: &str, start: usize, en
         Language::Rust => !is_pub_item(&head()),
         Language::TypeScript => typescript_private(name, &head()),
         Language::CSharp => has_word(&head(), "private"),
+        Language::Blood => !blood_pub_item(&head()),
     }
 }
 
@@ -672,6 +683,48 @@ mod tests {
             1,
             1
         ));
+    }
+
+    // MU-48: a Blood function is private when it is not declared `pub`, also after attributes,
+    // and its form ids and site bindings use the Blood namespace and name.
+    #[test]
+    fn mu_48_blood_privacy_form_ids_and_sites_follow_pub() {
+        let root = TempDir::new().expect("tempdir");
+        let source = concat!(
+            "@doc(\"pub fn\")\npub fn shown() { 1 + 1 }\n\n",
+            "@tag\nfn hidden() { 1 + 1 }\n\n",
+            "@doc(\"pub fn\")\nfn attr_private() { 1 + 1 }\n\n",
+            "priv fn explicit_private() { 1 + 1 }\n\n",
+            "@tag pub fn same_line() { 1 + 1 }\n",
+        );
+        let path = write_source(root.path(), "src/demo/app.blood", source);
+        let spans = form_spans(source, &path, root.path());
+        let forms: Vec<(String, String, bool)> = spans
+            .iter()
+            .map(|((namespace, form), span)| (namespace.clone(), form.clone(), span.private))
+            .collect();
+        assert_eq!(
+            forms,
+            [
+                ("demo.app".to_owned(), "defn/shown".to_owned(), false),
+                ("demo.app".to_owned(), "defn-/hidden".to_owned(), true),
+                ("demo.app".to_owned(), "defn-/attr_private".to_owned(), true),
+                (
+                    "demo.app".to_owned(),
+                    "defn-/explicit_private".to_owned(),
+                    true
+                ),
+                ("demo.app".to_owned(), "defn/same_line".to_owned(), false),
+            ]
+        );
+        let sites = sites_in_file(source, &path, root.path(), "src/demo/app.blood");
+        assert!(sites.iter().all(|site| site.namespace == "demo.app"));
+        assert!(
+            sites
+                .iter()
+                .any(|site| site.form_id == "defn/shown" && site.original == "+")
+        );
+        assert!(sites.iter().any(|site| site.form_id == "defn-/hidden"));
     }
 
     // MU-9: TypeScript privacy is a hash name or the private keyword in the header

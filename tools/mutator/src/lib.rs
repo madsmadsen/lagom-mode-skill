@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Mads Madsen <mads@onmadsen.com>
 // SPDX-License-Identifier: MIT
-//! mutator: mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, and C#.
+//! mutator: mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, C#, and Blood.
 //!
 //! Based on mutator by Robert C. Martin (https://github.com/unclebob/mutator).
 
