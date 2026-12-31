@@ -225,3 +225,8 @@
 ## Correction: the blood-cov repository (2026-12-31)
 
 - The blood-cov repository of this project is https://github.com/madsmadsen/blood-cov, which supports Blood 0.0.28. Earlier entries and texts that name `jah2488/blood-cov`, or only Blood 0.0.21 and 0.0.22, are wrong. Reason: Mads Madsen reported the error. A run with the installed binary on Blood 0.0.28, without `BLOOD_TOOLCHAIN`, gave the same results on the fixture.
+
+## Blood stray processes (SK-36)
+
+- Added a `blood test --timeout` rule and an orphan sweep to `lagom-mode`. Reason: Mads Madsen reported stray `cohort.bin` processes (anomalyco/blood#4005). A run on macOS with Blood 0.0.28 reproduced it: the test binary has its own process group. The sweep kept the binary of a running `blood` and killed it after `blood` died.
+- Added the `mutator` test command for Blood, and limited the sweep to test binaries of the current user. The sweep removes nothing unless the system says that the owner process does not exist.

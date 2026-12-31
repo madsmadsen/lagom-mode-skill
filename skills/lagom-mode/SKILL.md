@@ -32,6 +32,20 @@ When the feature changes a `.blood` file, do these things too:
 * Before step 3, make sure that `command -v blood-cov` prints a path. `crapper` and `mutator` need it for coverage. If it prints no path, ask the user to install it from https://github.com/madsmadsen/blood-cov.
 * Run the tests with `blood test`.
 * In steps 6 and 11, "all tests pass" also means that `blood check` and `blood lint` exit 0.
+* Give each `blood test` run a short time limit for one test, for example `blood test --timeout 10`. A test that loops then stops by itself.
+* Run `mutator` on a `.blood` file with `--test-command 'blood test --timeout 5' --timeout-factor 30`. A looping mutant is then stopped by `blood`, before `mutator` stops `blood`. Use a larger limit if one test needs more than 5 seconds. A `--test-command` runs in the project root, so if the root has no `package.blood` or `workspace.blood`, run `mutator` from the folder that has one.
+* A `blood` process that is killed leaves its test binary running (https://github.com/anomalyco/blood/issues/4005). After a `blood` run is stopped or times out, and before you finish the feature, run this sweep. It kills a test binary only when the `blood` process that started it is gone, and it removes the temporary folders of that process.
+
+```sh
+gone() { LC_ALL=C kill -0 "$1" 2>&1 | grep -q 'No such process'; }
+owner() { printf '%s\n' "$1" | sed -E 's/.*blood-tmp-([0-9]+)-.*/\1/'; }
+pgrep -U "$(id -u)" -lf '^/[^ ]*blood-tmp-[0-9]+-[^ ]*\.bin( |$)' | while read -r pid cmd; do
+  gone "$(owner "$cmd")" && kill -9 "$pid"
+done
+find "${TMPDIR:-/tmp}" -maxdepth 1 -user "$(id -u)" -name '.*blood-tmp-*' | while read -r dir; do
+  gone "$(owner "$dir")" && rm -rf "$dir"
+done
+```
 
 ## Definitions
 

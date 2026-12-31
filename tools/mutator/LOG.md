@@ -1623,3 +1623,7 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 ## Correction: the blood-cov repository (2026-12-31)
 
 - The blood-cov repository of this project is https://github.com/madsmadsen/blood-cov, which supports Blood 0.0.28. Earlier entries and texts that name `jah2488/blood-cov`, or only Blood 0.0.21 and 0.0.22, are wrong. Reason: Mads Madsen reported the error. A run with the installed binary on Blood 0.0.28, without `BLOOD_TOOLCHAIN`, gave the same results on the fixture.
+
+## No session kill for Blood stray processes (2026-12-31)
+
+- Tried a kill of the whole session of a test command, for anomalyco/blood#4005. Dropped it, and Mads Madsen chose this. Reason: it lists every process of the host and selects with a filter. A mutant of that filter, from a `mutator` run on this crate, selected every process of the user. The kill of a process group cannot fail this way. `lagom-mode` handles the stray processes (SK-36). Do not add a kill that selects from the list of all processes.
