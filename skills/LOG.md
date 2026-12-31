@@ -216,3 +216,8 @@
 - `skills/mutator/SKILL.md`: the Clojure focus rule now names `.clj` or `.cljc` files below `spec/`, also through a link, because fresh reads its spec folders with `file-seq`.
 - Reason: W7 round 4 findings F137 and F140. The tool now refuses a focus marker in a `.cljc` spec or behind a link, and the README Go rows state the `./...` ignore condition and the default command form.
 - Proof: the change is Markdown only. `cargo test --manifest-path tools/mutator/Cargo.toml -- mu_47_shared_ mu_47_clojure_` (41 passed) and the README, PRD and skill state the same Clojure rules.
+
+## Blood support (SK-34, SK-35)
+
+- Added Blood to the language paragraphs of the three tool skills. Added a Blood coverage section to `crapper` and `mutator`. Reason: Mads Madsen asked for Blood support in lagom mode, and the three tools now read `.blood` files (DR-21, CR-51, MU-48).
+- Added a Blood section to `lagom-mode` and the Blood test file names. Reason: the `blood` skill asks for `blood check` and `blood lint` before the work is done, and the gates need `blood-cov`.
