@@ -21,8 +21,7 @@ This is Part 1 of `plans/install-semver-blood-tools.md`. It gives each skill and
 - The three `Cargo.toml` files say `0.1.0`. No Git tag exists.
 - `tree-sitter` 0.27.2 needs Rust 1.90. This is the highest minimum of all dependencies.
 - macOS has Bash 3.2. The scripts must run on it and on Bash 5.
-- Three tests in `tools/crapper/tests/recorded.rs` fail on `master` today, also in a clean checkout: `ac_8_table_equals_recorded_original_table`, `ac_11_language_fixtures_pass_without_python` and `ac_16_stored_reports_give_recorded_snapshots`. Commit `0bb89ca` deleted the coverage report that they read. With the file of commit `f1406c6`, all 12 tests of that file pass.
-- `ac_24_fixes_entries_approved` in crapper also fails today. 12 entries of `fixes.toml` wait for the approval of Mads Madsen. This plan adds one more and does not approve any.
+- `ac_24_fixes_entries_approved` is the only crapper test that fails today. 12 entries of `fixes.toml` wait for the approval of Mads Madsen. This plan adds one more and does not approve any.
 - The full test suites of dryer and mutator pass today.
 
 ## 4. Requirements for versions
@@ -85,17 +84,16 @@ The original tools reject `--version` with exit 1. So each tool gets an entry `v
 
 ## 8. Steps
 
-1. Restore `tools/crapper/parity/fixtures/rust/target/coverage/rust/lcov.info` with the bytes of commit `f1406c6`. Git ignores `target/`, so add it with `git add -f`. Write in `tools/crapper/LOG.md` why the file must stay. Do this first, because the later checks need a test suite that passes.
-2. Write `docs/prd/release.md` with RL-1 to RL-12 and one acceptance criterion for each of the scripts. Add DR-22 with AC-22, CR-52 with AC-65, MU-49 with AC-47, and SK-37 with AC-22 to their PRDs. Update SK-25, SK-30 and AC-17 in `docs/prd/skills.md`, and add `--version` to its section 5. Update `docs/PRD.md`: the number of PRDs, and section 5.2 item 6. Update the non-goals of the tool PRDs that list the added flags. Add SK-37 to `docs/skill-checklist.md`.
-3. Add `--version` to each tool. Put the check in the function `run` or `run_with` of `cli.rs`, before the parse of the arguments. Names of the new tests start with `dr22_version_`, `cr_52_version_` and `mu_49_version_`. Each tool has at least three: the output and exit code, no file written, and the behavior next to another argument.
-4. Add the help line, the `fixes.toml` entry and the parity case of each tool. Update the code and recordings that compare the help text: `PORT_ONLY_HELP` in `tools/crapper/parity/run.py` and in `tools/crapper/tests/recorded.rs`, the folders `help-long` and `help-short` in `tools/dryer/parity/expected/`, and the two help runs in `tools/mutator/parity/coverage.toml`. Record the original side with the parity runner of each tool.
-5. Write `ci/check-version-test.sh`, see it fail, and then write `scripts/check-version.sh`.
-6. Set each part and the set to `1.0.0`. Write `CHANGELOG.md`. Its entry has a table with the version of each part, and a short list for users of what changed since `0.1.0`.
-7. Write `ci/version-block-test.sh`, see it fail, and then add the block, the minimum versions and the new stop condition to the skills. The test takes the block out of `skills/lagom-mode/SKILL.md` and runs it with small fake tools on the `PATH`.
-8. Write `ci/install-test.sh`, see it fail, and then write `install.sh`. The test uses temporary folders and a small fake `cargo` on the `PATH`. It sets `HOME` to a temporary folder, so it cannot change the real one.
-9. Replace the Install section of `README.md` with the text of section 9. Add C# and Blood to the sentence of the README that lists the languages. In each tool README, keep the `cargo install` line and add one with `--tag v1.0.0`.
-10. Write `docs/releasing.md` with the release steps.
-11. Add each action and its reason to the `LOG.md` of each tool and to `skills/LOG.md`.
+1. Write `docs/prd/release.md` with RL-1 to RL-12 and one acceptance criterion for each of the scripts. Add DR-22 with AC-22, CR-52 with AC-65, MU-49 with AC-47, and SK-37 with AC-22 to their PRDs. Update SK-25, SK-30 and AC-17 in `docs/prd/skills.md`, and add `--version` to its section 5. Update `docs/PRD.md`: the number of PRDs, and section 5.2 item 6. Update the non-goals of the tool PRDs that list the added flags. Add SK-37 to `docs/skill-checklist.md`.
+2. Add `--version` to each tool. Put the check in the function `run` or `run_with` of `cli.rs`, before the parse of the arguments. Names of the new tests start with `dr22_version_`, `cr_52_version_` and `mu_49_version_`. Each tool has at least three: the output and exit code, no file written, and the behavior next to another argument.
+3. Add the help line, the `fixes.toml` entry and the parity case of each tool. Update the code and recordings that compare the help text: `PORT_ONLY_HELP` in `tools/crapper/parity/run.py` and in `tools/crapper/tests/recorded.rs`, the folders `help-long` and `help-short` in `tools/dryer/parity/expected/`, and the two help runs in `tools/mutator/parity/coverage.toml`. Record the original side with the parity runner of each tool.
+4. Write `ci/check-version-test.sh`, see it fail, and then write `scripts/check-version.sh`.
+5. Set each part and the set to `1.0.0`. Write `CHANGELOG.md`. Its entry has a table with the version of each part, and a short list for users of what changed since `0.1.0`.
+6. Write `ci/version-block-test.sh`, see it fail, and then add the block, the minimum versions and the new stop condition to the skills. The test takes the block out of `skills/lagom-mode/SKILL.md` and runs it with small fake tools on the `PATH`.
+7. Write `ci/install-test.sh`, see it fail, and then write `install.sh`. The test uses temporary folders and a small fake `cargo` on the `PATH`. It sets `HOME` to a temporary folder, so it cannot change the real one.
+8. Replace the Install section of `README.md` with the text of section 9. Add C# and Blood to the sentence of the README that lists the languages. In each tool README, keep the `cargo install` line and add one with `--tag v1.0.0`.
+9. Write `docs/releasing.md` with the release steps.
+10. Add each action and its reason to the `LOG.md` of each tool and to `skills/LOG.md`.
 
 ## 9. Text for the README
 
@@ -150,10 +148,10 @@ To uninstall, delete the three tools, the four skill folders, and the folder of 
 8. `bash -c 'test "$(cargo test --manifest-path tools/crapper/Cargo.toml -- --list 2>/dev/null | grep -c "cr_52_version_.*: test$")" -ge 3 && cargo test --manifest-path tools/crapper/Cargo.toml cr_52_version_'` exits 0. It proves CR-52.
 9. `bash -c 'test "$(cargo test --manifest-path tools/mutator/Cargo.toml -- --list 2>/dev/null | grep -c "mu_49_version_.*: test$")" -ge 3 && cargo test --manifest-path tools/mutator/Cargo.toml mu_49_version_'` exits 0. It proves MU-49.
 10. `cargo test --manifest-path tools/dryer/Cargo.toml` exits 0.
-11. `cargo test --manifest-path tools/crapper/Cargo.toml -- --skip ac_24_fixes_entries_approved` exits 0. It proves step 1, because the three tests of `recorded.rs` pass again.
+11. `cargo test --manifest-path tools/crapper/Cargo.toml -- --skip ac_24_fixes_entries_approved` exits 0.
 12. `cargo test --manifest-path tools/mutator/Cargo.toml` exits 0.
 13. `bash -c 'for t in crapper dryer mutator; do cargo fmt --manifest-path tools/$t/Cargo.toml --check || exit 1; done'` exits 0.
 14. `bash -c 'for t in crapper dryer; do cargo clippy --manifest-path tools/$t/Cargo.toml --all-targets -- -D warnings || exit 1; done'` exits 0. mutator is not in this criterion, because its code has 14 clippy warnings today, and this plan does not change that code.
 15. `bash -c '! grep -nE "cargo|lagom-mode-skill" skills/*/SKILL.md'` exits 0. This is a guard.
-16. `git ls-files --error-unmatch tools/crapper/parity/fixtures/rust/target/coverage/rust/lcov.info docs/prd/release.md docs/releasing.md CHANGELOG.md` exits 0.
+16. `git ls-files --error-unmatch docs/prd/release.md docs/releasing.md CHANGELOG.md` exits 0.
 17. `bash -c 'grep -qF "./install.sh --skills-dir" README.md && grep -qF "git fetch --tags" README.md && for t in crapper dryer mutator; do grep -qF -- "--tag v1.0.0" tools/$t/README.md || exit 1; done'` exits 0.
