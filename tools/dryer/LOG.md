@@ -652,3 +652,9 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 - Change: `install.sh` also checks the home-replaced folder of a tilde `PATH` entry for a conflicting tool, and skips that check when the expanded folder is the bin folder. `ci/install-test.sh` adds `tilde-path-entry-conflict-stops`. `docs/prd/release.md` lists the new case. No dryer source changed.
 - Proof: `bash ci/install-test.sh` prints 51 PASS lines and exits 0.
 
+## 2027-01-01: install fix for plan versions-and-install work item W4, round 1 (RL-6 to RL-12, R4, R43, R48)
+
+- Reason: findings F56 and F57 of plan `versions-and-install` work item W4 changed `install.sh`, its test, the release PRD, and the logs. The own tilde rules of `find_conflict_for_tool` missed a quoted `~+` or `~user` `PATH` entry that Bash expands to an old tool, and stopped on a tilde entry with a parent-folder step after a missing folder that Bash cannot follow. F50 stays fixed from efd6a06 and needs its closure by the security review.
+- Change: `install.sh` uses `type -P` of the running Bash over the `PATH` entries before the bin folder for the conflict lookup. `ci/install-test.sh` adds `tilde-parent-step-path-entry-ignored` and `tilde-plus-path-entry-conflict-stops` and takes the expected conflict path of `tilde-path-entry-is-literal` from the Bash lookup. `docs/prd/release.md` lists the new cases. No dryer source changed.
+- Proof: `bash ci/install-test.sh` prints 53 PASS lines and exits 0.
+

@@ -194,6 +194,7 @@ setup_case() {
   run_tmp="$case_tmp"
   run_unset_home=0
   run_file_limit=""
+  run_cwd=""
 }
 
 kill_process_tree() {
@@ -221,6 +222,9 @@ run_install() {
     if [ -n "${run_file_limit:-}" ]; then
       trap '' XFSZ
       ulimit -f "$run_file_limit" || exit 1
+    fi
+    if [ -n "${run_cwd:-}" ]; then
+      cd "$run_cwd" || exit 1
     fi
     exec "$bash_bin" "$checkout/install.sh" "$@"
   ) > "$stdout_file" 2> "$stderr_file" &
@@ -288,6 +292,16 @@ expect_line() {
     return 1
   fi
   return 0
+}
+
+lookup_in_path() {
+  local lookup_shell="$1" lookup_tool="$2" lookup_path="$3" lookup_home="$4" lookup_dir="$5"
+  (
+    if [ -n "$lookup_dir" ]; then
+      cd "$lookup_dir" || exit 1
+    fi
+    HOME="$lookup_home" PATH="$lookup_path" "$lookup_shell" -c 'type -P "$1"' _ "$lookup_tool" 2>/dev/null
+  )
 }
 
 check_tool_versions() {
@@ -1669,10 +1683,16 @@ case_tilde_path_entry_is_literal() {
   mkdir -p "$other" || return 1
   write_fake_tool "$other" crapper
   snapshot_install > "$case_dir/before"
-  run_path="$case_fakebin:~/bin:$other:$bin_home:/usr/bin:/bin"
+  lookup_before="$case_fakebin:~/bin:$other"
+  expected_conflict="$(lookup_in_path "$bash_bin" crapper "$lookup_before" "$case_home" "")"
+  if [ -z "$expected_conflict" ]; then
+    fail "the Bash lookup found no crapper before the bin folder"
+    return 1
+  fi
+  run_path="$lookup_before:$bin_home:/usr/bin:/bin"
   run_install "$checkout2"
   expect_status 1 || return 1
-  expect_contains "$stderr_file" "$other/crapper" || return 1
+  expect_contains "$stderr_file" "$expected_conflict" || return 1
   snapshot_install > "$case_dir/after"
   if ! cmp -s "$case_dir/before" "$case_dir/after"; then
     fail "a conflict after a literal tilde PATH entry changed the install"
@@ -1697,6 +1717,66 @@ case_tilde_path_entry_conflict_stops() {
   if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
     fail "a tilde PATH conflict changed the install"
     return 1
+  fi
+  return 0
+}
+
+case_tilde_parent_step_path_entry_ignored() {
+  setup_case tilde-parent-step-path-entry-ignored || return 1
+  target="$case_home/tilde-target"
+  mkdir -p "$target" || return 1
+  write_fake_tool "$target" crapper
+  entry="~/missing/../tilde-target"
+  lookup_before="$case_fakebin:$entry"
+  expected_conflict="$(lookup_in_path "$bash_bin" crapper "$lookup_before" "$case_home" "")"
+  run_path="$lookup_before:$case_bin:/usr/bin:/bin"
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  if [ -n "$expected_conflict" ]; then
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "$expected_conflict" || return 1
+    snapshot_install > "$case_dir/after"
+    if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+      fail "a tilde PATH entry with a parent step changed the install"
+      return 1
+    fi
+  else
+    expect_status 0 || return 1
+    check_tool_versions "$case_bin" 1.0.0 || return 1
+    check_skills "$case_skills" "$case_checkout" || return 1
+  fi
+  if [ -e "$case_home/missing" ]; then
+    fail "the PATH check created the missing folder $case_home/missing"
+    return 1
+  fi
+  return 0
+}
+
+case_tilde_plus_path_entry_conflict_stops() {
+  setup_case tilde-plus-path-entry-conflict-stops || return 1
+  tool_dir="$case_dir/tilde-plus-cwd"
+  mkdir -p "$tool_dir" || return 1
+  write_fake_tool "$tool_dir" crapper
+  lookup_before="$case_fakebin:~+"
+  expected_conflict="$(lookup_in_path "$bash_bin" crapper "$lookup_before" "$case_home" "$tool_dir")"
+  run_cwd="$tool_dir"
+  run_path="$lookup_before:$case_bin:/usr/bin:/bin"
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  if [ -n "$expected_conflict" ]; then
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "$expected_conflict" || return 1
+    snapshot_install > "$case_dir/after"
+    if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+      fail "a tilde-plus PATH conflict changed the install"
+      return 1
+    fi
+    if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+      fail "a tilde-plus PATH conflict changed the install"
+      return 1
+    fi
+  else
+    expect_status 0 || return 1
   fi
   return 0
 }
@@ -1763,6 +1843,8 @@ run_case path-entry-parent-step-ignored case_path_entry_parent_step_ignored
 run_case relative-missing-path-entry-ignored case_relative_missing_path_entry_ignored
 run_case tilde-path-entry-is-literal case_tilde_path_entry_is_literal
 run_case tilde-path-entry-conflict-stops case_tilde_path_entry_conflict_stops
+run_case tilde-parent-step-path-entry-ignored case_tilde_parent_step_path_entry_ignored
+run_case tilde-plus-path-entry-conflict-stops case_tilde_plus_path_entry_conflict_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1

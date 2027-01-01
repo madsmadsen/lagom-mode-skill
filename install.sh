@@ -324,12 +324,13 @@ add_unique_dir() {
 }
 
 find_conflict_for_tool() {
-  local _tool="$1" _rest _entry _canon _candidate _expanded _expanded_candidate
+  local _tool="$1" _rest _entry _before _found
   conflict_path=""
   conflict_dir=""
   if [ "$bin_on_path" -ne 1 ]; then
     return 0
   fi
+  _before=""
   _rest="$PATH:"
   while [ -n "$_rest" ]; do
     _entry="${_rest%%:*}"
@@ -337,32 +338,20 @@ find_conflict_for_tool() {
     if [ -z "$_entry" ]; then
       _entry="."
     fi
-    _canon="$(abs_path_literal "$_entry")"
     if path_entry_matches_bin_dir "$_entry"; then
-      return 0
+      break
     fi
-    _candidate="$_entry/$_tool"
-    if [ -f "$_candidate" ] && [ -x "$_candidate" ]; then
-      conflict_path="$_candidate"
-      conflict_dir="$_canon"
-      return 0
+    if [ -z "$_before" ]; then
+      _before="$_entry"
+    else
+      _before="$_before:$_entry"
     fi
-    case "$_entry" in
-      "~"|"~/"*)
-        if [ -n "$home_dir" ]; then
-          _expanded="$(abs_path "$_entry")"
-          if ! same_path "$_expanded" "$bin_dir"; then
-            _expanded_candidate="$_expanded/$_tool"
-            if [ -f "$_expanded_candidate" ] && [ -x "$_expanded_candidate" ]; then
-              conflict_path="$_expanded_candidate"
-              conflict_dir="$_expanded"
-              return 0
-            fi
-          fi
-        fi
-        ;;
-    esac
   done
+  [ -n "$_before" ] || return 0
+  _found="$(PATH="$_before"; export PATH; type -P "$_tool" 2>/dev/null)" || return 0
+  [ -n "$_found" ] || return 0
+  conflict_path="$_found"
+  conflict_dir="$(abs_path_literal "$(dir_of "$_found")")"
   return 0
 }
 
