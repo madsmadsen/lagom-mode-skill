@@ -119,6 +119,28 @@ set_need() {
     { print }' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
 }
 
+skill_version() {
+  awk '
+    NR == 1 && $0 == "---" { front = 1; next }
+    front && $0 == "---" { exit }
+    front && /^[[:space:]]+version:/ {
+      sub(/^[[:space:]]+version:[[:space:]]*/, "")
+      sub(/[[:space:]]+$/, "")
+      print
+      exit
+    }' "$1/skills/$2/SKILL.md"
+}
+
+tool_version() {
+  awk '
+    /^version = "/ {
+      sub(/^version = "/, "")
+      sub(/"$/, "")
+      print
+      exit
+    }' "$1/tools/$2/Cargo.toml"
+}
+
 set_set_version() {
   printf '%s\n' "$2" > "$1/VERSION"
 }
@@ -283,28 +305,42 @@ report release-set-not-raised 1 "$?" "VERSION"
 
 # 14. release-set-step-too-small
 new_copy release-set-step-too-small
-printf 'changed\n' >> "$tmp/release-set-step-too-small/tools/dryer/src/probe.txt"
-set_tool_version "$tmp/release-set-step-too-small" dryer "$higher_minor"
-set_set_version "$tmp/release-set-step-too-small" "$higher_patch"
-add_changelog_section "$tmp/release-set-step-too-small" "$higher_patch" \
-  "lagom-mode skill=$setver" "crapper skill=$setver" "dryer skill=$setver" \
-  "mutator skill=$setver" "crapper tool=$setver" "dryer tool=$higher_minor" \
-  "mutator tool=$setver"
-git_commit "$tmp/release-set-step-too-small"
-out="$(bash "$tmp/release-set-step-too-small/scripts/check-version.sh" --release 2>&1)"
+dir="$tmp/release-set-step-too-small"
+lagom_skill="$(skill_version "$dir" lagom-mode)"
+crapper_skill="$(skill_version "$dir" crapper)"
+dryer_skill="$(skill_version "$dir" dryer)"
+mutator_skill="$(skill_version "$dir" mutator)"
+crapper_tool="$(tool_version "$dir" crapper)"
+mutator_tool="$(tool_version "$dir" mutator)"
+printf 'changed\n' >> "$dir/tools/dryer/src/probe.txt"
+set_tool_version "$dir" dryer "$higher_minor"
+set_set_version "$dir" "$higher_patch"
+add_changelog_section "$dir" "$higher_patch" \
+  "lagom-mode skill=$lagom_skill" "crapper skill=$crapper_skill" "dryer skill=$dryer_skill" \
+  "mutator skill=$mutator_skill" "crapper tool=$crapper_tool" "dryer tool=$higher_minor" \
+  "mutator tool=$mutator_tool"
+git_commit "$dir"
+out="$(bash "$dir/scripts/check-version.sh" --release 2>&1)"
 report release-set-step-too-small 1 "$?" "VERSION"
 
 # 15. release-correct-steps-pass
 new_copy release-correct-steps-pass
-printf '\nchanged\n' >> "$tmp/release-correct-steps-pass/skills/dryer/SKILL.md"
-set_skill_version "$tmp/release-correct-steps-pass" dryer "$higher_minor"
-set_set_version "$tmp/release-correct-steps-pass" "$higher_minor"
-add_changelog_section "$tmp/release-correct-steps-pass" "$higher_minor" \
-  "lagom-mode skill=$setver" "crapper skill=$setver" "dryer skill=$higher_minor" \
-  "mutator skill=$setver" "crapper tool=$setver" "dryer tool=$setver" \
-  "mutator tool=$setver"
-git_commit "$tmp/release-correct-steps-pass"
-out="$(bash "$tmp/release-correct-steps-pass/scripts/check-version.sh" --release 2>&1)"
+dir="$tmp/release-correct-steps-pass"
+lagom_skill="$(skill_version "$dir" lagom-mode)"
+crapper_skill="$(skill_version "$dir" crapper)"
+mutator_skill="$(skill_version "$dir" mutator)"
+crapper_tool="$(tool_version "$dir" crapper)"
+dryer_tool="$(tool_version "$dir" dryer)"
+mutator_tool="$(tool_version "$dir" mutator)"
+printf '\nchanged\n' >> "$dir/skills/dryer/SKILL.md"
+set_skill_version "$dir" dryer "$higher_minor"
+set_set_version "$dir" "$higher_minor"
+add_changelog_section "$dir" "$higher_minor" \
+  "lagom-mode skill=$lagom_skill" "crapper skill=$crapper_skill" "dryer skill=$higher_minor" \
+  "mutator skill=$mutator_skill" "crapper tool=$crapper_tool" "dryer tool=$dryer_tool" \
+  "mutator tool=$mutator_tool"
+git_commit "$dir"
+out="$(bash "$dir/scripts/check-version.sh" --release 2>&1)"
 report release-correct-steps-pass 0 "$?" ""
 
 # 16. release-tests-change-passes
