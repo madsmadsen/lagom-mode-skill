@@ -192,6 +192,7 @@ setup_case() {
   run_path="$case_fakebin:/usr/bin:/bin"
   run_tmp="$case_tmp"
   run_unset_home=0
+  run_file_limit=""
 }
 
 run_install() {
@@ -208,7 +209,11 @@ run_install() {
     else
       export HOME="$run_home"
     fi
-    "$bash_bin" "$checkout/install.sh" "$@"
+    if [ -n "${run_file_limit:-}" ]; then
+      trap '' XFSZ
+      ulimit -f "$run_file_limit" || exit 1
+    fi
+    exec "$bash_bin" "$checkout/install.sh" "$@"
   ) > "$stdout_file" 2> "$stderr_file"
   install_status=$?
 }
@@ -1419,6 +1424,39 @@ case_path_case_matches_bin_dir() {
   return 0
 }
 
+case_receipt_write_fails_keeps_old() {
+  setup_case receipt-write-fails || return 1
+  for skill in lagom-mode crapper dryer mutator; do
+    rm -rf "$case_checkout/skills/$skill" || return 1
+    mkdir -p "$case_checkout/skills/$skill" || return 1
+    printf '%s\n' '---' 'version: 1.0.0' '---' > "$case_checkout/skills/$skill/SKILL.md" || return 1
+    printf 'lic\n' > "$case_checkout/skills/$skill/LICENSE" || return 1
+  done
+  skills2="$case_skills/skills2"
+  mkdir -p "$skills2" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills" --skills-dir "$skills2"
+  expect_status 0 || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_file "$receipt" || return 1
+  snapshot_install > "$case_dir/before"
+  run_file_limit=1
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills" --skills-dir "$skills2"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "Could not write the receipt" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a failed receipt write changed the installed files or the old receipt"
+    return 1
+  fi
+  if find "$case_data/lagom-mode" -name '.receipt.*' -print | grep -q .; then
+    fail "a failed receipt write left a temporary receipt file"
+    return 1
+  fi
+  run_file_limit=""
+  return 0
+}
+
 case_cut_off_checksum_receipt_installs() {
   setup_case cut-off-checksum-receipt || return 1
   run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
@@ -1501,6 +1539,7 @@ run_case skill-folder-from-receipt-replaced case_skill_folder_from_receipt_repla
 run_case bin-dir-special-characters-path-line case_bin_dir_special_characters_path_line
 run_case skills-dir-case-uses-receipt case_skills_dir_case_uses_receipt
 run_case path-case-matches-bin-dir case_path_case_matches_bin_dir
+run_case receipt-write-fails-keeps-old case_receipt_write_fails_keeps_old
 run_case cut-off-checksum-receipt-installs case_cut_off_checksum_receipt_installs
 
 if [ "$failures" -ne 0 ]; then

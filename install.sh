@@ -597,7 +597,7 @@ EOF
 }
 
 write_receipt() {
-  local _tmp
+  local _tmp _body
   mkdir -p "$receipt_dir" || {
     err "Could not create $receipt_dir."
     return 1
@@ -605,7 +605,14 @@ write_receipt() {
   remove_leftover_temps "$receipt_dir" ".receipt." || return 1
   _tmp="$(mktemp "$receipt_dir/.receipt.XXXXXX")" || return 1
   active_temp="$_tmp"
-  if ! write_receipt_body > "$_tmp"; then
+  if ! _body="$(write_receipt_body)"; then
+    rm -f "$_tmp"
+    active_temp=""
+    err "Could not write the receipt $receipt_path."
+    return 1
+  fi
+  # Write through cat so a failed write, for example a full disk, is reported.
+  if ! printf '%s\n' "$_body" | cat > "$_tmp"; then
     rm -f "$_tmp"
     active_temp=""
     err "Could not write the receipt $receipt_path."
