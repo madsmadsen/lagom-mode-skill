@@ -1654,6 +1654,36 @@ case_relative_missing_path_entry_ignored() {
   return 0
 }
 
+case_tilde_path_entry_is_literal() {
+  setup_case tilde-path-entry-is-literal || return 1
+  bin_home="$case_home/bin"
+  run_path="$case_fakebin:~/bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$bin_home" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  expect_contains "$stdout_file" "export PATH='$bin_home':\"\$PATH\"" || return 1
+  check_tool_versions "$bin_home" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  other="$case_dir/other-bin"
+  mkdir -p "$other" || return 1
+  write_fake_tool "$other" crapper
+  snapshot_install > "$case_dir/before"
+  run_path="$case_fakebin:~/bin:$other:$bin_home:/usr/bin:/bin"
+  run_install "$checkout2"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$other/crapper" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a conflict after a literal tilde PATH entry changed the install"
+    return 1
+  fi
+  check_tool_versions "$bin_home" 1.0.0 || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "version 1.0.0" || return 1
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -1714,6 +1744,7 @@ run_case skill-list-write-failure-stops case_skill_list_write_failure_stops
 run_case parent-step-path-collision-stops case_parent_step_path_collision_stops
 run_case path-entry-parent-step-ignored case_path_entry_parent_step_ignored
 run_case relative-missing-path-entry-ignored case_relative_missing_path_entry_ignored
+run_case tilde-path-entry-is-literal case_tilde_path_entry_is_literal
 
 if [ "$failures" -ne 0 ]; then
   exit 1

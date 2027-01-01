@@ -128,12 +128,8 @@ resolve_existing_prefix() {
   fi
 }
 
-abs_path() {
+abs_path_literal() {
   local _path="$1" _resolved
-  case "$_path" in
-    "~") _path="${HOME:-}" ;;
-    "~/"*) _path="${HOME:-}/${_path#"~/"}" ;;
-  esac
   case "$_path" in
     /*) ;;
     *) _path="$(pwd)/$_path" ;;
@@ -143,6 +139,15 @@ abs_path() {
   _resolved="$(resolve_existing_prefix "$_resolved")"
   _resolved="$(collapse_path "$_resolved")"
   printf '%s\n' "$_resolved"
+}
+
+abs_path() {
+  local _path="$1"
+  case "$_path" in
+    "~") _path="${HOME:-}" ;;
+    "~/"*) _path="${HOME:-}/${_path#"~/"}" ;;
+  esac
+  abs_path_literal "$_path"
 }
 
 skill_version_from_file() {
@@ -281,7 +286,7 @@ path_entry_usable() {
 
 path_entry_matches_bin_dir() {
   path_entry_usable "$1" || return 1
-  same_path "$(abs_path "$1")" "$bin_dir"
+  same_path "$(abs_path_literal "$1")" "$bin_dir"
 }
 
 folder_matches_receipt() {
@@ -332,7 +337,7 @@ find_conflict_for_tool() {
     if [ -z "$_entry" ]; then
       _entry="."
     fi
-    _canon="$(abs_path "$_entry")"
+    _canon="$(abs_path_literal "$_entry")"
     if path_entry_matches_bin_dir "$_entry"; then
       return 0
     fi
