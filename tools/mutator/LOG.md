@@ -1647,3 +1647,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Reason: the QA scope pass found that `version-option` appeared only in the help runs. A parity run could not show the exit code difference because an approved fix excused only stdout and snapshots.
 - Change: `parity/run.py` reads `changes_exit_code = true` from a fixes.toml entry and excuses an exit code difference for an approved fix that sets it. It also exempts `--version` from the worker flag. `parity/fixes.toml` names fixture `fixtures/python` and sets `changes_exit_code = true` on `version-option`. `parity/coverage.toml` adds `fix-version-option` with `args = ["--version"]` and the fix. `parity/README.md`, `docs/prd/mutator.md` (MU-3, MU-49, AC-1, AC-47), `parity/test_status.py` and `tests/parity_map.rs` cover it.
 - Proof: `cargo test --manifest-path tools/mutator/Cargo.toml` passes 1134 tests with 25 ignored, and `python3.12 -B -m unittest parity/test_status.py parity/test_pin.py` passes 35 tests.
+
+## 2027-01-01: shared fix-id lookup in the parity runner (MU-49, R52)
+
+- Reason: `approved_fix_ids` and `exit_change_fix_ids` repeated the same `fixes.toml` read.
+- Change: `parity/run.py` moves the shared lookup into `_fix_ids`, and both functions call it.
+- Proof: `python3.12 -B -m unittest parity/test_status.py parity/test_pin.py` passes 35 tests, and `cargo test --manifest-path tools/mutator/Cargo.toml` passes.
