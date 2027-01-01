@@ -732,30 +732,39 @@ check_tool_targets() {
   return 0
 }
 
+check_skill_target_overlap() {
+  local _target_skills_dir="$1" _target="$2" _target_key="$3" _root="$4" _root_key="$5" _label="$6"
+  if [ "$_target_key" = "$_root_key" ]; then
+    err "The skills folder $_target_skills_dir makes $_target the same folder as the $_label folder $_root. Use a different --skills-dir or set another XDG_DATA_HOME."
+    return 1
+  fi
+  case "$_target_key" in
+    "$_root_key"/*)
+      err "The skills folder $_target_skills_dir puts $_target inside the $_label folder $_root. Use a different --skills-dir or set another XDG_DATA_HOME."
+      return 1
+      ;;
+  esac
+  case "$_root_key" in
+    "$_target_key"/*)
+      err "The skills folder $_target_skills_dir puts the $_label folder $_root inside the skill folder $_target. Use a different --skills-dir or set another XDG_DATA_HOME."
+      return 1
+      ;;
+  esac
+  return 0
+}
+
 check_skill_targets() {
-  local _i=0 _target_skills_dir _skill _target _target_key _receipt_key
+  local _i=0 _target_skills_dir _skill _target _target_key _receipt_key _backup_dir _backup_key
   _receipt_key="$(path_case_key "$(abs_path_literal "$receipt_dir")")"
+  _backup_dir="$receipt_dir/backup"
+  _backup_key="$(path_case_key "$(abs_path_literal "$_backup_dir")")"
   while [ "$_i" -lt "$skills_count" ]; do
     _target_skills_dir="${skills_dirs[$_i]}"
     for _skill in lagom-mode crapper dryer mutator; do
       _target="$_target_skills_dir/$_skill"
       _target_key="$(path_case_key "$_target")"
-      if [ "$_target_key" = "$_receipt_key" ]; then
-        err "The skills folder $_target_skills_dir makes $_target the same folder as the receipt folder $receipt_dir. Use a different --skills-dir or set another XDG_DATA_HOME."
-        return 1
-      fi
-      case "$_target_key" in
-        "$_receipt_key"/*)
-          err "The skills folder $_target_skills_dir puts $_target inside the receipt folder $receipt_dir. Use a different --skills-dir or set another XDG_DATA_HOME."
-          return 1
-          ;;
-      esac
-      case "$_receipt_key" in
-        "$_target_key"/*)
-          err "The skills folder $_target_skills_dir puts the receipt folder $receipt_dir inside the skill folder $_target. Use a different --skills-dir or set another XDG_DATA_HOME."
-          return 1
-          ;;
-      esac
+      check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$receipt_dir" "$_receipt_key" "receipt" || return 1
+      check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$_backup_dir" "$_backup_key" "backup" || return 1
     done
     _i=$((_i + 1))
   done
