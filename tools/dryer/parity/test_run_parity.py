@@ -10,7 +10,8 @@ to 5 only measure time. A snapshot from an earlier run must not pass the check
 of a later run, so run_side removes .metrics before each timing run. A timing
 run must also exit like run 1. Its error names the case, the side, and the
 stderr of that run. --record deletes parity/expected/ only after every case ran
-fine, so a failed case keeps the old recordings.
+fine, so a failed case keeps the old recordings. DR-22: a case with no_root
+runs its side without --root, and run_case passes that choice to both sides.
 
 AC-10: --check-timing turns the time into a verdict. A case fails when the
 median of the port is not lower than the median of the original, and an equal
@@ -28,7 +29,7 @@ AC-1: load_cases reads parity/coverage.toml and rejects a case that lacks a
 name, a fixture, or args, a duplicate name, and a selected name that no case
 has.
 
-Fifty-eight tests run. Some of them fail on the runner before this change, and
+Sixty tests run. Some of them fail on the runner before this change, and
 some pass there too: the two median tests only check that median_seconds
 reports the middle sample, and that function did not change. Several tests
 pin behavior that an earlier commit added, such as the result of run 1 and the
@@ -230,6 +231,19 @@ class RunSide(unittest.TestCase):
         self.assertEqual(res.code, 0)
         self.assertEqual(res.stdout, "run 1\n")
         self.assertEqual(res.edn, b"1\n")
+
+    # DR-22: a no_root case runs its side without the --root prefix, and a
+    # default side still receives --root and the copy path before its args.
+    def test_dr22_no_root_runs_the_side_without_the_root_flag(self):
+        script = self.write_program(
+            self.root.parent, "args_dryer", '#!/bin/sh\nprintf "%s|" "$@"\n'
+        )
+        res = run.run_side([str(script)], self.root, ["--version"],
+                           {"PATH": "/usr/bin:/bin"}, "case port", 1, no_root=True)
+        self.assertEqual(res.stdout, "--version|")
+        default = run.run_side([str(script)], self.root, ["--version"],
+                               {"PATH": "/usr/bin:/bin"}, "case port", 1)
+        self.assertEqual(default.stdout, "--root|<ROOT>|--version|")
 
     # DR-NFR-2: the reported time is the median of the 5 runs. The stub records
     # the samples and returns 123.456, and the fake clock gives spans 1 to 5.
@@ -469,8 +483,8 @@ class RunSide(unittest.TestCase):
         port = run.Result(0, "port\n", None, 0.0, "")
         seen = []
 
-        def fake_run_side(prefix, root, args, env, label, _runs):
-            seen.append((prefix, str(root), args, env, label))
+        def fake_run_side(prefix, root, args, env, label, _runs, no_root=False):
+            seen.append((prefix, str(root), args, env, label, no_root))
             return orig if label.endswith("original") else port
 
         with mock.patch.object(run, "make_copy", side_effect=self.copy_named), \
@@ -481,6 +495,22 @@ class RunSide(unittest.TestCase):
         self.assertEqual([Path(s[1]).name for s in seen], ["original", "port"])
         self.assertEqual(seen[1][2], ["--x"])
         self.assertIsNone(seen[1][3])
+        self.assertEqual([s[5] for s in seen], [False, False])
+
+    # DR-22: a case with no_root passes that choice to both sides.
+    def test_dr22_a_no_root_case_passes_the_choice_to_both_sides(self):
+        case = {"name": "version", "fixture": "f", "args": ["--version"],
+                "no_root": True}
+        seen = []
+
+        def fake_run_side(prefix, root, args, env, label, _runs, no_root=False):
+            seen.append(no_root)
+            return run.Result(0, "", None, 0.0, "")
+
+        with mock.patch.object(run, "make_copy", side_effect=self.copy_named), \
+             mock.patch.object(run, "run_side", side_effect=fake_run_side):
+            run.run_case(case, ["o"], {}, ["p"])
+        self.assertEqual(seen, [True, True])
 
     # DR-NFR-2: an original that prints a traceback stops the case, and the error
     # names the case.
@@ -1126,15 +1156,19 @@ class Toml(unittest.TestCase):
         return path
 
     # AC-1: a plain `[table]` and a repeated `[[table]]` both read, and a
-    # comment and a blank line change nothing. An array may span lines.
+    # comment, a blank line, and a boolean change nothing. An array may span
+    # lines.
     def test_ac_1_load_toml_reads_a_table_and_a_repeated_table(self):
         path = self.write(
             "# a comment\n"
             "[meta]\n"
             "name = \"dryer\"  # trailing\n"
+            "enabled = true\n"
+            "disabled = false\n"
             "\n"
             "[[case]]\n"
             "name = \"one\"\n"
+            "no_root = true\n"
             "args = [\n"
             "  \"--threshold\",\n"
             "  \"0.8\",\n"
@@ -1145,22 +1179,23 @@ class Toml(unittest.TestCase):
         self.assertEqual(
             run.load_toml(path),
             {
-                "meta": {"name": "dryer"},
-                "case": [{"name": "one", "args": ["--threshold", "0.8"]},
+                "meta": {"name": "dryer", "enabled": True, "disabled": False},
+                "case": [{"name": "one", "no_root": True,
+                          "args": ["--threshold", "0.8"]},
                          {"name": "two"}],
             },
         )
 
-    # AC-1: a line that is not a key and a value that is not a string or a list
-    # stop the reader with the file and the text, so a broken table cannot pass
-    # as an empty one.
+    # AC-1: a line that is not a key and a value that is not a string, a list,
+    # or a boolean stop the reader with the file and the text, so a broken
+    # table cannot pass as an empty one.
     def test_ac_1_load_toml_refuses_a_bad_line_and_a_bad_value(self):
         path = self.write("name = \"ok\"\nthis line has no equals sign\n")
         with self.assertRaises(ValueError) as caught:
             run.load_toml(path)
         self.assertEqual(str(caught.exception),
                          f"{path}: bad line: this line has no equals sign")
-        path = self.write("flag = true\n")
+        path = self.write("count = 3\n")
         with self.assertRaises(ValueError) as caught:
             run.load_toml(path)
-        self.assertEqual(str(caught.exception), "unsupported TOML value: true")
+        self.assertEqual(str(caught.exception), "unsupported TOML value: 3")

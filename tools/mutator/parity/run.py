@@ -35,8 +35,10 @@ Options:
 Exit 1 when any run FAILs. A FAIL whose run names, with `fix = "<id>"` or a
 list of ids, only entries of fixes.toml that Mads Madsen approved prints
 DIFF-ALLOWED and does not set exit 1 (AC-1, MU-PB-6). An approval excuses a
-stdout difference and a snapshot difference (`metrics ...`) of its run, and
-nothing else.
+stdout difference and a snapshot difference (`metrics ...`) of its run. It
+also excuses an exit code difference when each named entry sets
+`changes_exit_code = true` (MU-49). A git status difference and an error stay
+a FAIL.
 
 Before the first run, the runner reads the commits that upstream.toml pins
 (MU-PB-1, MU-PB-2): the original, and the crapper checkout that the original
@@ -71,16 +73,19 @@ UPSTREAM_TOML = PARITY / "upstream.toml"
 ORIGINAL_PACKAGE = "mutator"
 PORT_CMD = [os.environ.get("MUTATOR_BIN", str(PARITY.parent / "target" / "debug" / "mutator"))]
 WORKER_CAP = ["--max-workers", "2"]
-# Runs with these flags keep their own worker setting, or print help, or only scan.
-CAP_EXEMPT = {"-h", "--help", "--scan", "--max-workers"}
+# Runs with these flags keep their own worker setting, print help, only scan,
+# or show the version.
+CAP_EXEMPT = {"-h", "--help", "--scan", "--max-workers", "--version"}
 GIT_INIT = "git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm init"
 WROTE_LINE = re.compile(r"^Wrote .*$", re.MULTILINE)
-# The problems an approved fix excuses: a stdout difference, and a snapshot
-# difference that the fix changes on purpose (AC-1, MU-PB-6). `status_for`
-# matches on these two prefixes only. An exit code difference, a crash, and a
-# git status difference stay a FAIL.
+# The prefixes of the problems an approved fix excuses. A stdout difference and
+# a snapshot difference that the fix changes on purpose are excused (AC-1,
+# MU-PB-6). An exit code difference is excused only when each named fix sets
+# `changes_exit_code = true` (MU-49). A crash and a git status difference stay
+# a FAIL.
 STDOUT_PREFIX = "stdout differs in "
 METRICS_PREFIX = "metrics "
+EXIT_PREFIX = "exit "
 EXCUSED_PREFIXES = (STDOUT_PREFIX, METRICS_PREFIX)
 TIMEOUT = 900
 
@@ -137,6 +142,13 @@ def approved_fix_ids(path: Path = FIXES_TOML) -> set[str]:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     return {fix["id"] for fix in data.get("fix", [])
             if fix.get("approved") is True and "id" in fix}
+
+
+def exit_change_fix_ids(path: Path = FIXES_TOML) -> set[str]:
+    """Ids of the fixes.toml entries that change the exit code on purpose (MU-49)."""
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    return {fix["id"] for fix in data.get("fix", [])
+            if fix.get("changes_exit_code") is True and "id" in fix}
 
 
 def pinned_commit(path: Path = UPSTREAM_TOML, section: str = "original") -> str:
@@ -261,16 +273,23 @@ def named_fixes(entry: dict) -> list[str]:
     return [listed] if isinstance(listed, str) else list(listed)
 
 
-def status_for(problems: list[str], entry: dict, approved: set[str]) -> str:
+def status_for(problems: list[str], entry: dict, approved: set[str],
+               exit_changes: set[str] | None = None) -> str:
     """AC-1, MU-PB-6: an approved fix excuses the stdout difference and the snapshot
-    difference of its run, and only those. An exit code mismatch, a git status
-    difference, and an error stay a FAIL."""
+    difference of its run. It also excuses an exit code difference when each named
+    fix changes the exit code on purpose (MU-49). A git status difference and an
+    error stay a FAIL."""
     if not problems:
         return "PASS"
     fixes = named_fixes(entry)
     if not fixes or any(fix not in approved for fix in fixes):
         return "FAIL"
-    if all(problem.startswith(EXCUSED_PREFIXES) for problem in problems):
+    if exit_changes is None:
+        exit_changes = exit_change_fix_ids()
+    allowed = EXCUSED_PREFIXES
+    if all(fix in exit_changes for fix in fixes):
+        allowed += (EXIT_PREFIX,)
+    if all(problem.startswith(allowed) for problem in problems):
         return "DIFF-ALLOWED"
     return "FAIL"
 

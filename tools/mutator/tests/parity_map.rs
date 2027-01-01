@@ -205,8 +205,9 @@ fn help_flags() -> Vec<String> {
     flags
 }
 
-/// Flags that the original does not have. Each one has a fix in fixes.toml (MU-PB-3), and a
-/// parity run cannot pass on it, so coverage.toml does not run it.
+/// Flags that the original does not have. Each one has a fix in fixes.toml (MU-PB-3).
+/// `--version` has a parity run whose fix changes the exit code (MU-49). The others
+/// cannot pass a parity run, so coverage.toml does not run them.
 const PORT_ONLY_FLAGS: [(&str, &str); 5] = [
     ("--version", "version-option"),
     ("--max-memory-mb", "max-memory-limit"),
@@ -230,6 +231,10 @@ fn mu_ac_1_coverage_toml_covers_every_flag_and_table_row() {
             "parity/fixes.toml has no {entry} for {flag}"
         );
     }
+    assert!(
+        coverage.contains("name = \"fix-version-option\""),
+        "parity/coverage.toml does not run --version (MU-49)"
+    );
     let flags: Vec<String> = flags
         .into_iter()
         .filter(|f| PORT_ONLY_FLAGS.iter().all(|(flag, _)| flag != f))

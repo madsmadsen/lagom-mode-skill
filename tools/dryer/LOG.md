@@ -548,3 +548,10 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 - Parity and tests: `parity/fixes.toml` adds the entry `version-option` without approval. Its fixture field names `tests/cli.rs::dr22_version_only_argument_prints_version_and_exits_zero` and states why no parity case shows the difference: the parity runner passes `--root <copy>` before the arguments of a case, and DR-22 applies only when `--version` is the sole argument. With another argument next to `--version`, the port keeps the behavior of today. `tests/cli.rs` adds `dr22_version_...` tests for the output and exit code, the lack of a written file, and the behavior next to another argument.
 - PRD: `docs/prd/dryer.md` adds DR-22 and AC-22, adds `--version` to the non-goals, and adds the option to the deliberate differences of section 7.
 - Proof: `cargo test --manifest-path tools/dryer/Cargo.toml` passes 301 tests. `scripts/check-version.sh` and `bash ci/check-version-test.sh` pass. The full item gate was run after the commit of the work item.
+
+## 2027-01-01: parity case for `--version` (DR-22, R52)
+
+- Reason: the QA scope pass found that the `version-option` entry named no parity case. The runner prepended `--root` to every case, so `--version` could not be the only argument.
+- Change: `parity/run_parity.py` adds `no_root = true` for a case and reads TOML booleans. `parity/coverage.toml` adds the case `version-option` with `no_root = true` and `args = ["--version"]`. `parity/fixes.toml` names the case as its fixture. `parity/expected/version-option/` holds exit 1 and empty stdout for the original, and `parity/expected/version-option/port/` holds exit 0 and `dryer 1.0.0 (rust)`. `tests/parity_expected.rs` mirrors the flag. Tests in `parity/test_run_parity.py` cover both branches and the boolean reader.
+- PRD: `docs/prd/dryer.md` updates DR-2, DR-3, DR-22, AC-6 and AC-22.
+- Proof: `cargo test --manifest-path tools/dryer/Cargo.toml` passes 301 tests, and `python3.12 -B -m unittest parity/test_run_parity.py` passes 60 tests.

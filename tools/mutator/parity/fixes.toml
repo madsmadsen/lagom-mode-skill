@@ -554,8 +554,9 @@ description = """The original rejects --version as an unknown option and exits 1
 end on stdout, prints nothing on stderr, writes no file, and exits 0. The version comes from
 Cargo.toml at build time. The help text lists the option. With another argument next to --version,
 the port keeps the behavior of today and rejects the option."""
-changed_behavior = "When --version is the only argument the port prints its version from Cargo.toml on stdout, prints nothing on stderr, writes no file, and exits 0. The help text lists --version."
-fixture = "tests/cli_exit.rs (project built inline)"
+changed_behavior = "When --version is the only argument the port prints its version from Cargo.toml on stdout, prints nothing on stderr, writes no file, and exits 0. The parity run fix-version-option shows the exit code difference and the stdout difference, and the two help runs show the help line. The help text lists --version."
+fixture = "fixtures/python"
 test = "tests/cli_exit.rs::mu_49_version_only_argument_prints_version_and_exits_zero"
 changes_snapshot_keys_or_shape = false
+changes_exit_code = true
 approved = false

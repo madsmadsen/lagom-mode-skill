@@ -81,6 +81,8 @@ def _toml_value(text):
         return json.loads(text)
     if text.startswith("["):
         return [json.loads(s) for s in _TOML_STRING.findall(text)]
+    if text in ("true", "false"):
+        return text == "true"
     raise ValueError(f"unsupported TOML value: {text}")
 
 
@@ -355,21 +357,21 @@ MIN_TIMING_RUNS = 3
 TIMED_RUNS = 5
 
 
-def run_side(prefix, root, args, env, label, runs=TIMED_RUNS):
+def run_side(prefix, root, args, env, label, runs=TIMED_RUNS, no_root=False):
     """Run one side `runs` times, 5 by default. Run 1 gives the compared result. Runs 2 to
     the last only measure time, each after the old .metrics is gone, so no snapshot of an
     earlier run can pass a check. A timing run must exit like run 1, and the error names
     the case, the side, and the stderr of that run. seconds is the median of the runs
-    (DR-NFR-2, AC-10).
+    (DR-NFR-2, AC-10). A no_root case runs without the --root prefix (DR-22).
     """
     samples = []
     res = None
+    argv = prefix + ([] if no_root else ["--root", str(root)]) + args
     for index in range(runs):
         if index:
             shutil.rmtree(root / ".metrics", ignore_errors=True)
         start = time.perf_counter()
-        proc = subprocess.run(prefix + ["--root", str(root)] + args, cwd=root, env=env,
-                              capture_output=True)
+        proc = subprocess.run(argv, cwd=root, env=env, capture_output=True)
         samples.append(time.perf_counter() - start)
         if index == 0:
             snap = root / ".metrics" / "dry.edn"
@@ -464,16 +466,17 @@ def run_case(case, original_prefix, original_env, port_prefix, runs=TIMED_RUNS):
         tmp = Path(tmp)
         check_path(tmp)
         git_setup = case.get("git_setup")
+        no_root = case.get("no_root", False)
         orig_proj = make_copy(case["fixture"], git_setup, tmp / "original")
         orig = run_side(original_prefix, orig_proj, case["args"], original_env,
-                        f"{case['name']} original", runs)
+                        f"{case['name']} original", runs, no_root=no_root)
         if "Traceback" in orig.stderr:
             raise SystemExit(f"original crashed on {case['name']}:\n{orig.stderr}")
         if port_prefix is None:
             return orig, None
         port_proj = make_copy(case["fixture"], git_setup, tmp / "port")
         port = run_side(port_prefix, port_proj, case["args"], None,
-                        f"{case['name']} port", runs)
+                        f"{case['name']} port", runs, no_root=no_root)
         return orig, port
 
 

@@ -6,8 +6,9 @@
 //! is compared with `parity/expected/<case>/`, which the pinned Python original
 //! recorded with `parity/run_parity.py --record`. The copy-and-run rules mirror
 //! that runner: the copy lives in `proj`, the port gets `--root <copy>` before
-//! the case args, the working directory is the copy, and `changed` cases get the
-//! same git setup.
+//! the case args, except a case with `no_root = true` which gets the args alone
+//! (DR-22), the working directory is the copy, and `changed` cases get the same
+//! git setup.
 //!
 //! Requirement IDs covered here: AC-1, AC-2, AC-7, AC-8, AC-9, DR-2..DR-5,
 //! DR-8, DR-NFR-1, DR-PB-1, DR-PB-4.
@@ -84,6 +85,7 @@ struct Case {
     fixture: String,
     git_setup: Option<String>,
     fix: Option<String>,
+    no_root: bool,
     args: Vec<String>,
     covers: Vec<String>,
 }
@@ -127,6 +129,13 @@ fn load_cases() -> Vec<Case> {
                 .unwrap_or_else(|| panic!("case {name}: fix must be a string"))
                 .to_owned()
         });
+        let no_root = t
+            .get("no_root")
+            .map(|v| {
+                v.as_bool()
+                    .unwrap_or_else(|| panic!("case {name}: no_root must be a boolean"))
+            })
+            .unwrap_or(false);
         assert!(
             names.insert(name.clone()),
             "coverage.toml: duplicate case {name}"
@@ -136,6 +145,7 @@ fn load_cases() -> Vec<Case> {
             fixture,
             git_setup,
             fix,
+            no_root,
             args,
             covers,
         });
@@ -339,10 +349,12 @@ fn normalize_stdout(raw: &[u8], proj: &Path) -> String {
     text
 }
 
-fn run_port(proj: &Path, args: &[String]) -> Result<Snapshot, String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_dryer"))
-        .arg("--root")
-        .arg(proj)
+fn run_port(proj: &Path, args: &[String], no_root: bool) -> Result<Snapshot, String> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dryer"));
+    if !no_root {
+        command.arg("--root").arg(proj);
+    }
+    let out = command
         .args(args)
         .current_dir(proj)
         .output()
@@ -434,7 +446,7 @@ fn check_case(case: &Case) -> Result<Vec<String>, String> {
         _ => None,
     };
     let (_base, proj) = make_copy(&case.fixture, case.git_setup.as_deref())?;
-    let got = run_port(&proj, &case.args)?;
+    let got = run_port(&proj, &case.args, case.no_root)?;
     let mut found = diffs(&recorded, &got);
     if original.is_some_and(|recording| diffs(&recording, &got).is_empty()) {
         found.push("fix case shows no difference from the original".to_owned());
@@ -973,7 +985,7 @@ fn fixture_names() -> Vec<String> {
 /// One default run on a fresh copy of the fixture; returns .metrics/dry.edn bytes.
 fn default_snapshot(fixture: &str) -> Result<Option<Vec<u8>>, String> {
     let (_base, proj) = make_copy(fixture, None)?;
-    Ok(run_port(&proj, &[])?.edn)
+    Ok(run_port(&proj, &[], false)?.edn)
 }
 
 /// DR-NFR-1, AC-7: two runs on fresh copies of each fixture write byte-identical dry.edn.

@@ -75,13 +75,16 @@ Each output line is `PASS`, `FAIL`, or `DIFF-ALLOWED`. The runner exits 1 if any
 shows with `fix = "<id>"`, or with a list of ids when more than one entry
 explains it. When every named id has `approved = true` in `fixes.toml`, a
 `DIFF-ALLOWED` replaces `FAIL`. Mads Madsen approves each entry (MU-PB-6). A run
-that names no fix, or an id that is not approved, prints `FAIL`.
+that names no fix, or an id that is not approved, prints `FAIL`. An entry sets
+`changes_exit_code = true` when the fix changes the exit code of its run, as
+`version-option` does (MU-49).
 
 An approval excuses the stdout difference and the snapshot difference of its
-run, and only those. A mismatch of the exit code, a git status difference, and an
-error stay a `FAIL`, approved or not. An approval is for a difference that the
-fix changes on purpose: a fix that changes the snapshot of a run (for example
-MU-23, MU-24, or MU-26) excuses that snapshot difference too.
+run. It also excuses a mismatch of the exit code when every named fix entry sets
+`changes_exit_code = true` (MU-49). A git status difference and an error stay a
+`FAIL`, approved or not. An approval is for a difference that the fix changes on
+purpose: a fix that changes the snapshot of a run (for example MU-23, MU-24, or
+MU-26) excuses that snapshot difference too.
 
 The runner compares fix ids, not fixture paths. One approval therefore
 excuses only the runs that name it. The metrics excuse is exercised by unit rows

@@ -928,3 +928,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Parity and tests: `parity/fixes.toml` adds the entry `version-option` without approval. `parity/fixtures/version-option/app.py.txt` and the run `fix-version-option` in `coverage.toml` show the difference. `parity/recorded/fix-version-option/` holds the recorded original side: exit 1, empty stdout, and the help text on stderr. `tests/fixes.rs` adds `fix_version_option_prints_the_version_and_exits_zero`, and `tests/cli.rs` adds `cr_52_version_...` tests for the output and exit code, the lack of a written file, the behavior next to another argument (`--no-coverage --explain --version`), and the help line.
 - PRD: `docs/prd/crapper.md` adds CR-52 and AC-65, adds `--version` to the non-goals, and adds the option to the deliberate differences of section 7.
 - Proof: `cargo test --manifest-path tools/crapper/Cargo.toml -- --skip ac_24_fixes_entries_approved` passes 825 tests. `ac_24_fixes_entries_approved` fails as expected until Mads Madsen approves `version-option`. `scripts/check-version.sh` and `bash ci/check-version-test.sh` pass. The full item gate was run after the commit of the work item.
+
+## 2027-01-01: PRD exception for `--version` (CR-52, R51)
+
+- Reason: the QA scope pass found that CR-2, CR-3 and AC-9 said without exception that the port rejects every flag the original rejects, which contradicts CR-52.
+- Change: `docs/prd/crapper.md` names the sole-argument `--version` exception in CR-2, CR-3 and AC-9.
+- Proof: no behavior changes. The text now agrees with CR-52 and the parity run `fix-version-option`.

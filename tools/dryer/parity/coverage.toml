@@ -1,6 +1,7 @@
 # Parity cases. Each case copies fixtures/<fixture>/ into a fresh temp directory,
 # once for the original and once for the port. The runner prepends
-# `--root <copy>` to `args` and runs with cwd set to the copy.
+# `--root <copy>` to `args` and runs with cwd set to the copy. A case with
+# `no_root = true` runs its args without the `--root` prefix (DR-22).
 #
 # git_setup = "changed" commits the fixture, then appends a comment to the first
 # two sorted source files (the second is staged), and adds an untracked copy of
@@ -381,3 +382,14 @@ fix = "contained-forms-do-not-pair"
 covers = [
   "row:python:contained-form-no-pair",
 ]
+
+# DR-22: --version is the only argument. The original rejects the unknown option and exits 1.
+# no_root runs both sides without --root, so the port sees --version as its only argument.
+# The case carries the fix id, so the runner compares the port with
+# parity/expected/version-option/port/, not with the original.
+[[case]]
+name = "version-option"
+fixture = "python"
+no_root = true
+args = ["--version"]
+fix = "version-option"

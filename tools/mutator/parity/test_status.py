@@ -79,6 +79,30 @@ class StatusFor(unittest.TestCase):
         both = APPROVED | {"worker-cap-half-the-cores"}
         self.assertEqual(run.status_for(PROBLEM, entry, both), "DIFF-ALLOWED")
 
+    def test_ac_1_and_mu_49_an_exit_code_difference_needs_a_fix_that_changes_it(self):
+        version = {"fix": "version-option"}
+        approved = {"version-option"}
+        problems = ["exit 1 (original) vs 0 (port)", "stdout differs in 1 lines"]
+        self.assertEqual(
+            run.status_for(problems, version, approved, {"version-option"}),
+            "DIFF-ALLOWED",
+        )
+        self.assertEqual(run.status_for(problems, version, approved), "DIFF-ALLOWED")
+        self.assertEqual(run.status_for(problems, version, approved, set()), "FAIL")
+        both = {"fix": ["version-option", "max-memory-limit"]}
+        self.assertEqual(
+            run.status_for(problems, both, approved | {"max-memory-limit"},
+                           {"version-option"}),
+            "FAIL",
+        )
+
+
+class WorkerCapped(unittest.TestCase):
+    def test_mu_49_a_version_only_run_has_no_worker_flag(self):
+        self.assertEqual(run.worker_capped(["--version"], None), ["--version"])
+        self.assertEqual(run.worker_capped(["--no-coverage"], None),
+                         ["--no-coverage", "--max-workers", "2"])
+
 
 def side(tree: str = "/r", code: int = 0, stdout: str = "", stderr: str = "",
          metrics: dict | None = None, status: list[str] | None = None):
@@ -142,6 +166,31 @@ class ApprovedFixIds(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
             self.assertEqual(run.approved_fix_ids(path), set())
 
+    def test_mu_49_only_entries_with_changes_exit_code_true_change_the_exit_code(self):
+        text = (
+            "[[fix]]\n"
+            'id = "changes"\n'
+            "changes_exit_code = true\n"
+            "\n"
+            "[[fix]]\n"
+            'id = "keeps"\n'
+            "changes_exit_code = false\n"
+            "\n"
+            "[[fix]]\n"
+            'id = "missing"\n'
+            "\n"
+            "[[fix]]\n"
+            "changes_exit_code = true\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixes.toml"
+            path.write_text(text, encoding="utf-8")
+            self.assertEqual(run.exit_change_fix_ids(path), {"changes"})
+
+    def test_mu_49_the_real_fixes_toml_marks_version_option_as_exit_change(self):
+        self.assertIn("version-option", run.exit_change_fix_ids())
+        self.assertNotIn("version-option", run.approved_fix_ids())
+
     def test_mu_pb_6_the_real_fixes_toml_has_these_approved_ids(self):
         # AGENTS.md "Parity with the original" rule 3: only Mads Madsen approves an
         # entry. He approved the first eight on 2026-11-20, eight more on 2026-11-29,
@@ -175,6 +224,13 @@ class CoverageFixIds(unittest.TestCase):
         named = {fix for entry in entries for fix in run.named_fixes(entry)}
         self.assertTrue(named, "coverage.toml names no fix")
         self.assertEqual(named - known, set())
+
+    def test_mu_49_coverage_runs_the_version_option_alone(self):
+        entries = run.tomllib.loads(run.COVERAGE_TOML.read_text(encoding="utf-8"))["run"]
+        found = [entry for entry in entries if entry.get("name") == "fix-version-option"]
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]["args"], ["--version"])
+        self.assertEqual(found[0]["fix"], "version-option")
 
 
 if __name__ == "__main__":

@@ -182,6 +182,13 @@ args = ["--bogus"]
 expect_exit = 1
 covers = ["exit 1"]
 
+# MU-49: --version is the only argument. The original rejects the unknown option and exits 1.
+[[run]]
+name = "fix-version-option"
+fixture = "fixtures/python"
+args = ["--version"]
+fix = "version-option"
+
 [[run]]
 name = "usage-missing-value"
 fixture = "fixtures/python"

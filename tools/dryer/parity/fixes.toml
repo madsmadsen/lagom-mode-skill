@@ -227,7 +227,7 @@ approved_by = "Mads Madsen"
 [[fix]]
 id = "version-option"
 requirement = "DR-22"
-fixture = "tests/cli.rs::dr22_version_only_argument_prints_version_and_exits_zero (no inline project: no parity case shows this difference, because the parity runner passes --root <copy> before the arguments, and DR-22 applies only when --version is the sole argument)"
+fixture = "version-option"
 upstream = "none: the version option is not an upstream issue or pull request."
 original_behavior = "The original rejects --version as an unknown option, prints the message and the help on stderr, prints nothing on stdout, and exits 1."
 changed_behavior = "When --version is the only argument, the port prints `dryer <version> (rust)` and a line end on stdout, prints nothing on stderr, writes no file, and exits 0 (DR-22). The help text lists --version. With another argument next to --version, the port keeps the behavior of today."
