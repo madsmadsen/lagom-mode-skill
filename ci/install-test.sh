@@ -2110,6 +2110,30 @@ case_backup_folder_symlink_stops() {
   return 0
 }
 
+case_backup_folder_inside_tool_target_stops() {
+  setup_case backup-folder-inside-tool-target-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  snapshot_install > "$case_dir/before"
+  tool_target="$case_bin/crapper"
+  run_xdg="$tool_target"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  run_xdg="$case_data"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "inside the tool target $tool_target" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a backup folder inside a tool target changed the install"
+    return 1
+  fi
+  if [ -e "$tool_target/lagom-mode" ]; then
+    fail "a backup folder inside a tool target created $tool_target/lagom-mode"
+    return 1
+  fi
+  return 0
+}
+
 case_bin_dir_backup_folder_overlap_stops() {
   setup_case bin-dir-backup-folder-overlap-stops || return 1
   run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
@@ -2230,6 +2254,7 @@ run_case receipt-in-skills-folder-force-stops case_receipt_in_skills_folder_forc
 run_case receipt-folder-symlink-stops case_receipt_folder_symlink_stops
 run_case backup-folder-symlink-stops case_backup_folder_symlink_stops
 run_case bin-dir-backup-folder-overlap-stops case_bin_dir_backup_folder_overlap_stops
+run_case backup-folder-inside-tool-target-stops case_backup_folder_inside_tool_target_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1

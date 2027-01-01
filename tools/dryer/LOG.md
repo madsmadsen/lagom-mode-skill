@@ -689,3 +689,9 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 - Change: `install.sh` makes `check_tool_targets` stop when a tool target is in the receipt backup folder or the backup folder is inside a tool target, and makes the backup overlap messages in `check_skill_target_overlap` name moving or removing the backup folder. `ci/install-test.sh` adds `bin-dir-backup-folder-overlap-stops` and checks the new advice in `backup-folder-symlink-stops`. `docs/prd/release.md` states the tool target and backup folder rule in RL-10 case 5, clarifies RL-10 case 6, and lists the new case. No dryer source changed.
 - Proof: `bash ci/install-test.sh` prints 61 PASS lines and exits 0.
 
+## 2027-01-01: install fix for plan versions-and-install work item W4, round 7 (RL-6 to RL-12, R4, R41, R44)
+
+- Reason: findings F68 and F69 of plan `versions-and-install` work item W4 changed the release PRD, the install test, and the logs. F68: RL-10 case 6 in `docs/prd/release.md` stated that a skill target is not the receipt folder or the backup folder, which is the opposite of the stop condition that `check_skill_target_overlap` enforces. F69: no test reached the stop in `check_tool_targets` when the bin folder puts the backup folder inside a tool target. F61 stays fixed from 0cb3b51 and only needs its closure by the security review; F50 stays fixed from efd6a06 and only needs its closure by the security review; F56 and F57 stay fixed from 8d57072.
+- Change: `docs/prd/release.md` states the stop condition in RL-10 case 6 and lists `backup-folder-inside-tool-target-stops`. `ci/install-test.sh` adds `backup-folder-inside-tool-target-stops`, which puts `XDG_DATA_HOME` at a tool target, expects exit 1 with the backup-folder message, and checks that the install is unchanged. No dryer source changed.
+- Proof: `bash ci/install-test.sh` and `/bin/bash ci/install-test.sh` print 62 PASS lines and exit 0.
+
