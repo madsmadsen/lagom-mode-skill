@@ -552,6 +552,18 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 ## 2027-01-01: parity case for `--version` (DR-22, R52)
 
 - Reason: the QA scope pass found that the `version-option` entry named no parity case. The runner prepended `--root` to every case, so `--version` could not be the only argument.
-- Change: `parity/run_parity.py` adds `no_root = true` for a case and reads TOML booleans. `parity/coverage.toml` adds the case `version-option` with `no_root = true` and `args = ["--version"]`. `parity/fixes.toml` names the case as its fixture. `parity/expected/version-option/` holds exit 1 and empty stdout for the original, and `parity/expected/version-option/port/` holds exit 0 and `dryer 1.0.0 (rust)`. `tests/parity_expected.rs` mirrors the flag. Tests in `parity/test_run_parity.py` cover both branches and the boolean reader.
+- Change: `parity/run_parity.py` adds `no_root = true` for a case and reads TOML booleans. `parity/coverage.toml` adds the case `version-option` with `no_root = true` and `args = ["--version"]`. `parity/fixes.toml` names the case as its fixture. `parity/expected/version-option/` holds exit 1 and empty stdout for the original, and `parity/expected/version-option/port/` holds exit 0 and `dryer <VERSION> (rust)`. `tests/parity_expected.rs` mirrors the flag. Tests in `parity/test_run_parity.py` cover both branches and the boolean reader.
 - PRD: `docs/prd/dryer.md` updates DR-2, DR-3, DR-22, AC-6 and AC-22.
 - Proof: `cargo test --manifest-path tools/dryer/Cargo.toml` passes 301 tests, and `python3.12 -B -m unittest parity/test_run_parity.py` passes 60 tests.
+
+## 2027-01-01: help parity entries for `--version` and the version placeholder (DR-22, R49, R52)
+
+- Reason: the help text of the port now lists `--version`, so the `help-long` and `help-short` parity cases differ from the original in one more line. The `version-option` recording also must not pin the version number of one release. Commit 8c43edf for plan `versions-and-install` work item W1 made these changes with an empty message body, so this entry gives the reason.
+- Change: `parity/fixes.toml` adds the entries `help-long-lists-version-option` and `help-short-lists-version-option` without `approved_by` for the DR-22 help line. `tests/cli.rs` adds `dr22_help_lists_version_option`, which checks that `--help` and `-h` list `--version`. `tests/parity_expected.rs` compares the new help recordings. `parity/run_parity.py` `normalize_stdout` and `tests/parity_expected.rs` replace the printed `dryer <version> (rust)` line with `dryer <VERSION> (rust)`, and `parity/expected/version-option/port/stdout` holds that placeholder. `docs/prd/dryer.md` updates DR-22 and AC-22.
+- Correction: the earlier "parity case for `--version`" entry said that `parity/expected/version-option/port/stdout` holds `dryer 1.0.0 (rust)`. It holds `dryer <VERSION> (rust)`, because the runner normalizes the version line.
+
+## 2027-01-01: per-entry approval verdict in the parity runner (DR-PB-6)
+
+- Reason: QA scope finding F10. A parity fixture can have several `[[fix]]` entries, and `judge` marked the whole case accepted when one entry had `approved_by`. It then printed every entry of the case on the `accepted by:` line, also an entry without approval.
+- Change: `parity/run_parity.py` `judge` returns ACCEPTED only when every entry of the case is approved, and PENDING otherwise. `report_case` prints the approved ids on the `accepted by:` line and the unapproved ids on the `awaiting approval by:` line. `parity/test_run_parity.py` adds `test_dr_pb_6_each_fix_entry_of_a_case_has_its_own_approval_state`, which covers a mixed case, all approved entries, and all pending entries.
+- Proof: `python3.12 -B -m unittest parity/test_run_parity.py` passes 62 tests.

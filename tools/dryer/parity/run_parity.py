@@ -310,15 +310,16 @@ def load_fixes():
 
 
 def judge(diffs, case_fixes, differs):
-    """Status of one case: PASS, ACCEPTED (approved fix), PENDING (unapproved fix), or FAIL.
+    """Status of one case: PASS, ACCEPTED (approved fixes), PENDING (unapproved fix), or FAIL.
 
     A fix case passes only when the port matches its recorded expected output and
-    still differs from the original.
+    still differs from the original. It is ACCEPTED only when every fix entry of
+    the case is approved, and PENDING when one of them is not (DR-PB-6).
     """
     if case_fixes:
         if diffs or not differs:
             return "FAIL"
-        if any(fix.get("approved_by") for fix in case_fixes):
+        if all(fix.get("approved_by") for fix in case_fixes):
             return "ACCEPTED"
         return "PENDING"
     return "PASS" if not diffs else "FAIL"
@@ -518,8 +519,12 @@ def report_case(name, case_fixes, orig, port, timing=False):
     for line in diffs:
         print(f"    {line}")
     if status in ("ACCEPTED", "PENDING"):
-        ids = ", ".join(fix["id"] for fix in case_fixes)
-        print(f"    {'accepted' if status == 'ACCEPTED' else 'awaiting approval'} by: {ids}")
+        approved = [fix["id"] for fix in case_fixes if fix.get("approved_by")]
+        pending = [fix["id"] for fix in case_fixes if not fix.get("approved_by")]
+        if approved:
+            print(f"    accepted by: {', '.join(approved)}")
+        if pending:
+            print(f"    awaiting approval by: {', '.join(pending)}")
     return status
 
 

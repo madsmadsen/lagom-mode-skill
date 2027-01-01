@@ -704,6 +704,52 @@ class RunSide(unittest.TestCase):
             self.assertEqual(status, "FAIL")
             self.assertIn("timing: port median 9.000s", text)
 
+    # DR-PB-6: each fix entry of a fixture has its own approval state. A case
+    # waits for approval when one entry is not approved, and it names each id
+    # under its own line.
+    def test_dr_pb_6_each_fix_entry_of_a_case_has_its_own_approval_state(self):
+        base = self.root.parent
+        expected = base / "expected"
+        mixed = [
+            {"id": "ok", "fixture": "fixed", "approved_by": "Mads Madsen"},
+            {"id": "new", "fixture": "fixed"},
+        ]
+        approved = [
+            {"id": "ok", "fixture": "fixed", "approved_by": "Mads Madsen"},
+            {"id": "old", "fixture": "fixed", "approved_by": "Mads Madsen"},
+        ]
+        pending = [
+            {"id": "new", "fixture": "fixed"},
+            {"id": "next", "fixture": "fixed"},
+        ]
+        (expected / "fixed" / "port").mkdir(parents=True)
+        (expected / "fixed" / "port" / "exit_code").write_text("0\n", encoding="utf-8")
+        (expected / "fixed" / "port" / "stdout").write_text("port\n", encoding="utf-8")
+        recorded = run.Result(0, "port\n", None, 0.0, "")
+        orig = run.Result(0, "orig\n", None, 0.0, "")
+
+        def speak(fixes):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                status = run.report_case("fixed", fixes, orig, recorded)
+            return status, out.getvalue()
+
+        with mock.patch.object(run, "EXPECTED", expected):
+            status, text = speak(mixed)
+            self.assertEqual(status, "PENDING")
+            self.assertIn("accepted by: ok\n", text)
+            self.assertIn("awaiting approval by: new\n", text)
+            self.assertNotIn("accepted by: ok, new", text)
+            self.assertNotIn("awaiting approval by: ok", text)
+            status, text = speak(approved)
+            self.assertEqual(status, "ACCEPTED")
+            self.assertIn("accepted by: ok, old\n", text)
+            self.assertNotIn("awaiting approval", text)
+            status, text = speak(pending)
+            self.assertEqual(status, "PENDING")
+            self.assertIn("awaiting approval by: new, next\n", text)
+            self.assertNotIn("accepted by", text)
+
     # AC-10: check counts each case once, so the summary line reports the number
     # of cases that failed. It prints one line for each case.
     def test_ac_10_check_counts_one_failure_as_one(self):
