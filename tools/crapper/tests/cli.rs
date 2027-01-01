@@ -121,29 +121,15 @@ fn cr_52_version_only_argument_prints_version_and_exits_zero() {
 #[test]
 fn cr_52_version_only_argument_writes_no_file() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let before = dir_entries(dir.path());
+    let count = || fs::read_dir(dir.path()).expect("read dir").count();
+    assert_eq!(count(), 0);
     let output = Command::new(env!("CARGO_BIN_EXE_crapper"))
         .arg("--version")
         .current_dir(dir.path())
         .output()
         .expect("crapper binary runs");
     assert_eq!(exit_code(&output), 0);
-    assert_eq!(dir_entries(dir.path()), before);
-}
-
-fn dir_entries(root: &Path) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(root)
-        .expect("read dir")
-        .map(|entry| {
-            entry
-                .expect("dir entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    names.sort();
-    names
+    assert_eq!(count(), 0);
 }
 
 // CR-52: the help text lists --version.
