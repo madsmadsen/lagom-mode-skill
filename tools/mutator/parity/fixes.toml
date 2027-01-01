@@ -545,3 +545,17 @@ fixture = "src/cover_run.rs (unit test)"
 test = "src/cover_run.rs::mu_48_blood_coverage_runs_blood_cov_per_package"
 changes_snapshot_keys_or_shape = false
 approved = true
+
+[[fix]]
+id = "version-option"
+requirement = "MU-49"
+description = """The original rejects --version as an unknown option and exits 1. The port adds --version
+(MU-49). When --version is the only argument, the port prints `mutator <version> (rust)` and a line
+end on stdout, prints nothing on stderr, writes no file, and exits 0. The version comes from
+Cargo.toml at build time. The help text lists the option. With another argument next to --version,
+the port keeps the behavior of today and rejects the option."""
+changed_behavior = "When --version is the only argument the port prints its version from Cargo.toml on stdout, prints nothing on stderr, writes no file, and exits 0. The help text lists --version."
+fixture = "tests/cli_exit.rs (project built inline)"
+test = "tests/cli_exit.rs::mu_49_version_only_argument_prints_version_and_exits_zero"
+changes_snapshot_keys_or_shape = false
+approved = false

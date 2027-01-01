@@ -207,7 +207,8 @@ fn help_flags() -> Vec<String> {
 
 /// Flags that the original does not have. Each one has a fix in fixes.toml (MU-PB-3), and a
 /// parity run cannot pass on it, so coverage.toml does not run it.
-const PORT_ONLY_FLAGS: [(&str, &str); 4] = [
+const PORT_ONLY_FLAGS: [(&str, &str); 5] = [
+    ("--version", "version-option"),
     ("--max-memory-mb", "max-memory-limit"),
     ("--coverage-only", "coverage-only"),
     ("--coverage-report", "coverage-report"),

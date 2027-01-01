@@ -38,6 +38,7 @@ class.
 
 Options:
   -h, --help                    Print this help and exit.
+  --version                     Print the version and exit.
   --root <path>                 Project root. Metrics are written here.
                                 Default: the current directory.
   -s, --source-root <path>      Walk this tree instead of the project root.
@@ -1147,6 +1148,10 @@ fn execute_with(options: &Options, root: &Path, files: &[PathBuf], read_host: Ho
 
 /// Runs the command line and returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
+    if args.len() == 1 && args[0] == "--version" {
+        println!("mutator {} (rust)", env!("CARGO_PKG_VERSION"));
+        return 0;
+    }
     let options = parse_args(args);
     if options.action == Action::Help {
         return print_help(&options);

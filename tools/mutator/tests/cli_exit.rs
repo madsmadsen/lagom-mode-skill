@@ -27,6 +27,59 @@ fn mu_1_help_prints_usage_on_stdout_and_exits_0() {
     assert!(out.stderr.is_empty(), "stderr: {}", out.stderr);
 }
 
+/// MU-49, fix version-option: --version is the only argument. It prints the version from
+/// Cargo.toml and a line end on stdout, prints nothing on stderr, and exits 0.
+#[test]
+fn mu_49_version_only_argument_prints_version_and_exits_zero() {
+    let dir = project();
+    let out = run(dir.path(), &["--version"]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert_eq!(
+        out.stdout,
+        format!("mutator {} (rust)\n", env!("CARGO_PKG_VERSION"))
+    );
+    assert!(out.stderr.is_empty(), "stderr: {}", out.stderr);
+}
+
+/// MU-49: --version as the only argument writes no file.
+#[test]
+fn mu_49_version_only_argument_writes_no_file() {
+    let dir = project();
+    let before = dir_entries(dir.path());
+    let out = run(dir.path(), &["--version"]);
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    assert_eq!(dir_entries(dir.path()), before);
+}
+
+fn dir_entries(root: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root)
+        .expect("read dir")
+        .map(|entry| {
+            entry
+                .expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// MU-49, R50: with another argument next to --version, the behavior of today stays.
+#[test]
+fn mu_49_version_with_another_argument_keeps_today_behavior() {
+    let dir = project();
+    let out = run(dir.path(), &["--scan", "--version"]);
+    assert_eq!(out.code, 1);
+    assert!(out.stdout.is_empty(), "stdout: {}", out.stdout);
+    assert!(
+        out.stderr.contains("Unknown option: --version"),
+        "stderr: {}",
+        out.stderr
+    );
+}
+
 /// AC-10 / MU-2: every invocation the original rejects exits 1, names the problem on
 /// stderr, prints the help text, and writes nothing to stdout.
 #[test]
