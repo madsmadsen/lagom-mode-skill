@@ -970,3 +970,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Reason: findings F38, F39, F40, F41, and F42 of plan `versions-and-install` work item W2 (round 6) changed `install.sh`, its test, the release PRD, and the logs.
 - Change: `install.sh` prints the PATH line with single-quote shell quoting, compares tool and skills folder paths by file system case, and allows a receipt-backed folder to be replaced by the new file. `ci/install-test.sh` extends `bin-dir-matches-skills-dir-stops` and `bin-dir-special-characters-path-line` and adds `skill-folder-from-receipt-replaced`. `docs/prd/release.md` describes the new folder and case rules and lists the new case. No crapper source changed.
 - Proof: `bash ci/install-test.sh` prints 41 PASS lines and exits 0 with Bash 3.2 and Bash 5.
+
+## 2027-01-01: install fixes from the W2 review, round 7 (RL-6 to RL-12, R4, R44)
+
+- Reason: finding F43 of plan `versions-and-install` work item W2 (round 7) changed `install.sh`, its test, the release PRD, and the logs.
+- Change: `install.sh` compares receipt skills folders, receipt checksums, and PATH entries by file system case with `same_path`. `ci/install-test.sh` adds `skills-dir-case-uses-receipt` and `path-case-matches-bin-dir`. `docs/prd/release.md` records the case rule for the receipt and PATH and lists the two new cases. No crapper source changed.
+- Proof: `bash ci/install-test.sh` prints 43 PASS lines and exits 0 with Bash 3.2 and Bash 5.

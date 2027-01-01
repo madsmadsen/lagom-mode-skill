@@ -152,7 +152,7 @@ sha256_file() {
 }
 
 old_checksum_for() {
-  local _want="$1" _line _rest _sum _path
+  local _want="$1" _line _rest _sum _path _want_key
   [ "$receipt_exists" -eq 1 ] || return 0
   while IFS= read -r _line || [ -n "$_line" ]; do
     case "$_line" in
@@ -161,6 +161,20 @@ old_checksum_for() {
         _sum="${_rest%% *}"
         _path="${_rest#* }"
         if [ "$_path" = "$_want" ]; then
+          printf '%s\n' "$_sum"
+          return 0
+        fi
+        ;;
+    esac
+  done < "$receipt_path"
+  _want_key="$(path_case_key "$_want")"
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    case "$_line" in
+      "sha256 "*)
+        _rest="${_line#sha256 }"
+        _sum="${_rest%% *}"
+        _path="${_rest#* }"
+        if [ "$(path_case_key "$_path")" = "$_want_key" ]; then
           printf '%s\n' "$_sum"
           return 0
         fi
@@ -191,6 +205,13 @@ path_case_key() {
   printf '%s\n' "$_path"
 }
 
+same_path() {
+  if [ "$1" = "$2" ]; then
+    return 0
+  fi
+  [ "$(path_case_key "$1")" = "$(path_case_key "$2")" ]
+}
+
 folder_matches_receipt() {
   local _folder="$1" _files _file _sum _old _count=0
   [ "$receipt_exists" -eq 1 ] || return 1
@@ -218,7 +239,7 @@ add_unique_dir() {
     return 0
   fi
   while [ "$_i" -lt "$skills_count" ]; do
-    if [ "${skills_dirs[$_i]}" = "$_dir" ]; then
+    if same_path "${skills_dirs[$_i]}" "$_dir"; then
       return 0
     fi
     _i=$((_i + 1))
@@ -242,7 +263,7 @@ find_conflict_for_tool() {
       _entry="."
     fi
     _canon="$(abs_path "$_entry")"
-    if [ "$_canon" = "$bin_dir" ]; then
+    if same_path "$_canon" "$bin_dir"; then
       return 0
     fi
     _candidate="$_entry/$_tool"
@@ -895,7 +916,7 @@ while [ -n "$path_rest" ]; do
   if [ -z "$path_entry" ]; then
     path_entry="."
   fi
-  if [ "$(abs_path "$path_entry")" = "$bin_dir" ]; then
+  if same_path "$(abs_path "$path_entry")" "$bin_dir"; then
     bin_on_path=1
     break
   fi
@@ -907,7 +928,7 @@ for tool in crapper dryer mutator; do
   if [ -n "$conflict_path" ]; then
     path_conflicts=1
     err "Another $tool comes before $bin_dir on PATH: $conflict_path"
-    if [ "$conflict_dir" = "$cargo_bin_dir" ]; then
+    if same_path "$conflict_dir" "$cargo_bin_dir"; then
       err "Remove it with: cargo uninstall $tool"
     else
       err "Remove it or put $bin_dir before its folder on PATH."
