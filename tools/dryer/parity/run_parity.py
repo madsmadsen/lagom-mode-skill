@@ -325,11 +325,14 @@ def judge(diffs, case_fixes, differs):
 
 
 # ---------------------------------------------------------------- running
+_VERSION_LINE = re.compile(r"(?m)^dryer \d+\.\d+\.\d+ \(rust\)$")
+
+
 def normalize_stdout(raw, root):
     text = raw.decode("utf-8", "replace")
     for path in sorted({str(root), os.path.realpath(root)}, key=len, reverse=True):
         text = text.replace(path, "<ROOT>")
-    return text
+    return _VERSION_LINE.sub("dryer <VERSION> (rust)", text)
 
 
 def median_seconds(samples):

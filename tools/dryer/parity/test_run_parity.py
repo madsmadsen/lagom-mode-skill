@@ -245,6 +245,18 @@ class RunSide(unittest.TestCase):
                                {"PATH": "/usr/bin:/bin"}, "case port", 1)
         self.assertEqual(default.stdout, "--root|<ROOT>|--version|")
 
+    # DR-22: the recorded version line holds <VERSION>, so a new dryer version
+    # does not make a recorded port output differ.
+    def test_dr22_normalize_stdout_writes_the_version_line_with_a_placeholder(self):
+        self.assertEqual(
+            run.normalize_stdout(b"dryer 1.2.3 (rust)\n", self.root),
+            "dryer <VERSION> (rust)\n",
+        )
+        self.assertEqual(
+            run.normalize_stdout(b"dryer 0.9.0 (rust)\nother 1.2.3 (rust)\n", self.root),
+            "dryer <VERSION> (rust)\nother 1.2.3 (rust)\n",
+        )
+
     # DR-NFR-2: the reported time is the median of the 5 runs. The stub records
     # the samples and returns 123.456, and the fake clock gives spans 1 to 5.
     def test_dr_nfr_2_the_reported_time_is_the_median_of_five_samples(self):

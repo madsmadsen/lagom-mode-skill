@@ -764,3 +764,19 @@ fn dr22_version_with_another_argument_keeps_today_behavior() {
         stderr_of(&out)
     );
 }
+
+// DR-22, fixes help-long-lists-version-option and help-short-lists-version-option:
+// the help text lists --version.
+#[test]
+fn dr22_help_lists_version_option() {
+    let project = Project::new();
+    for flag in ["--help", "-h"] {
+        let out = project.run(&[flag]);
+        assert_eq!(out.status.code(), Some(0), "{flag}: {}", stderr_of(&out));
+        assert!(
+            text_of(&out).contains("  --version                     Print the version and exit."),
+            "{flag}: {}",
+            text_of(&out)
+        );
+    }
+}

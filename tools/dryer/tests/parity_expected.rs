@@ -333,7 +333,8 @@ struct Snapshot {
 }
 
 /// Replaces the copy path (as given and canonical) with <ROOT>, longest first,
-/// the same way run_parity.py normalize_stdout does.
+/// and the version line with `dryer <VERSION> (rust)`, the same way
+/// run_parity.py normalize_stdout does.
 fn normalize_stdout(raw: &[u8], proj: &Path) -> String {
     let mut text = String::from_utf8_lossy(raw).into_owned();
     let mut forms = vec![proj.display().to_string()];
@@ -346,7 +347,10 @@ fn normalize_stdout(raw: &[u8], proj: &Path) -> String {
     for form in forms {
         text = text.replace(&form, "<ROOT>");
     }
-    text
+    let version = Regex::new(r"(?m)^dryer \d+\.\d+\.\d+ \(rust\)$").expect("version regex");
+    version
+        .replace_all(&text, "dryer <VERSION> (rust)")
+        .into_owned()
 }
 
 fn run_port(proj: &Path, args: &[String], no_root: bool) -> Result<Snapshot, String> {
