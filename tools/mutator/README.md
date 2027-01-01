@@ -37,6 +37,7 @@ mutator --no-coverage                # treat every site as covered
 mutator --test-command "pytest -q tests/test_demo.py"
 mutator --max-workers 3 src/demo/core.clj
 mutator --max-memory-mb 1024         # memory of all test commands together (default = 50% of the host memory, 0 = the default, at most 80%)
+mutator --version                    # print the version and exit (MU-49)
 ```
 
 `mutator --help` lists every flag. Flags, arguments, exit codes, and snapshots match the original,
@@ -308,6 +309,10 @@ and its test. Mads Madsen approves each entry (MU-PB-6).
     `target/coverage/blood/<slug>/lcov.info`, and the root folder writes
     `target/coverage/blood/lcov.info`. The port reads the report as `lcov.info`, and
     `--coverage-report` and `--coverage-only` work with it. The original reads no Blood file.
+31. `version-option` (MU-49). The option `--version`, when it is the only argument, prints
+    `mutator <version> (rust)` on stdout, prints nothing on stderr, writes no file, and exits 0.
+    With another argument next to it, the port keeps the behavior of the original. The original
+    rejects `--version` with exit 1.
 
 ## Matching test first
 

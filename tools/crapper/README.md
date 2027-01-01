@@ -37,6 +37,7 @@ crapper --coverage-command '<cmd>'   # run your own coverage command
 crapper --coverage-basis line        # LCOV rule: line, branch, or auto (CR-48)
 crapper --explain choose             # print how a function's coverage was found (CR-47)
 crapper --root <path> -s <tree>      # project root and source trees
+crapper --version                    # print the version and exit (CR-52)
 ```
 
 It prints a table on stdout (worst score first) and writes `.metrics/crap.edn`. Exit codes: `0` ok, `1` bad arguments or a file that cannot be read, `2` threshold exceeded, `4` coverage command failed, `5` coverage report incomplete or in conflict, `6` no row to check against `--threshold`. A Git failure under `--changed` returns the exit code of Git.
@@ -106,5 +107,6 @@ The approved differences from the original are listed in `parity/fixes.toml`. Ea
 - CR-49: Under `--coverage-basis auto`, an LCOV row with fewer branch records than its decision points uses line coverage.
 - CR-50: The table has a last column `Basis` with the coverage rule of the row. The snapshot keeps the keys of the original.
 - CR-51: Blood files are scored with the vendored `tree-sitter-blood` grammar. Blood coverage runs `blood-cov` from `PATH` once for each folder of `package.blood` and reads its LCOV report. The original reads no Blood.
+- CR-52: The option `--version`, when it is the only argument, prints `crapper <version> (rust)` and exits `0`. The original rejects the option with exit `1`.
 
 The naming corpus (CR-35) is the set of sources and expected rows in `tests/naming/` that `crapper` and `mutator` both check, so `crapper --lines` and `mutator --lines` name the same function. `mutator` keeps a copy of the same files. `NAMING_REGENERATE=1 cargo test --test naming_parity` makes the rows from the scanner of `crapper`, and `ci/naming-corpus.sh check|sync` compares or copies the two copies.

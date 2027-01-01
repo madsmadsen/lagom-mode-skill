@@ -43,6 +43,7 @@ Options:
 | Flag | Meaning |
 | --- | --- |
 | `-h`, `--help` | Print the help and exit. |
+| `--version` | Print the version and exit. |
 | `--root <path>` | Set the project root. dryer writes the metrics here. Default: the current directory. |
 | `-s`, `--source-root <path>` | Walk this tree instead of the project root. You can repeat this flag. |
 | `--changed` | Compare the added and modified source files from `git status`. |
@@ -81,6 +82,7 @@ The snapshot is `.metrics/dry.edn`. It uses EDN, the Clojure data format. The sa
 ## Differences from the original and the PRD
 
 - The port needs no Python at run time. Python runs only in the parity runner (see below).
+- The port has the option `--version` (DR-22). When it is the only argument, it prints `dryer <version> (rust)` on stdout and exits `0`. The original rejects the option with exit `1`.
 - The port runs the scan on a worker thread and exits `70` when that thread does not start or when it panics (DR-13). The original runs on its main thread and never exits `70`. A panic also prints the message of the default Rust panic hook on standard error.
 - The port reads C# (`.cs`) files with the TypeScript rules of the port (DR-20). It keeps the operator `??=` for TypeScript and C#, where the original drops it (DR-19).
 - The port reads Blood (`.blood`) files with the vendored grammar of `anomalyco/tree-sitter-blood` at commit `53868306130cb4039580b2d12bf9d57684f93ab8` (DR-21). The grammar has no Rust package, so the crate copies its source and compiles it at build time.

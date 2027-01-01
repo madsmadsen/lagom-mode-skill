@@ -3,6 +3,7 @@
 //! Port of src/mutator/cli.py.
 
 use std::collections::{BTreeSet, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::str::FromStr;
@@ -1149,7 +1150,11 @@ fn execute_with(options: &Options, root: &Path, files: &[PathBuf], read_host: Ho
 /// Runs the command line and returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
     if args.len() == 1 && args[0] == "--version" {
-        println!("mutator {} (rust)", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(
+            std::io::stdout(),
+            "mutator {} (rust)",
+            env!("CARGO_PKG_VERSION")
+        );
         return 0;
     }
     let options = parse_args(args);

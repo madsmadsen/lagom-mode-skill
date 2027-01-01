@@ -41,6 +41,21 @@ fn mu_49_version_only_argument_prints_version_and_exits_zero() {
     assert!(out.stderr.is_empty(), "stderr: {}", out.stderr);
 }
 
+/// MU-49: --version does not panic when stdout cannot be written.
+#[test]
+fn mu_49_version_stdout_write_error_exits_zero_without_panic() {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_mutator"))
+        .arg("--version")
+        .stdout(std::process::Stdio::from(writer))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("mutator binary starts");
+    let output = child.wait_with_output().expect("mutator binary ends");
+    assert_eq!(output.status.code(), Some(0));
+}
+
 /// MU-49: --version as the only argument writes no file.
 #[test]
 fn mu_49_version_only_argument_writes_no_file() {

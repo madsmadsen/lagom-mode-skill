@@ -1387,6 +1387,27 @@ case_skills_dir_case_uses_receipt() {
   setup_case skills-dir-case-uses-receipt || return 1
   mkdir -p "$case_dir/CaseProbe" || return 1
   if [ ! -d "$case_dir/caseprobe" ] || [ ! "$case_dir/CaseProbe" -ef "$case_dir/caseprobe" ]; then
+    checkout2="$case_dir/checkout-v1.1"
+    make_checkout "$checkout2" "1.1.0" || return 1
+    skills_mixed="$case_dir/SkillsFolder"
+    skills_lower="$case_dir/skillsfolder"
+    run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+    run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$skills_mixed"
+    expect_status 0 || return 1
+    run_install "$checkout2" --skills-dir "$skills_lower"
+    expect_status 0 || return 1
+    check_tool_versions "$case_bin" 1.1.0 || return 1
+    check_skills "$skills_mixed" "$checkout2" || return 1
+    check_skills "$skills_lower" "$checkout2" || return 1
+    receipt="$case_data/lagom-mode/receipt"
+    expect_line "$receipt" "version 1.1.0" || return 1
+    expect_line "$receipt" "skills-dir $skills_mixed" || return 1
+    expect_line "$receipt" "skills-dir $skills_lower" || return 1
+    count="$(grep -c '^skills-dir ' "$receipt")"
+    if [ "$count" -ne 2 ]; then
+      fail "the receipt has $count skills-dir lines for two letter-case folders, expected 2"
+      return 1
+    fi
     return 0
   fi
   checkout2="$case_dir/checkout-v1.1"
@@ -1440,6 +1461,30 @@ case_path_case_matches_bin_dir() {
   setup_case path-case-matches-bin-dir || return 1
   mkdir -p "$case_dir/CaseProbe" || return 1
   if [ ! -d "$case_dir/caseprobe" ] || [ ! "$case_dir/CaseProbe" -ef "$case_dir/caseprobe" ]; then
+    bin_mixed="$case_dir/INSTALL-BIN"
+    run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+    run_install "$case_checkout" --bin-dir "$bin_mixed" --skills-dir "$case_skills"
+    expect_status 0 || return 1
+    if ! grep -Fq 'export PATH=' "$stdout_file"; then
+      fail "the script printed no PATH line for a bin folder off the PATH on a case-sensitive file system"
+      return 1
+    fi
+    check_tool_versions "$bin_mixed" 1.0.0 || return 1
+    run_path="$case_fakebin:$bin_mixed:/usr/bin:/bin"
+    run_install "$case_checkout" --bin-dir "$bin_mixed"
+    expect_status 0 || return 1
+    if grep -Fq 'export PATH=' "$stdout_file"; then
+      fail "the script printed a PATH line for a bin folder on the PATH with the same letter case"
+      return 1
+    fi
+    check_tool_versions "$bin_mixed" 1.0.0 || return 1
+    other="$case_dir/other-bin"
+    mkdir -p "$other" || return 1
+    write_fake_tool "$other" crapper
+    run_path="$case_fakebin:$other:$bin_mixed:/usr/bin:/bin"
+    run_install "$case_checkout" --bin-dir "$bin_mixed"
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "$other/crapper" || return 1
     return 0
   fi
   bin_mixed="$case_dir/INSTALL-BIN"

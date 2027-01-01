@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
@@ -1084,7 +1085,11 @@ fn analyze(options: &Options) -> i32 {
 /// Runs the CLI with the arguments that follow the program name. Returns the exit code.
 pub fn run(args: &[String]) -> i32 {
     if args.len() == 1 && args[0] == "--version" {
-        println!("crapper {} (rust)", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(
+            std::io::stdout(),
+            "crapper {} (rust)",
+            env!("CARGO_PKG_VERSION")
+        );
         return 0;
     }
     match parse_args(args) {

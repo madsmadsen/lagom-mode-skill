@@ -9,7 +9,7 @@
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const CHOOSE_SOURCE: &str = "def choose(x):\n    if x > 0:\n        return 1\n    elif x < 0:\n        return -1\n    return 0\n";
 
@@ -115,6 +115,21 @@ fn cr_52_version_only_argument_prints_version_and_exits_zero() {
         format!("crapper {} (rust)\n", env!("CARGO_PKG_VERSION"))
     );
     assert_eq!(stderr(&output), "");
+}
+
+// CR-3: --version does not panic when stdout cannot be written.
+#[test]
+fn cr_3_version_stdout_write_error_exits_zero_without_panic() {
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let child = Command::new(env!("CARGO_BIN_EXE_crapper"))
+        .arg("--version")
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("crapper binary starts");
+    let output = child.wait_with_output().expect("crapper binary ends");
+    assert_eq!(output.status.code(), Some(0));
 }
 
 // CR-52: --version as the only argument writes no file.

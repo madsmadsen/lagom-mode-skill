@@ -29,7 +29,7 @@ AC-1: load_cases reads parity/coverage.toml and rejects a case that lacks a
 name, a fixture, or args, a duplicate name, and a selected name that no case
 has.
 
-Sixty tests run. Some of them fail on the runner before this change, and
+Sixty-two tests run. Some of them fail on the runner before this change, and
 some pass there too: the two median tests only check that median_seconds
 reports the middle sample, and that function did not change. Several tests
 pin behavior that an earlier commit added, such as the result of run 1 and the
