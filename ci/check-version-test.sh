@@ -9,6 +9,7 @@
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+git_bin="$(command -v git)"
 failures=0
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-version-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
@@ -414,6 +415,44 @@ set_skill_min "$tmp/minimum-major-differs" crapper 0.0.0
 set_need "$tmp/minimum-major-differs" crapper 0.0.0
 out="$(bash "$tmp/minimum-major-differs/scripts/check-version.sh" 2>&1)"
 report minimum-major-differs 1 "$?" "skills/crapper/SKILL.md"
+
+# 26. release-git-tag-list-failure-fails
+new_copy release-git-tag-list-failure-fails
+out="$(GIT_TEST_ASSUME_DIFFERENT_OWNER=1 bash "$tmp/release-git-tag-list-failure-fails/scripts/check-version.sh" --release 2>&1)"
+report release-git-tag-list-failure-fails 1 "$?" "git: cannot list release tags"
+
+# 27. release-git-diff-failure-fails
+new_copy release-git-diff-failure-fails
+dir="$tmp/release-git-diff-failure-fails"
+printf 'changed\n' >> "$dir/tools/dryer/src/probe.txt"
+git_commit "$dir"
+mkdir -p "$tmp/fake-git-diff"
+cat > "$tmp/fake-git-diff/git" <<EOF
+#!/bin/sh
+case "\$*" in
+  *" tag --list "*) exec "$git_bin" "\$@" ;;
+  *) echo "fatal: fake git diff failure" >&2; exit 128 ;;
+esac
+EOF
+chmod +x "$tmp/fake-git-diff/git"
+out="$(PATH="$tmp/fake-git-diff:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
+report release-git-diff-failure-fails 1 "$?" "git: cannot compare with v$setver"
+
+# 28. release-non-ascii-skill-file-change-fails
+new_copy release-non-ascii-skill-file-change-fails
+dir="$tmp/release-non-ascii-skill-file-change-fails"
+printf 'note\n' > "$dir/skills/dryer/café.md"
+git_commit "$dir"
+out="$(bash "$dir/scripts/check-version.sh" --release 2>&1)"
+report release-non-ascii-skill-file-change-fails 1 "$?" "skills/dryer/SKILL.md"
+
+# 29. release-quoted-tool-file-change-fails
+new_copy release-quoted-tool-file-change-fails
+dir="$tmp/release-quoted-tool-file-change-fails"
+printf 'note\n' > "$dir/tools/dryer/src/q\"uote\\slash.txt"
+git_commit "$dir"
+out="$(bash "$dir/scripts/check-version.sh" --release 2>&1)"
+report release-quoted-tool-file-change-fails 1 "$?" "tools/dryer/Cargo.toml"
 
 if [ "$failures" -ne 0 ]; then
   exit 1

@@ -333,9 +333,16 @@ if [ -f "$lagom" ]; then
 fi
 
 if [ "$release" -eq 1 ]; then
-  tag="$(git -C "$root" tag --list 'v*' --sort=-version:refname 2>/dev/null | head -n 1)"
+  if ! tag_list="$(git -C "$root" tag --list 'v*' --sort=-version:refname 2>&1)"; then
+    problem "git: cannot list release tags: $tag_list"
+    exit 1
+  fi
+  tag="$(printf '%s\n' "$tag_list" | head -n 1)"
   if [ -n "$tag" ]; then
-    changed="$(git -C "$root" diff --no-renames --name-only "$tag" -- 2>/dev/null || true)"
+    if ! changed="$(set -o pipefail; git -C "$root" diff --no-renames --name-only -z "$tag" -- 2>&1 | tr '\000' '\n')"; then
+      problem "git: cannot compare with $tag: $changed"
+      exit 1
+    fi
     old_set="$(git -C "$root" show "$tag:VERSION" 2>/dev/null | tr -d '[:space:]')"
     if ! valid_version "$old_set"; then
       old_set="0.0.0"
