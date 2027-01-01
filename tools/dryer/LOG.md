@@ -540,3 +540,11 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 
 - Added `approved_by = "Mads Madsen"` to the 8 pending entries of `parity/fixes.toml`: `nullish-assignment-operator`, `csharp-forms`, `nested-csharp-function-own-form`, `help-long-names-csharp`, `help-short-names-csharp`, `blood-forms`, `help-long-names-blood`, `help-short-names-blood`. Reason: Mads Madsen approved them on this date. No other field changed.
 - Proof: `cargo test` and `python3.12 -m unittest parity/test_run_parity.py` pass. The parity run against the original did not run.
+
+## 2027-01-01: version 1.0.0 and `--version` (DR-22, RL-1)
+
+- Reason: plan `versions-and-install` work item W1 adds a version to each tool and skill, adds the `--version` option to each tool, and prepares release `1.0.0`. The original rejects `--version` with exit 1, so the port needs a `version-option` fix entry and a test.
+- Change: `tools/dryer/Cargo.toml` and its `tools/dryer/Cargo.lock` entry now say `1.0.0`. `src/cli.rs` `run_with` prints `dryer <CARGO_PKG_VERSION> (rust)` on stdout and exits 0 when `--version` is the only argument. `src/args.rs` lists the option in the help text and in `GOLDEN_HELP`. `parity/expected/help-long/port/stdout` and `parity/expected/help-short/port/stdout` hold the new help line.
+- Parity and tests: `parity/fixes.toml` adds the entry `version-option` without approval. Its fixture field names `tests/cli.rs::dr22_version_only_argument_prints_version_and_exits_zero` and states why no parity case shows the difference: the parity runner passes `--root <copy>` before the arguments of a case, and DR-22 applies only when `--version` is the sole argument. With another argument next to `--version`, the port keeps the behavior of today. `tests/cli.rs` adds `dr22_version_...` tests for the output and exit code, the lack of a written file, and the behavior next to another argument.
+- PRD: `docs/prd/dryer.md` adds DR-22 and AC-22, adds `--version` to the non-goals, and adds the option to the deliberate differences of section 7.
+- Proof: `cargo test --manifest-path tools/dryer/Cargo.toml` passes 301 tests. `scripts/check-version.sh` and `bash ci/check-version-test.sh` pass. The full item gate was run after the commit of the work item.

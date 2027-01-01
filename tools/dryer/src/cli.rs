@@ -77,6 +77,13 @@ fn render_report(candidates: &[crate::model::Duplicate], format: &str) -> String
 /// Runs the CLI with the given arguments (without the program name).
 /// DR-3: returns the exit code; DR-13: 0 after report, 1 usage error, 2 unknown format.
 pub fn run_with(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    if argv.len() == 1 && argv[0] == "--version" {
+        emit(
+            out,
+            &format!("dryer {} (rust)\n", env!("CARGO_PKG_VERSION")),
+        );
+        return 0;
+    }
     let options = args::parse_args(argv);
     match options.action {
         Action::Help => show_help(&options, out, err),

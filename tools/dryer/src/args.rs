@@ -82,6 +82,7 @@ Rust (.rs), Python (.py).
 
 Options:
   -h, --help                    Print this help and exit.
+  --version                     Print the version and exit.
   --root <path>                 Project root. Metrics are written here.
                                 Default: the current directory.
   -s, --source-root <path>      Walk this tree instead of the project root.
@@ -346,6 +347,7 @@ Rust (.rs), Python (.py).
 
 Options:
   -h, --help                    Print this help and exit.
+  --version                     Print the version and exit.
   --root <path>                 Project root. Metrics are written here.
                                 Default: the current directory.
   -s, --source-root <path>      Walk this tree instead of the project root.

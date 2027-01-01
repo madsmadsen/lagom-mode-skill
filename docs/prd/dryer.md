@@ -28,7 +28,7 @@ dryer finds pairs of code forms that have the same structure, so that a human or
 
 ## 4. Non-goals
 
-1. The port does not add metrics or flags that the original does not have. It adds two languages: C# with [PR 9](https://github.com/unclebob/dryer/pull/9) (DR-20), and Blood (DR-21). C# follows the TypeScript rules of the port (DR-20).
+1. The port does not add metrics or flags that the original does not have. It adds two languages: C# with [PR 9](https://github.com/unclebob/dryer/pull/9) (DR-20), and Blood (DR-21), and the option `--version` (DR-22). C# follows the TypeScript rules of the port (DR-20).
 2. The port does not change the scoring or the defaults of the original. A bug fix is not a change of scoring.
 3. The port is not published to crates.io. Mads Madsen says that the repository is public on GitHub. The repository holds no check of that statement.
 
@@ -85,6 +85,7 @@ Each requirement in this section differs from the original at the pinned commit 
   4. The help text names Blood and lists the `.blood` extension.
   5. A parity fixture stores each Blood source as a `.blood.txt` file. The rename of DR-20 item 6 gives the sources of the copy.
 
+- DR-22: The option `--version`, when it is the only argument, prints `dryer <version> (rust)` and a line end on stdout, prints nothing on stderr, writes no file, and exits 0. The number comes from `Cargo.toml` at build time. The help text lists the option. With any other argument next to it, `--version` keeps the behavior of today. The original rejects `--version` with exit 1. The entry `version-option` in `tools/dryer/parity/fixes.toml` records this difference without approval. It names the test file `tests/cli.rs`, because the parity runner passes `--root <copy>` before the arguments of a case. So no parity case shows the difference that DR-22 applies only to the sole argument.
 ## 6. Non-functional requirements
 
 - DR-NFR-1: Determinism. Two runs on the same files write byte-identical snapshots.
@@ -95,7 +96,7 @@ Each requirement in this section differs from the original at the pinned commit 
 
 ## 7. Parity and bug fixes
 
-The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has six deliberate differences that are not bug fixes: DR-13 exits `70` when the worker thread does not start or panics, DR-15 leaves out Rust test code, DR-16 prints a warning for a file that it cannot read and goes on, DR-17 compares each named nested function as its own form, DR-18 never pairs a form with a form that holds it, and DR-21 adds Blood.
+The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has seven deliberate differences that are not bug fixes: DR-13 exits `70` when the worker thread does not start or panics, DR-15 leaves out Rust test code, DR-16 prints a warning for a file that it cannot read and goes on, DR-17 compares each named nested function as its own form, DR-18 never pairs a form with a form that holds it, DR-21 adds Blood, and DR-22 adds the option `--version`.
 
 - DR-PB-1: `tools/dryer/parity/upstream.toml` records the pinned commit of the original.
 - DR-PB-2: A change of the pinned commit needs a new parity run.
@@ -130,6 +131,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 
 21. AC-21 (DR-21): On the fixture `blood`, the port reports the pair of two Blood functions at score 1.00, and the original prints "No source files to analyze." Unit tests show the `.blood` extension, the test file names `tests.blood`, `*_tests.blood`, and `*_spec.blood`, and each Blood form and normalization rule of DR-21. They show that a closure is not a form, that a `test` block and a `fn` inside a `test` block are not forms, that a `.blood` file below `.blood` or `.blood-cov` is left out, and that only Blood reads these two folder rules. The help text names Blood.
 
+22. AC-22 (DR-22): The test file is `tools/dryer/tests/cli.rs`. The tests `dr22_version_only_argument_prints_version_and_exits_zero`, `dr22_version_only_argument_writes_no_file`, and `dr22_version_with_another_argument_keeps_today_behavior` pass. The first checks exit 0, stdout `dryer <version> (rust)` with a line end and the version from `Cargo.toml`, and nothing on stderr. The second checks that no file appears. The third checks that another argument next to `--version` keeps the behavior of today. `dryer --help` lists `--version`. The recorded help outputs `tools/dryer/parity/expected/help-long/port/stdout` and `tools/dryer/parity/expected/help-short/port/stdout` hold the line. The entry `version-option` in `tools/dryer/parity/fixes.toml` has no approval field, names the tests, and states why it has no parity case.
 ## 9. Risks
 
 | Risk | Effect | Mitigation |

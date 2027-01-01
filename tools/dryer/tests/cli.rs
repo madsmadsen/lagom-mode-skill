@@ -711,3 +711,56 @@ fn dr20_csharp_obj_files_are_left_out() {
         "DUPLICATE score=0.86\n  src/a.py:1-7\n  src/b.py:1-6\n"
     );
 }
+
+// DR-22, fixes version-option: --version is the only argument. It prints the version from
+// Cargo.toml and a line end on stdout, prints nothing on stderr, and exits 0.
+#[test]
+fn dr22_version_only_argument_prints_version_and_exits_zero() {
+    let project = Project::new();
+    let out = project.run(&["--version"]);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(
+        text_of(&out),
+        format!("dryer {} (rust)\n", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(stderr_of(&out), "");
+}
+
+// DR-22: --version as the only argument writes no file.
+#[test]
+fn dr22_version_only_argument_writes_no_file() {
+    let project = Project::new();
+    let before = root_entries(&project.root);
+    let out = project.run(&["--version"]);
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", stderr_of(&out));
+    assert_eq!(root_entries(&project.root), before);
+}
+
+fn root_entries(root: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(root)
+        .expect("read project root")
+        .map(|entry| {
+            entry
+                .expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+// DR-22: with another argument next to --version, the behavior of today stays: unknown option.
+#[test]
+fn dr22_version_with_another_argument_keeps_today_behavior() {
+    let project = Project::new();
+    let out = project.run(&["--version", "--threshold", "0.8"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text_of(&out), "");
+    assert!(
+        stderr_of(&out).starts_with("Unknown option: --version"),
+        "stderr was: {}",
+        stderr_of(&out)
+    );
+}
