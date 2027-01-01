@@ -184,13 +184,14 @@ cargo_version_from_file() {
 }
 
 sha256_file() {
-  local _out
+  local _out _sum
   if [ "$sha_tool" = "shasum" ]; then
     _out="$(shasum -a 256 "$1")" || return 1
   else
     _out="$(sha256sum "$1")" || return 1
   fi
-  printf '%s\n' "${_out%% *}"
+  _sum="${_out%% *}"
+  printf '%s\n' "${_sum#\\}"
 }
 
 old_checksum_for() {
@@ -324,7 +325,7 @@ add_unique_dir() {
 }
 
 find_conflict_for_tool() {
-  local _tool="$1" _rest _entry _before _found
+  local _tool="$1" _rest _entry _before _found _found_dir
   conflict_path=""
   conflict_dir=""
   if [ "$bin_on_path" -ne 1 ]; then
@@ -350,8 +351,15 @@ find_conflict_for_tool() {
   [ -n "$_before" ] || return 0
   _found="$(PATH="$_before"; export PATH; type -P "$_tool" 2>/dev/null)" || return 0
   [ -n "$_found" ] || return 0
+  if [ ! -f "$_found" ] || [ ! -x "$_found" ]; then
+    return 0
+  fi
+  _found_dir="$(abs_path_literal "$(dir_of "$_found")")"
+  if same_path "$_found_dir" "$bin_dir"; then
+    return 0
+  fi
   conflict_path="$_found"
-  conflict_dir="$(abs_path_literal "$(dir_of "$_found")")"
+  conflict_dir="$_found_dir"
   return 0
 }
 

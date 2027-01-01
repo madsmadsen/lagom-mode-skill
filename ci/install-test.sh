@@ -37,11 +37,14 @@ else
 fi
 
 sha_file() {
+  local out
   if [ "$sha_kind" = shasum ]; then
-    shasum -a 256 "$1" | awk '{print $1}'
+    out="$(shasum -a 256 "$1")"
   else
-    sha256sum "$1" | awk '{print $1}'
+    out="$(sha256sum "$1")"
   fi
+  out="${out%% *}"
+  printf '%s\n' "${out#\\}"
 }
 
 fail() {
@@ -1685,22 +1688,28 @@ case_tilde_path_entry_is_literal() {
   snapshot_install > "$case_dir/before"
   lookup_before="$case_fakebin:~/bin:$other"
   expected_conflict="$(lookup_in_path "$bash_bin" crapper "$lookup_before" "$case_home" "")"
-  if [ -z "$expected_conflict" ]; then
-    fail "the Bash lookup found no crapper before the bin folder"
-    return 1
-  fi
+  case "$expected_conflict" in
+    "$bin_home"/*) expected_conflict="" ;;
+  esac
   run_path="$lookup_before:$bin_home:/usr/bin:/bin"
   run_install "$checkout2"
-  expect_status 1 || return 1
-  expect_contains "$stderr_file" "$expected_conflict" || return 1
-  snapshot_install > "$case_dir/after"
-  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
-    fail "a conflict after a literal tilde PATH entry changed the install"
-    return 1
-  fi
-  check_tool_versions "$bin_home" 1.0.0 || return 1
   receipt="$case_data/lagom-mode/receipt"
-  expect_line "$receipt" "version 1.0.0" || return 1
+  if [ -n "$expected_conflict" ]; then
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "$expected_conflict" || return 1
+    snapshot_install > "$case_dir/after"
+    if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+      fail "a conflict after a literal tilde PATH entry changed the install"
+      return 1
+    fi
+    check_tool_versions "$bin_home" 1.0.0 || return 1
+    expect_line "$receipt" "version 1.0.0" || return 1
+  else
+    expect_status 0 || return 1
+    check_tool_versions "$bin_home" 1.1.0 || return 1
+    check_skills "$case_skills" "$checkout2" || return 1
+    expect_line "$receipt" "version 1.1.0" || return 1
+  fi
   return 0
 }
 
@@ -1781,6 +1790,89 @@ case_tilde_plus_path_entry_conflict_stops() {
   return 0
 }
 
+case_tilde_tool_folder_entry_reinstall_passes() {
+  setup_case tilde-tool-folder-entry-reinstall-passes || return 1
+  bin_home="$case_home/bin"
+  other="$case_dir/other-bin"
+  mkdir -p "$other" || return 1
+  write_fake_tool "$other" crapper
+  run_path="$case_fakebin:~/bin:$bin_home:$other:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$bin_home" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$bin_home" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_install "$checkout2"
+  expect_status 0 || return 1
+  check_tool_versions "$bin_home" 1.1.0 || return 1
+  check_skills "$case_skills" "$checkout2" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "version 1.1.0" || return 1
+  if grep -Fq 'export PATH=' "$stdout_file"; then
+    fail "the script printed a PATH line for a bin folder that is on PATH"
+    return 1
+  fi
+  return 0
+}
+
+case_non_executable_path_entry_ignored() {
+  setup_case non-executable-path-entry-ignored || return 1
+  other="$case_dir/other-bin"
+  mkdir -p "$other" || return 1
+  printf 'not a program\n' > "$other/crapper" || return 1
+  chmod 644 "$other/crapper" || return 1
+  run_path="$case_fakebin:$other:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  if [ ! -f "$other/crapper" ] || [ -x "$other/crapper" ]; then
+    fail "the non-executable file was changed"
+    return 1
+  fi
+  return 0
+}
+
+case_backslash_skills_path_checksum_receipt() {
+  setup_case backslash-skills-path-checksum-receipt || return 1
+  skills_backslash="$case_dir/skills\\dir"
+  mkdir -p "$skills_backslash" || return 1
+  for skill in lagom-mode crapper dryer mutator; do
+    cp -R "$case_checkout/skills/$skill" "$skills_backslash/$skill" || return 1
+  done
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$skills_backslash"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$skills_backslash" "$case_checkout" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "skills-dir $skills_backslash" || return 1
+  for tool in crapper dryer mutator; do
+    expect_line "$receipt" "sha256 $(sha_file "$case_bin/$tool") $case_bin/$tool" || return 1
+  done
+  for skill in lagom-mode crapper dryer mutator; do
+    for file in "$skills_backslash/$skill"/*; do
+      [ -f "$file" ] || continue
+      expect_line "$receipt" "sha256 $(sha_file "$file") $file" || return 1
+    done
+  done
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_install "$checkout2"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.1.0 || return 1
+  check_skills "$skills_backslash" "$checkout2" || return 1
+  expect_line "$receipt" "version 1.1.0" || return 1
+  for skill in lagom-mode crapper dryer mutator; do
+    for file in "$skills_backslash/$skill"/*; do
+      [ -f "$file" ] || continue
+      expect_line "$receipt" "sha256 $(sha_file "$file") $file" || return 1
+    done
+  done
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -1845,6 +1937,9 @@ run_case tilde-path-entry-is-literal case_tilde_path_entry_is_literal
 run_case tilde-path-entry-conflict-stops case_tilde_path_entry_conflict_stops
 run_case tilde-parent-step-path-entry-ignored case_tilde_parent_step_path_entry_ignored
 run_case tilde-plus-path-entry-conflict-stops case_tilde_plus_path_entry_conflict_stops
+run_case tilde-tool-folder-entry-reinstall-passes case_tilde_tool_folder_entry_reinstall_passes
+run_case non-executable-path-entry-ignored case_non_executable_path_entry_ignored
+run_case backslash-skills-path-checksum-receipt case_backslash_skills_path_checksum_receipt
 
 if [ "$failures" -ne 0 ]; then
   exit 1
