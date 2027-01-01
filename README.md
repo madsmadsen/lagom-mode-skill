@@ -6,6 +6,8 @@ lagom-mode is an agent skill that makes an AI coding agent stop when the work is
 
 The skill is based on [ub-mode](https://github.com/unclebob/ub-mode) by Robert C. Martin. The tools are Rust ports of his [crapper](https://github.com/unclebob/crapper), [dryer](https://github.com/unclebob/dryer), and [mutator](https://github.com/unclebob/mutator). The ports need no Python.
 
+AI agents wrote most of this project, under the direction of Mads Madsen.
+
 ## Why
 
 An agent says "done" when it feels done, and that feeling changes from run to run. Then you must read the full diff to find complex functions, copied code, and tests that check nothing.
