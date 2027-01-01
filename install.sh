@@ -254,6 +254,33 @@ same_path() {
   [ "$(path_case_key "$1")" = "$(path_case_key "$2")" ]
 }
 
+path_entry_usable() {
+  local _entry="$1" _probe _base
+  if [ -d "$_entry" ]; then
+    return 0
+  fi
+  _probe="$_entry"
+  while [ "$_probe" != "/" ] && [ "${_probe%/}" != "$_probe" ]; do
+    _probe="${_probe%/}"
+  done
+  while [ -n "$_probe" ] && [ "$_probe" != "/" ] && [ ! -d "$_probe" ]; do
+    _base="${_probe##*/}"
+    if [ "$_base" = ".." ]; then
+      return 1
+    fi
+    _probe="${_probe%/*}"
+    if [ -z "$_probe" ]; then
+      _probe="/"
+    fi
+  done
+  return 0
+}
+
+path_entry_matches_bin_dir() {
+  path_entry_usable "$1" || return 1
+  same_path "$(abs_path "$1")" "$bin_dir"
+}
+
 folder_matches_receipt() {
   local _folder="$1" _files _file _sum _old _count=0
   [ "$receipt_exists" -eq 1 ] || return 1
@@ -303,7 +330,7 @@ find_conflict_for_tool() {
       _entry="."
     fi
     _canon="$(abs_path "$_entry")"
-    if same_path "$_canon" "$bin_dir"; then
+    if path_entry_matches_bin_dir "$_entry"; then
       return 0
     fi
     _candidate="$_entry/$_tool"
@@ -955,7 +982,7 @@ while [ -n "$path_rest" ]; do
   if [ -z "$path_entry" ]; then
     path_entry="."
   fi
-  if same_path "$(abs_path "$path_entry")" "$bin_dir"; then
+  if path_entry_matches_bin_dir "$path_entry"; then
     bin_on_path=1
     break
   fi

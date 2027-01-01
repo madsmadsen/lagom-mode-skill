@@ -1524,7 +1524,7 @@ case_skill_list_write_failure_stops() {
     printf '%s\n' '---' 'version: 1.0.0' '---' > "$case_checkout/skills/$skill/SKILL.md" || return 1
     printf 'lic\n' > "$case_checkout/skills/$skill/LICENSE" || return 1
   done
-  long_name="$(awk 'BEGIN { s = ""; for (i = 0; i < 160; i++) s = s "x"; print s }')"
+  long_name="$(awk 'BEGIN { s = ""; for (i = 0; i < 240; i++) s = s "x"; print s }')"
   extra=0
   while [ "$extra" -lt 30 ]; do
     printf 'x\n' > "$case_checkout/skills/lagom-mode/$long_name$extra" || return 1
@@ -1538,6 +1538,14 @@ case_skill_list_write_failure_stops() {
     return 1
   fi
   expect_contains "$stderr_file" "Could not write the receipt" || return 1
+  extra=0
+  while [ "$extra" -lt 30 ]; do
+    if [ ! -f "$case_skills/lagom-mode/$long_name$extra" ]; then
+      fail "the failed run did not install $case_skills/lagom-mode/$long_name$extra"
+      return 1
+    fi
+    extra=$((extra + 1))
+  done
   run_file_limit=""
   return 0
 }
@@ -1570,6 +1578,34 @@ case_parent_step_path_collision_stops() {
   expect_line "$receipt" "bin-dir $case_bin" || return 1
   if [ -e "$case_dir/missing" ]; then
     fail "the successful install created the missing folder $case_dir/missing"
+    return 1
+  fi
+  return 0
+}
+
+case_path_entry_parent_step_ignored() {
+  setup_case path-entry-parent-step-ignored || return 1
+  missing="$case_dir/missing"
+  run_path="$case_fakebin:$missing/../install-bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  expect_contains "$stdout_file" "export PATH='$case_bin':\"\$PATH\"" || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  if [ -e "$missing" ]; then
+    fail "the PATH check created the missing folder $missing"
+    return 1
+  fi
+  other="$case_dir/other-bin"
+  mkdir -p "$other" || return 1
+  write_fake_tool "$other" crapper
+  snapshot_install > "$case_dir/before"
+  run_path="$case_fakebin:$missing/../install-bin:$other:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$other/crapper" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a PATH conflict after a missing-folder entry changed the install"
     return 1
   fi
   return 0
@@ -1633,6 +1669,7 @@ run_case receipt-write-fails-keeps-old case_receipt_write_fails_keeps_old
 run_case cut-off-checksum-receipt-installs case_cut_off_checksum_receipt_installs
 run_case skill-list-write-failure-stops case_skill_list_write_failure_stops
 run_case parent-step-path-collision-stops case_parent_step_path_collision_stops
+run_case path-entry-parent-step-ignored case_path_entry_parent_step_ignored
 
 if [ "$failures" -ne 0 ]; then
   exit 1

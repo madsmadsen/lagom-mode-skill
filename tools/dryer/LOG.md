@@ -628,3 +628,9 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 - Change: `install.sh` resolves `.` and `..` components in folder options and passes file lists to loops with process substitution instead of here-documents. `ci/install-test.sh` adds `skill-list-write-failure-stops` and `parent-step-path-collision-stops`. `docs/prd/release.md` fixes the case list wording and lists the two new cases. No dryer source changed.
 - Proof: `bash ci/install-test.sh` prints 47 PASS lines and exits 0.
 
+## 2027-01-01: install fixes for plan versions-and-install work item W3, round 4 (RL-6 to RL-12, R4, R39, R46, R48)
+
+- Reason: findings F52, F51, and F50 of plan `versions-and-install` work item W3 changed `install.sh`, its test, the release PRD, and the logs. F52: a PATH entry with a parent-folder step through a missing folder counted as the bin folder, though the shell cannot resolve it. F51: `skill-list-write-failure-stops` caught the old here-document fault only with a long temporary path and did not check installed skill files. F50 stays fixed from round 3; findings F36 and F37 stay fixed from eb62344.
+- Change: `install.sh` counts a PATH entry as the bin folder only when the entry is an existing folder or has no `..` below the nearest existing folder. `ci/install-test.sh` adds `path-entry-parent-step-ignored` and makes `skill-list-write-failure-stops` use 240-byte names and check installed skill files. `docs/prd/release.md` lists the new case. No dryer source changed.
+- Proof: `bash ci/install-test.sh` prints 48 PASS lines and exits 0.
+
