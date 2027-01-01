@@ -436,7 +436,7 @@ esac
 EOF
 chmod +x "$tmp/fake-git-diff/git"
 out="$(PATH="$tmp/fake-git-diff:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
-report release-git-diff-failure-fails 1 "$?" "git: cannot compare with v$setver"
+report release-git-diff-failure-fails 1 "$?" "git: cannot compare with v$setver: fatal: fake git diff failure"
 
 # 28. release-non-ascii-skill-file-change-fails
 new_copy release-non-ascii-skill-file-change-fails
@@ -484,7 +484,7 @@ esac
 EOF
 chmod +x "$tmp/fake-git-set-read/git"
 out="$(PATH="$tmp/fake-git-set-read:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
-report release-git-set-read-failure-fails 1 "$?" "git: cannot read VERSION at v$setver"
+report release-git-set-read-failure-fails 1 "$?" "git: cannot read VERSION at v$setver: fatal: fake git show failure"
 
 # 32. release-skill-read-failure-fails
 new_copy release-skill-read-failure-fails
@@ -501,7 +501,7 @@ esac
 EOF
 chmod +x "$tmp/fake-git-skill-read/git"
 out="$(PATH="$tmp/fake-git-skill-read:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
-report release-skill-read-failure-fails 1 "$?" "git: cannot read skills/dryer/SKILL.md at v$setver"
+report release-skill-read-failure-fails 1 "$?" "git: cannot read skills/dryer/SKILL.md at v$setver: fatal: fake git show failure"
 
 # 33. release-tool-read-failure-fails
 new_copy release-tool-read-failure-fails
@@ -518,7 +518,40 @@ esac
 EOF
 chmod +x "$tmp/fake-git-tool-read/git"
 out="$(PATH="$tmp/fake-git-tool-read:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
-report release-tool-read-failure-fails 1 "$?" "git: cannot read tools/dryer/Cargo.toml at v$setver"
+report release-tool-read-failure-fails 1 "$?" "git: cannot read tools/dryer/Cargo.toml at v$setver: fatal: fake git show failure"
+
+# 34. malformed-set-version-fails
+new_copy malformed-set-version-fails
+set_set_version "$tmp/malformed-set-version-fails" "1.0"
+out="$(bash "$tmp/malformed-set-version-fails/scripts/check-version.sh" 2>&1)"
+report malformed-set-version-fails 1 "$?" "VERSION: not a version"
+
+# 35. malformed-tool-version-fails
+new_copy malformed-tool-version-fails
+set_tool_version "$tmp/malformed-tool-version-fails" dryer "1.0"
+out="$(bash "$tmp/malformed-tool-version-fails/scripts/check-version.sh" 2>&1)"
+report malformed-tool-version-fails 1 "$?" "tools/dryer/Cargo.toml: missing version"
+
+# 36. malformed-skill-version-fails
+new_copy malformed-skill-version-fails
+set_skill_version "$tmp/malformed-skill-version-fails" crapper "1.0"
+out="$(bash "$tmp/malformed-skill-version-fails/scripts/check-version.sh" 2>&1)"
+report malformed-skill-version-fails 1 "$?" "skills/crapper/SKILL.md: missing metadata.version"
+
+# 37. release-git-tag-list-error-text-fails
+new_copy release-git-tag-list-error-text-fails
+dir="$tmp/release-git-tag-list-error-text-fails"
+mkdir -p "$tmp/fake-git-tag-error"
+cat > "$tmp/fake-git-tag-error/git" <<EOF
+#!/bin/sh
+case "\$*" in
+  *" tag --list "*) echo "fatal: fake tag list failure" >&2; exit 128 ;;
+esac
+exec "$git_bin" "\$@"
+EOF
+chmod +x "$tmp/fake-git-tag-error/git"
+out="$(PATH="$tmp/fake-git-tag-error:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
+report release-git-tag-list-error-text-fails 1 "$?" "git: cannot list release tags: fatal: fake tag list failure"
 
 if [ "$failures" -ne 0 ]; then
   exit 1

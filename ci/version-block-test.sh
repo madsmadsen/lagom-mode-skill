@@ -213,6 +213,13 @@ write_tool "$dir" dryer "$need_dryer"
 write_tool "$dir" mutator "$need_mutator"
 check "$dir" "$block" huge-minor-version-passes 0 0 ""
 
+dir="$tmp/four-part-version-fails"
+mkdir -p "$dir"
+write_tool "$dir" crapper "${need_major}.0.0.1"
+write_tool "$dir" dryer "$need_dryer"
+write_tool "$dir" mutator "$need_mutator"
+check "$dir" "$block" four-part-version-fails 1 1 "unexpected version"
+
 if [ "$failures" -ne 0 ]; then
   exit 1
 fi

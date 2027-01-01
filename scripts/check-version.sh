@@ -8,6 +8,11 @@
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+errfile="$(mktemp "${TMPDIR:-/tmp}/check-version.XXXXXX")" || {
+  printf 'cannot create a temporary file\n' >&2
+  exit 1
+}
+trap 'rm -f "$errfile"' EXIT
 status=0
 release=0
 if [ "${1:-}" = "--release" ]; then
@@ -174,13 +179,13 @@ changelog_row_ok() {
 
 git_skill_version() {
   local content
-  content="$(git -C "$root" show "$1:skills/$2/SKILL.md" 2>/dev/null)" || return 1
+  content="$(git -C "$root" show "$1:skills/$2/SKILL.md" 2>"$errfile")" || return 1
   printf '%s\n' "$content" | skill_version_stdin
 }
 
 git_tool_version() {
   local content
-  content="$(git -C "$root" show "$1:tools/$2/Cargo.toml" 2>/dev/null)" || return 1
+  content="$(git -C "$root" show "$1:tools/$2/Cargo.toml" 2>"$errfile")" || return 1
   printf '%s\n' "$content" | cargo_version_stdin
 }
 
@@ -337,18 +342,18 @@ if [ -f "$lagom" ]; then
 fi
 
 if [ "$release" -eq 1 ]; then
-  if ! tag_list="$(git -C "$root" tag --list 'v*' --sort=-version:refname 2>/dev/null)"; then
-    problem "git: cannot list release tags"
+  if ! tag_list="$(git -C "$root" tag --list 'v*' --sort=-version:refname 2>"$errfile")"; then
+    problem "git: cannot list release tags: $(cat "$errfile")"
     exit 1
   fi
   tag="$(printf '%s\n' "$tag_list" | head -n 1)"
   if [ -n "$tag" ]; then
-    if ! changed="$(set -o pipefail; git -C "$root" diff --no-renames --name-only -z "$tag" -- 2>/dev/null | tr '\000' '\n')"; then
-      problem "git: cannot compare with $tag"
+    if ! changed="$(set -o pipefail; git -C "$root" diff --no-renames --name-only -z "$tag" -- 2>"$errfile" | tr '\000' '\n')"; then
+      problem "git: cannot compare with $tag: $(cat "$errfile")"
       exit 1
     fi
-    if ! old_set="$(git -C "$root" show "$tag:VERSION" 2>/dev/null)"; then
-      problem "git: cannot read VERSION at $tag"
+    if ! old_set="$(git -C "$root" show "$tag:VERSION" 2>"$errfile")"; then
+      problem "git: cannot read VERSION at $tag: $(cat "$errfile")"
       exit 1
     fi
     old_set="$(printf '%s\n' "$old_set" | tr -d '[:space:]')"
@@ -359,7 +364,7 @@ if [ "$release" -eq 1 ]; then
     for skill in lagom-mode crapper dryer mutator; do
       if printf '%s\n' "$changed" | grep -q "^skills/$skill/"; then
         if ! old_version="$(git_skill_version "$tag" "$skill")"; then
-          problem "git: cannot read skills/$skill/SKILL.md at $tag"
+          problem "git: cannot read skills/$skill/SKILL.md at $tag: $(cat "$errfile")"
           exit 1
         fi
         if ! valid_version "$old_version"; then
@@ -379,7 +384,7 @@ if [ "$release" -eq 1 ]; then
     for tool in crapper dryer mutator; do
       if tool_changed "$changed" "$tool"; then
         if ! old_version="$(git_tool_version "$tag" "$tool")"; then
-          problem "git: cannot read tools/$tool/Cargo.toml at $tag"
+          problem "git: cannot read tools/$tool/Cargo.toml at $tag: $(cat "$errfile")"
           exit 1
         fi
         if ! valid_version "$old_version"; then
