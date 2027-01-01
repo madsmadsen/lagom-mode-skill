@@ -292,7 +292,7 @@ changed_behavior = "A run with one worker runs no baseline in the project root. 
 fixture = "tests/mu38_sole_worker_baseline.rs"
 test = "tests/mu38_sole_worker_baseline.rs::mu_38_ac_37_one_worker_runs_no_baseline_in_the_project_root"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "fast-test-command"
@@ -302,7 +302,7 @@ changed_behavior = "A run with --fast-test-command runs the full baseline and th
 fixture = "tests/mu39_fast_test_command.rs"
 test = "tests/mu39_fast_test_command.rs::mu_39_ac_38_one_worker_runs_the_full_baseline_then_the_fast_one"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "csharp-language"
@@ -317,7 +317,7 @@ changed_behavior = "A `.cs` file is a source file. Its entries have the names, n
 fixture = "tests/mu41_csharp.rs (project built inline)"
 test = "tests/mu41_csharp.rs::mu_41_csharp_files_are_found"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "help-short-names-csharp"
@@ -366,7 +366,7 @@ changed_behavior = "A C# file without `--test-command` runs `dotnet test` at the
 fixture = "tests/mu43_csharp_test_command.rs (project built inline)"
 test = "tests/mu43_csharp_test_command.rs::mu_43_csharp_runs_dotnet_test_at_the_solution"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "csharp-worker-isolation"
@@ -379,7 +379,7 @@ changed_behavior = "A C# worker builds each project into its own `bin` and `obj`
 fixture = "tests/mu44_csharp_workers.rs (project built inline)"
 test = "tests/mu44_csharp_workers.rs::mu_44_csharp_worker_has_its_own_obj_and_bin"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "csharp-coverage"
@@ -396,7 +396,7 @@ changed_behavior = "A C# file gets coverage from `dotnet test` with the coverlet
 fixture = "tests/mu45_csharp_coverage.rs (project built inline)"
 test = "tests/mu45_csharp_coverage.rs::mu_45_csharp_coverage_installs_the_collector_restores_the_files_and_merges_the_reports"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "memory-cap"
@@ -421,7 +421,7 @@ changed_behavior = "`--max-memory-mb` is now the memory of all test commands tog
 fixture = "tests/mu46_memory_cap.rs (project built inline)"
 test = "tests/mu46_memory_cap.rs::mu_46_a_value_above_the_cap_prints_the_notice"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "matching-test-first"
@@ -440,7 +440,7 @@ changed_behavior = "A source file with one matching test file gets a guessed com
 fixture = "tests/mu47_shared.rs (project built inline)"
 test = "tests/mu47_shared.rs::mu_47_shared_no_fast_command_makes_a_guess"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "blood-language"
@@ -458,7 +458,7 @@ changed_behavior = "A `.blood` file is a source file. Its entries have the Blood
 fixture = "fixtures/blood"
 test = "src/functions/blood.rs::mu_48_blood_names_namespaces_and_owners_match_crapper"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "help-short-names-blood"
@@ -471,7 +471,7 @@ changed_behavior = "The short help text names Blood in the language list, the Bl
 fixture = "src/cli.rs (unit test)"
 test = "src/cli.rs::mu_48_blood_help_names_the_language_rules_and_commands"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "help-long-names-blood"
@@ -484,7 +484,7 @@ changed_behavior = "The long help text names Blood in the language list, the Blo
 fixture = "src/cli.rs (unit test)"
 test = "src/cli.rs::mu_48_blood_help_names_the_language_rules_and_commands"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "blood-mutation-rules"
@@ -498,7 +498,7 @@ changed_behavior = "A Blood file gets sites for the Rust row and no sites for `?
 fixture = "fixtures/blood"
 test = "src/sites.rs::mu_48_blood_applies_the_rust_mutant_kinds"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "blood-default-test-command"
@@ -510,7 +510,7 @@ changed_behavior = "A Blood file without `--test-command` runs `blood test` at t
 fixture = "src/runner.rs (unit test)"
 test = "src/runner.rs::mu_48_blood_test_plan_uses_the_nearest_package"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "blood-worker-files"
@@ -525,7 +525,7 @@ changed_behavior = "A Blood worker holds real copies of its package or workspace
 fixture = "src/workers.rs (unit test)"
 test = "src/workers.rs::mu_48_blood_worker_has_no_symlinks_in_package_or_workspace"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true
 
 [[fix]]
 id = "blood-coverage"
@@ -544,4 +544,4 @@ changed_behavior = "A Blood file gets coverage from `blood-cov` on `PATH`, one L
 fixture = "src/cover_run.rs (unit test)"
 test = "src/cover_run.rs::mu_48_blood_coverage_runs_blood_cov_per_package"
 changes_snapshot_keys_or_shape = false
-approved = false
+approved = true

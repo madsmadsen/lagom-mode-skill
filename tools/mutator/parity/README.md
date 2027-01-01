@@ -87,7 +87,7 @@ The runner compares fix ids, not fixture paths. One approval therefore
 excuses only the runs that name it. The metrics excuse is exercised by unit rows
 of `parity/test_status.py` only: no parity run of `coverage.toml` names a fix for
 a snapshot difference today. `parity/test_status.py` tests the rule with fake
-ids, and it pins the eight ids that Mads Madsen approved on 2026-11-20.
+ids, and it pins the ids of all entries that Mads Madsen approved.
 When Mads Madsen approves an entry on purpose, change that test to name the
 approved id. Do not delete it. `parity/test_pin.py` tests the pin check with stub
 processes and no network. Both files need Python 3.11 or later, and no original.

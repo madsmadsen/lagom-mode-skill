@@ -146,8 +146,9 @@ class ApprovedFixIds(unittest.TestCase):
         # AGENTS.md "Parity with the original" rule 3: only Mads Madsen approves an
         # entry. He approved the first eight on 2026-11-20, eight more on 2026-11-29,
         # and the five coverage entries (exit code 4, --coverage-only, --coverage-report)
-        # on 2026-12-01, and three C# entries on 2026-12-11. This test names them, so a worker who approves another entry
-        # makes it fail. Do not widen the set unless Mads Madsen approves the new entry.
+        # on 2026-12-01, three C# entries on 2026-12-11, and the last 15 entries on
+        # 2027-01-01. This test names them, so a worker who approves another entry makes it
+        # fail. Do not widen the set unless Mads Madsen approves the new entry.
         self.assertEqual(run.approved_fix_ids(), {
             "second-run-near-timeout", "idempotent-tested-at", "worker-cap-half-the-cores",
             "ts-dot-imports-are-relative", "python-more-operators",
@@ -158,7 +159,12 @@ class ApprovedFixIds(unittest.TestCase):
             "worker-config-module-copies", "coverage-command-exit-code",
             "coverage-command-killed-by-signal", "coverage-command-start-failure",
             "coverage-only", "coverage-report", "help-short-names-csharp",
-            "help-long-names-csharp", "csharp-mutation-rules"})
+            "help-long-names-csharp", "csharp-mutation-rules",
+            "sole-worker-baseline", "fast-test-command", "csharp-language",
+            "csharp-default-test-command", "csharp-worker-isolation", "csharp-coverage",
+            "memory-cap", "matching-test-first", "blood-language", "help-short-names-blood",
+            "help-long-names-blood", "blood-mutation-rules", "blood-default-test-command",
+            "blood-worker-files", "blood-coverage"})
 
 
 class CoverageFixIds(unittest.TestCase):

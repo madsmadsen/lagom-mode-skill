@@ -1627,3 +1627,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 ## No session kill for Blood stray processes (2026-12-31)
 
 - Tried a kill of the whole session of a test command, for anomalyco/blood#4005. Dropped it, and Mads Madsen chose this. Reason: it lists every process of the host and selects with a filter. A mutant of that filter, from a `mutator` run on this crate, selected every process of the user. The kill of a process group cannot fail this way. `lagom-mode` handles the stray processes (SK-36). Do not add a kill that selects from the list of all processes.
+
+## 2027-01-01: approval of 15 entries
+
+- Set `approved = true` in the 15 pending entries of `parity/fixes.toml`: `sole-worker-baseline`, `fast-test-command`, `csharp-language`, `csharp-default-test-command`, `csharp-worker-isolation`, `csharp-coverage`, `memory-cap`, `matching-test-first`, `blood-language`, `help-short-names-blood`, `help-long-names-blood`, `blood-mutation-rules`, `blood-default-test-command`, `blood-worker-files`, `blood-coverage`. Reason: Mads Madsen approved them on this date. No other field changed.
+- Added the 15 ids to the pinned set in `parity/test_status.py`, and corrected the sentence of `parity/README.md` about that set. Reason: the test names each approved id, so that nobody else can approve an entry unseen.
+- Proof: `python3.12 -m unittest parity/test_status.py` fails after the change of `fixes.toml` alone and passes with the new ids. `cargo test` passes. The parity run against the original did not run.
