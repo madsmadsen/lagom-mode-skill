@@ -13,6 +13,19 @@ failures=0
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-version-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
+setver="$(tr -d '[:space:]' < "$root/VERSION")"
+set_major="${setver%%.*}"
+set_rest="${setver#*.}"
+set_minor="${set_rest%%.*}"
+set_patch="${set_rest#*.}"
+next_major=$((10#$set_major + 1))
+next_minor=$((10#$set_minor + 1))
+next_patch=$((10#$set_patch + 1))
+other_minor="${set_major}.${next_minor}.${next_patch}"
+higher_major="${next_major}.0.0"
+higher_minor="${set_major}.${next_minor}.0"
+higher_patch="${set_major}.${set_minor}.${next_patch}"
+
 base="$tmp/base"
 mkdir -p "$base/scripts" "$base/skills" "$base/tools"
 cp "$root/scripts/check-version.sh" "$base/scripts/check-version.sh"
@@ -23,6 +36,7 @@ for skill in lagom-mode crapper dryer mutator; do
   mkdir -p "$base/skills/$skill"
   cp "$root/skills/$skill/SKILL.md" "$base/skills/$skill/SKILL.md"
 done
+printf 'note\n' > "$base/skills/dryer/notes.md"
 for tool in crapper dryer mutator; do
   mkdir -p "$base/tools/$tool/src" "$base/tools/$tool/tests" "$base/tools/$tool/parity"
   cp "$root/tools/$tool/Cargo.toml" "$base/tools/$tool/Cargo.toml"
@@ -37,7 +51,7 @@ done
 git -C "$base" init -q
 git -C "$base" add -A
 git -C "$base" -c user.name=test -c user.email=test@example.invalid commit -qm base
-git -C "$base" tag v1.0.0
+git -C "$base" tag "v$setver"
 
 new_copy() {
   dir="$tmp/$1"
@@ -134,11 +148,11 @@ set_changelog_row() {
 }
 
 add_changelog_section() {
-  dir="$1"
-  setver="$2"
+  local dir="$1"
+  local section="$2"
   shift 2
   {
-    printf '\n## %s\n\n' "$setver"
+    printf '\n## %s\n\n' "$section"
     printf '| Part | Version |\n| --- | --- |\n'
     for spec in "$@"; do
       label="${spec%%=*}"
@@ -186,42 +200,42 @@ report correct 0 "$?" ""
 
 # 2. own-minor-and-patch-pass
 new_copy own-minor-and-patch-pass
-set_tool_version "$tmp/own-minor-and-patch-pass" dryer 1.2.3
-set_changelog_row "$tmp/own-minor-and-patch-pass" "dryer tool" 1.2.3
+set_tool_version "$tmp/own-minor-and-patch-pass" dryer "$other_minor"
+set_changelog_row "$tmp/own-minor-and-patch-pass" "dryer tool" "$other_minor"
 out="$(bash "$tmp/own-minor-and-patch-pass/scripts/check-version.sh" 2>&1)"
 report own-minor-and-patch-pass 0 "$?" ""
 
 # 3. tool-major-differs
 new_copy tool-major-differs
-set_tool_version "$tmp/tool-major-differs" crapper 2.0.0
-set_changelog_row "$tmp/tool-major-differs" "crapper tool" 2.0.0
+set_tool_version "$tmp/tool-major-differs" crapper "$higher_major"
+set_changelog_row "$tmp/tool-major-differs" "crapper tool" "$higher_major"
 out="$(bash "$tmp/tool-major-differs/scripts/check-version.sh" 2>&1)"
 report tool-major-differs 1 "$?" "tools/crapper/Cargo.toml"
 
 # 4. skill-major-differs
 new_copy skill-major-differs
-set_skill_version "$tmp/skill-major-differs" crapper 2.0.0
-set_changelog_row "$tmp/skill-major-differs" "crapper skill" 2.0.0
+set_skill_version "$tmp/skill-major-differs" crapper "$higher_major"
+set_changelog_row "$tmp/skill-major-differs" "crapper skill" "$higher_major"
 out="$(bash "$tmp/skill-major-differs/scripts/check-version.sh" 2>&1)"
 report skill-major-differs 1 "$?" "skills/crapper/SKILL.md"
 
 # 5. cargo-lock-differs
 new_copy cargo-lock-differs
-set_lock_version "$tmp/cargo-lock-differs/tools/dryer/Cargo.lock" dryer 1.0.1
+set_lock_version "$tmp/cargo-lock-differs/tools/dryer/Cargo.lock" dryer "$higher_patch"
 out="$(bash "$tmp/cargo-lock-differs/scripts/check-version.sh" 2>&1)"
 report cargo-lock-differs 1 "$?" "tools/dryer/Cargo.lock"
 
 # 6. package-blood-differs
 new_copy package-blood-differs
 mkdir -p "$tmp/package-blood-differs/tools/dryer/blood"
-printf 'Package {\n    name: "dryer"\n    version: "1.0.1"\n}\n' \
+printf 'Package {\n    name: "dryer"\n    version: "%s"\n}\n' "$higher_patch" \
   > "$tmp/package-blood-differs/tools/dryer/blood/package.blood"
 out="$(bash "$tmp/package-blood-differs/scripts/check-version.sh" 2>&1)"
 report package-blood-differs 1 "$?" "tools/dryer/blood/package.blood"
 
 # 7. changelog-missing
 new_copy changelog-missing
-replace_exact "$tmp/changelog-missing/CHANGELOG.md" "## 1.0.0" "## 9.9.9"
+replace_exact "$tmp/changelog-missing/CHANGELOG.md" "## $setver" "## $higher_major"
 out="$(bash "$tmp/changelog-missing/scripts/check-version.sh" 2>&1)"
 report changelog-missing 1 "$?" "CHANGELOG.md"
 
@@ -233,14 +247,14 @@ report changelog-part-missing 1 "$?" "CHANGELOG.md"
 
 # 9. minimum-too-high
 new_copy minimum-too-high
-set_skill_min "$tmp/minimum-too-high" crapper 1.1.0
-set_need "$tmp/minimum-too-high" crapper 1.1.0
+set_skill_min "$tmp/minimum-too-high" crapper "$higher_minor"
+set_need "$tmp/minimum-too-high" crapper "$higher_minor"
 out="$(bash "$tmp/minimum-too-high/scripts/check-version.sh" 2>&1)"
 report minimum-too-high 1 "$?" "skills/crapper/SKILL.md"
 
 # 10. minimum-differs-between-skills
 new_copy minimum-differs-between-skills
-set_need "$tmp/minimum-differs-between-skills" dryer 0.9.0
+set_need "$tmp/minimum-differs-between-skills" dryer "$higher_minor"
 out="$(bash "$tmp/minimum-differs-between-skills/scripts/check-version.sh" 2>&1)"
 report minimum-differs-between-skills 1 "$?" "skills/lagom-mode/SKILL.md"
 
@@ -261,8 +275,8 @@ report release-skill-not-raised 1 "$?" "skills/dryer/SKILL.md"
 # 13. release-set-not-raised
 new_copy release-set-not-raised
 printf 'changed\n' >> "$tmp/release-set-not-raised/tools/dryer/src/probe.txt"
-set_tool_version "$tmp/release-set-not-raised" dryer 1.0.1
-set_changelog_row "$tmp/release-set-not-raised" "dryer tool" 1.0.1
+set_tool_version "$tmp/release-set-not-raised" dryer "$higher_patch"
+set_changelog_row "$tmp/release-set-not-raised" "dryer tool" "$higher_patch"
 git_commit "$tmp/release-set-not-raised"
 out="$(bash "$tmp/release-set-not-raised/scripts/check-version.sh" --release 2>&1)"
 report release-set-not-raised 1 "$?" "VERSION"
@@ -270,11 +284,12 @@ report release-set-not-raised 1 "$?" "VERSION"
 # 14. release-set-step-too-small
 new_copy release-set-step-too-small
 printf 'changed\n' >> "$tmp/release-set-step-too-small/tools/dryer/src/probe.txt"
-set_tool_version "$tmp/release-set-step-too-small" dryer 1.1.0
-set_set_version "$tmp/release-set-step-too-small" 1.0.1
-add_changelog_section "$tmp/release-set-step-too-small" 1.0.1 \
-  "lagom-mode skill=1.0.0" "crapper skill=1.0.0" "dryer skill=1.0.0" \
-  "mutator skill=1.0.0" "crapper tool=1.0.0" "dryer tool=1.1.0" "mutator tool=1.0.0"
+set_tool_version "$tmp/release-set-step-too-small" dryer "$higher_minor"
+set_set_version "$tmp/release-set-step-too-small" "$higher_patch"
+add_changelog_section "$tmp/release-set-step-too-small" "$higher_patch" \
+  "lagom-mode skill=$setver" "crapper skill=$setver" "dryer skill=$setver" \
+  "mutator skill=$setver" "crapper tool=$setver" "dryer tool=$higher_minor" \
+  "mutator tool=$setver"
 git_commit "$tmp/release-set-step-too-small"
 out="$(bash "$tmp/release-set-step-too-small/scripts/check-version.sh" --release 2>&1)"
 report release-set-step-too-small 1 "$?" "VERSION"
@@ -282,11 +297,12 @@ report release-set-step-too-small 1 "$?" "VERSION"
 # 15. release-correct-steps-pass
 new_copy release-correct-steps-pass
 printf '\nchanged\n' >> "$tmp/release-correct-steps-pass/skills/dryer/SKILL.md"
-set_skill_version "$tmp/release-correct-steps-pass" dryer 1.1.0
-set_set_version "$tmp/release-correct-steps-pass" 1.1.0
-add_changelog_section "$tmp/release-correct-steps-pass" 1.1.0 \
-  "lagom-mode skill=1.0.0" "crapper skill=1.0.0" "dryer skill=1.1.0" \
-  "mutator skill=1.0.0" "crapper tool=1.0.0" "dryer tool=1.0.0" "mutator tool=1.0.0"
+set_skill_version "$tmp/release-correct-steps-pass" dryer "$higher_minor"
+set_set_version "$tmp/release-correct-steps-pass" "$higher_minor"
+add_changelog_section "$tmp/release-correct-steps-pass" "$higher_minor" \
+  "lagom-mode skill=$setver" "crapper skill=$setver" "dryer skill=$higher_minor" \
+  "mutator skill=$setver" "crapper tool=$setver" "dryer tool=$setver" \
+  "mutator tool=$setver"
 git_commit "$tmp/release-correct-steps-pass"
 out="$(bash "$tmp/release-correct-steps-pass/scripts/check-version.sh" --release 2>&1)"
 report release-correct-steps-pass 0 "$?" ""
@@ -328,11 +344,40 @@ report release-log-change-passes 0 "$?" ""
 
 # 21. release-without-tag-passes
 new_copy release-without-tag-passes
-git -C "$tmp/release-without-tag-passes" tag -d v1.0.0 >/dev/null
+git -C "$tmp/release-without-tag-passes" tag -d "v$setver" >/dev/null
 printf 'changed\n' >> "$tmp/release-without-tag-passes/tools/dryer/src/probe.txt"
 git_commit "$tmp/release-without-tag-passes"
 out="$(bash "$tmp/release-without-tag-passes/scripts/check-version.sh" --release 2>&1)"
 report release-without-tag-passes 0 "$?" ""
+
+# 22. release-install-change-not-raised
+new_copy release-install-change-not-raised
+printf 'change\n' >> "$tmp/release-install-change-not-raised/install.sh"
+git_commit "$tmp/release-install-change-not-raised"
+out="$(bash "$tmp/release-install-change-not-raised/scripts/check-version.sh" --release 2>&1)"
+report release-install-change-not-raised 1 "$?" "VERSION"
+
+# 23. release-skill-file-moved-not-raised
+new_copy release-skill-file-moved-not-raised
+git -C "$tmp/release-skill-file-moved-not-raised" mv skills/dryer/notes.md skills/notes.md
+git_commit "$tmp/release-skill-file-moved-not-raised"
+out="$(bash "$tmp/release-skill-file-moved-not-raised/scripts/check-version.sh" --release 2>&1)"
+report release-skill-file-moved-not-raised 1 "$?" "skills/dryer/SKILL.md"
+
+# 24. release-tool-source-moved-to-tests-not-raised
+new_copy release-tool-source-moved-to-tests-not-raised
+git -C "$tmp/release-tool-source-moved-to-tests-not-raised" mv \
+  tools/dryer/src/probe.txt tools/dryer/tests/moved.txt
+git_commit "$tmp/release-tool-source-moved-to-tests-not-raised"
+out="$(bash "$tmp/release-tool-source-moved-to-tests-not-raised/scripts/check-version.sh" --release 2>&1)"
+report release-tool-source-moved-to-tests-not-raised 1 "$?" "tools/dryer/Cargo.toml"
+
+# 25. minimum-major-differs
+new_copy minimum-major-differs
+set_skill_min "$tmp/minimum-major-differs" crapper 0.0.0
+set_need "$tmp/minimum-major-differs" crapper 0.0.0
+out="$(bash "$tmp/minimum-major-differs/scripts/check-version.sh" 2>&1)"
+report minimum-major-differs 1 "$?" "skills/crapper/SKILL.md"
 
 if [ "$failures" -ne 0 ]; then
   exit 1

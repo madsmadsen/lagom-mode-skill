@@ -295,6 +295,8 @@ for tool in crapper dryer mutator; do
   version="$(cargo_version "$cargo")"
   if valid_version "$version" && version_gt "$minimum" "$version"; then
     problem "skills/$tool/SKILL.md: min-tool-version $minimum is higher than $tool $version"
+  elif valid_version "$version" && [ "$(major_of "$minimum")" -ne "$(major_of "$version")" ]; then
+    problem "skills/$tool/SKILL.md: min-tool-version $minimum has another major number than $tool $version"
   fi
 done
 
@@ -315,6 +317,8 @@ if [ -f "$lagom" ]; then
       version="$(cargo_version "$cargo")"
       if valid_version "$version" && version_gt "$need" "$version"; then
         problem "skills/lagom-mode/SKILL.md: need $tool $need is higher than $tool $version"
+      elif valid_version "$version" && [ "$(major_of "$need")" -ne "$(major_of "$version")" ]; then
+        problem "skills/lagom-mode/SKILL.md: need $tool $need has another major number than $tool $version"
       fi
     fi
     skillfile="$root/skills/$tool/SKILL.md"
@@ -331,7 +335,7 @@ fi
 if [ "$release" -eq 1 ]; then
   tag="$(git -C "$root" tag --list 'v*' --sort=-version:refname 2>/dev/null | head -n 1)"
   if [ -n "$tag" ]; then
-    changed="$(git -C "$root" diff --name-only "$tag" -- 2>/dev/null || true)"
+    changed="$(git -C "$root" diff --no-renames --name-only "$tag" -- 2>/dev/null || true)"
     old_set="$(git -C "$root" show "$tag:VERSION" 2>/dev/null | tr -d '[:space:]')"
     if ! valid_version "$old_set"; then
       old_set="0.0.0"

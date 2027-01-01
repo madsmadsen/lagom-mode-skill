@@ -36,6 +36,46 @@ if [ ! -s "$block" ]; then
   exit 1
 fi
 
+need_version() {
+  awk -v tool="$1" '$1 == "need" && $2 == tool { print $3; exit }' "$block"
+}
+
+write_all_needs() {
+  local out="$1"
+  local ver="$2"
+  awk -v ver="$ver" '
+    $1 == "need" { print "need " $2 " " ver; next }
+    { print }' "$block" > "$out"
+}
+
+bump_minor() {
+  local v="$1"
+  local major="${v%%.*}"
+  local rest="${v#*.}"
+  local minor="${rest%%.*}"
+  printf '%s.%s.0\n' "$major" "$((10#$minor + 1))"
+}
+
+bump_patch() {
+  local v="$1"
+  local major="${v%%.*}"
+  local rest="${v#*.}"
+  local minor="${rest%%.*}"
+  local patch="${rest#*.}"
+  printf '%s.%s.%s\n' "$major" "$minor" "$((10#$patch + 1))"
+}
+
+bump_major() {
+  local v="$1"
+  local major="${v%%.*}"
+  printf '%s.0.0\n' "$((10#$major + 1))"
+}
+
+need_crapper="$(need_version crapper)"
+need_dryer="$(need_version dryer)"
+need_mutator="$(need_version mutator)"
+need_major="${need_crapper%%.*}"
+
 write_tool() {
   dir="$1"
   name="$2"
@@ -61,11 +101,12 @@ write_no_version_tool() {
 
 check() {
   dir="$1"
-  name="$2"
-  want_code="$3"
-  want_lines="$4"
-  want_text="$5"
-  out="$(PATH="$dir:/usr/bin:/bin" sh "$block" 2>&1)"
+  script="$2"
+  name="$3"
+  want_code="$4"
+  want_lines="$5"
+  want_text="$6"
+  out="$(PATH="$dir:/usr/bin:/bin" sh "$script" 2>&1)"
   code=$?
   lines="$(printf '%s\n' "$out" | grep -c '[^[:space:]]' || true)"
   ok=1
@@ -87,58 +128,62 @@ check() {
 
 dir="$tmp/minimum-version-passes"
 mkdir -p "$dir"
-write_tool "$dir" crapper 1.0.0
-write_tool "$dir" dryer 1.0.0
-write_tool "$dir" mutator 1.0.0
-check "$dir" minimum-version-passes 0 0 ""
+write_tool "$dir" crapper "$need_crapper"
+write_tool "$dir" dryer "$need_dryer"
+write_tool "$dir" mutator "$need_mutator"
+check "$dir" "$block" minimum-version-passes 0 0 ""
 
 dir="$tmp/newer-minor-passes"
 mkdir -p "$dir"
-write_tool "$dir" crapper 1.2.0
-write_tool "$dir" dryer 1.2.0
-write_tool "$dir" mutator 1.2.0
-check "$dir" newer-minor-passes 0 0 ""
+write_tool "$dir" crapper "$(bump_minor "$need_crapper")"
+write_tool "$dir" dryer "$(bump_minor "$need_dryer")"
+write_tool "$dir" mutator "$(bump_minor "$need_mutator")"
+check "$dir" "$block" newer-minor-passes 0 0 ""
 
 dir="$tmp/newer-patch-passes"
 mkdir -p "$dir"
-write_tool "$dir" crapper 1.0.1
-write_tool "$dir" dryer 1.0.1
-write_tool "$dir" mutator 1.0.1
-check "$dir" newer-patch-passes 0 0 ""
+write_tool "$dir" crapper "$(bump_patch "$need_crapper")"
+write_tool "$dir" dryer "$(bump_patch "$need_dryer")"
+write_tool "$dir" mutator "$(bump_patch "$need_mutator")"
+check "$dir" "$block" newer-patch-passes 0 0 ""
 
 dir="$tmp/other-major-fails"
 mkdir -p "$dir"
-write_tool "$dir" crapper 2.0.0
-write_tool "$dir" dryer 1.0.0
-write_tool "$dir" mutator 1.0.0
-check "$dir" other-major-fails 1 1 "another major number"
+write_tool "$dir" crapper "$(bump_major "$need_crapper")"
+write_tool "$dir" dryer "$need_dryer"
+write_tool "$dir" mutator "$need_mutator"
+check "$dir" "$block" other-major-fails 1 1 "another major number"
 
+too_old_block="$tmp/block-too-old.sh"
+write_all_needs "$too_old_block" "${need_major}.5.5"
 dir="$tmp/too-old-fails"
 mkdir -p "$dir"
-write_tool "$dir" crapper 1.0.0
-write_tool "$dir" dryer 0.9.0
-write_tool "$dir" mutator 1.0.0
-check "$dir" too-old-fails 1 1 "older than the minimum"
+write_tool "$dir" crapper "${need_major}.4.9"
+write_tool "$dir" dryer "${need_major}.5.4"
+write_tool "$dir" mutator "${need_major}.5.5"
+check "$dir" "$too_old_block" too-old-fails 1 2 "older than the minimum"
 
+two_digit_block="$tmp/block-two-digit.sh"
+write_all_needs "$two_digit_block" "${need_major}.9.0"
 dir="$tmp/two-digit-minor-passes"
 mkdir -p "$dir"
-write_tool "$dir" crapper 1.10.0
-write_tool "$dir" dryer 1.10.0
-write_tool "$dir" mutator 1.10.0
-check "$dir" two-digit-minor-passes 0 0 ""
+write_tool "$dir" crapper "${need_major}.10.0"
+write_tool "$dir" dryer "${need_major}.10.0"
+write_tool "$dir" mutator "${need_major}.10.0"
+check "$dir" "$two_digit_block" two-digit-minor-passes 0 0 ""
 
 dir="$tmp/no-version-option-fails"
 mkdir -p "$dir"
-write_tool "$dir" crapper 1.0.0
-write_tool "$dir" dryer 1.0.0
+write_tool "$dir" crapper "$need_crapper"
+write_tool "$dir" dryer "$need_dryer"
 write_no_version_tool "$dir" mutator
-check "$dir" no-version-option-fails 1 1 "does not know --version"
+check "$dir" "$block" no-version-option-fails 1 1 "does not know --version"
 
 dir="$tmp/tool-missing-fails"
 mkdir -p "$dir"
-write_tool "$dir" crapper 1.0.0
-write_tool "$dir" dryer 1.0.0
-check "$dir" tool-missing-fails 1 1 "mutator is missing"
+write_tool "$dir" crapper "$need_crapper"
+write_tool "$dir" dryer "$need_dryer"
+check "$dir" "$block" tool-missing-fails 1 1 "mutator is missing"
 
 if [ "$failures" -ne 0 ]; then
   exit 1
