@@ -1137,6 +1137,115 @@ case_leftover_receipt_temp_removed() {
   return 0
 }
 
+case_tool_target_folder_or_link_stops() {
+  setup_case tool-target-folder-or-link-stops || return 1
+  mkdir -p "$case_bin/crapper" || return 1
+  printf 'keep\n' > "$case_bin/crapper/keep.txt" || return 1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$case_bin/crapper" || return 1
+  expect_contains "$stderr_file" "not a file" || return 1
+  if [ "$(ls -A "$case_bin/crapper" | sort | tr '\n' ' ')" != "keep.txt " ]; then
+    fail "the folder at the tool target got new entries: $(ls -A "$case_bin/crapper")"
+    return 1
+  fi
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_skills/lagom-mode" ] || [ -e "$case_bin/dryer" ]; then
+    fail "a folder at a tool target changed the install"
+    return 1
+  fi
+  rm -rf "$case_bin/crapper" || return 1
+  target="$case_dir/link-target"
+  mkdir -p "$target" || return 1
+  printf 'keep\n' > "$target/keep.txt" || return 1
+  ln -s "$target" "$case_bin/mutator" || return 1
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$case_bin/mutator" || return 1
+  expect_contains "$stderr_file" "symbolic link" || return 1
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills" --force
+  expect_status 1 || return 1
+  if [ ! -L "$case_bin/mutator" ]; then
+    fail "--force changed the symbolic link at the tool target"
+    return 1
+  fi
+  if [ "$(ls -A "$target" | sort | tr '\n' ' ')" != "keep.txt " ]; then
+    fail "the folder of the tool target link got new entries: $(ls -A "$target")"
+    return 1
+  fi
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_skills/lagom-mode" ] || [ -e "$case_bin/dryer" ]; then
+    fail "a link at a tool target changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_bin_dir_matches_skills_dir_stops() {
+  setup_case bin-dir-matches-skills-dir-stops || return 1
+  shared="$case_dir/shared"
+  mkdir -p "$shared" || return 1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$shared" --skills-dir "$shared"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$shared" || return 1
+  if [ -n "$(ls -A "$shared")" ]; then
+    fail "the shared bin and skills folder got entries: $(ls -A "$shared")"
+    return 1
+  fi
+  if [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "the shared folder wrote a receipt"
+    return 1
+  fi
+  return 0
+}
+
+case_skill_target_directory_stops() {
+  setup_case skill-target-directory-stops || return 1
+  mkdir -p "$case_skills/lagom-mode/SKILL.md" || return 1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$case_skills/lagom-mode/SKILL.md" || return 1
+  expect_contains "$stderr_file" "--force" || return 1
+  if [ ! -d "$case_skills/lagom-mode/SKILL.md" ]; then
+    fail "the folder at the skill file path was changed"
+    return 1
+  fi
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "a folder at a skill file path changed the install"
+    return 1
+  fi
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills" --force
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  if [ ! -d "$case_data/lagom-mode/backup/lagom-mode/SKILL.md" ]; then
+    fail "backup has no copy of the folder at the skill file path"
+    return 1
+  fi
+  return 0
+}
+
+case_bin_dir_special_characters_path_line() {
+  setup_case bin-dir-special-characters-path-line || return 1
+  special_bin="$case_dir/bin \$HOME \"q\" \\b \`true\`"
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$special_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$special_bin" 1.0.0 || return 1
+  line="$(grep '^export PATH=' "$stdout_file" | head -n 1)"
+  if [ -z "$line" ]; then
+    fail "no PATH line printed: $(cat "$stdout_file")"
+    return 1
+  fi
+  got="$(PATH=/usr/bin:/bin; eval "$line"; printf '%s' "$PATH")"
+  if [ "$got" != "$special_bin:/usr/bin:/bin" ]; then
+    fail "the PATH line sets '$got' instead of '$special_bin:/usr/bin:/bin'"
+    return 1
+  fi
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -1184,6 +1293,10 @@ run_case unwritable-bin-stops-before-changes case_unwritable_bin_stops_before_ch
 run_case home-unset-with-folders case_home_unset_with_folders
 run_case blood-receipt-command-keeps-folders case_blood_receipt_command_keeps_folders
 run_case leftover-receipt-temp-removed case_leftover_receipt_temp_removed
+run_case tool-target-folder-or-link-stops case_tool_target_folder_or_link_stops
+run_case bin-dir-matches-skills-dir-stops case_bin_dir_matches_skills_dir_stops
+run_case skill-target-directory-stops case_skill_target_directory_stops
+run_case bin-dir-special-characters-path-line case_bin_dir_special_characters_path_line
 
 if [ "$failures" -ne 0 ]; then
   exit 1

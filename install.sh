@@ -543,6 +543,38 @@ write_receipt() {
   return 0
 }
 
+double_quote_safe() {
+  printf '%s' "$1" | sed 's/[\\"$`]/\\&/g'
+}
+
+check_tool_targets() {
+  local _tool _dest _i _target_skills_dir _target_skill
+  for _tool in crapper dryer mutator; do
+    _dest="$bin_dir/$_tool"
+    if [ -L "$_dest" ]; then
+      err "$_dest is a symbolic link. Remove the link and run the installer again. --force does not replace symbolic links."
+      return 1
+    fi
+    if [ -e "$_dest" ] && [ ! -f "$_dest" ]; then
+      err "$_dest exists and is not a file. Move it away and run the installer again."
+      return 1
+    fi
+    _i=0
+    while [ "$_i" -lt "$skills_count" ]; do
+      _target_skills_dir="${skills_dirs[$_i]}"
+      _target_skill="$_target_skills_dir/$_tool"
+      case "$_target_skill" in
+        "$_dest"|"$_dest"/*)
+          err "The skills folder $_target_skills_dir puts $_target_skill where the tool $_dest belongs. Use a different --skills-dir or --bin-dir."
+          return 1
+          ;;
+      esac
+      _i=$((_i + 1))
+    done
+  done
+  return 0
+}
+
 # Main
 
 case "$0" in
@@ -835,6 +867,7 @@ done
 if [ "$path_conflicts" -ne 0 ]; then
   exit 1
 fi
+check_tool_targets || exit 1
 
 replace_count=0
 replace_targets=()
@@ -901,6 +934,25 @@ while [ "$skills_dir_i" -lt "$skills_count" ]; do
 $entries
 EOF
     fi
+    if [ "$folder_conflict" -eq 0 ] && [ -d "$target" ]; then
+      src_entries="$(find "$src_dir" -type f -print 2>/dev/null)" || {
+        err "Could not list $src_dir."
+        exit 1
+      }
+      if [ -n "$src_entries" ]; then
+        while IFS= read -r src_file; do
+          rel="${src_file#"$src_dir"/}"
+          if [ -d "$target/$rel" ] && [ ! -L "$target/$rel" ]; then
+            if [ "$force" -ne 1 ]; then
+              err "File $target/$rel is a folder and is not from the receipt or the new version."
+            fi
+            folder_conflict=1
+          fi
+        done <<EOF
+$src_entries
+EOF
+      fi
+    fi
     if [ "$folder_conflict" -eq 1 ]; then
       if [ "$force" -ne 1 ]; then
         err "Run $force_command to copy $target to $receipt_dir/backup and replace it."
@@ -943,6 +995,6 @@ while [ "$i" -lt "$skills_count" ]; do
 done
 if [ "$bin_on_path" -ne 1 ]; then
   printf 'Add %s to PATH:\n' "$bin_dir"
-  printf 'export PATH="%s:$PATH"\n' "$bin_dir"
+  printf 'export PATH="%s:$PATH"\n' "$(double_quote_safe "$bin_dir")"
 fi
 exit 0

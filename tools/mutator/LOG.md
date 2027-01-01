@@ -1677,3 +1677,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Reason: findings F33, F34, and F35 of plan `versions-and-install` work item W2 (round 4) changed `install.sh`, its test, and the release PRD.
 - Change: `install.sh` builds the `--impl rust` message command from the folder options and `--force` of the current run. `ci/install-test.sh` adds `blood-receipt-command-keeps-folders` and `leftover-receipt-temp-removed`. `docs/prd/release.md` documents the recorded `impl` value, the Blood stop message, and all 36 cases of the install test. No mutator source changed.
 - Proof: `bash ci/install-test.sh` prints 36 PASS lines and exits 0 with Bash 3.2 and Bash 5.
+
+## 2027-01-01: install fixes from the W2 review, round 5 (RL-6 to RL-12, R4)
+
+- Reason: findings F36 and F37 of plan `versions-and-install` work item W2 (round 5) changed `install.sh`, its test, and the release PRD.
+- Change: `install.sh` checks a tool target that is a folder or a symbolic link, refuses a skills folder that collides with a tool target or a skill file path, and escapes the bin folder in the printed PATH line. `ci/install-test.sh` adds `tool-target-folder-or-link-stops`, `bin-dir-matches-skills-dir-stops`, `skill-target-directory-stops`, and `bin-dir-special-characters-path-line`. `docs/prd/release.md` lists the new cases. No mutator source changed.
+- Proof: `bash ci/install-test.sh` prints 40 PASS lines and exits 0 with Bash 3.2 and Bash 5.
