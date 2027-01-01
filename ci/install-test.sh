@@ -1684,6 +1684,23 @@ case_tilde_path_entry_is_literal() {
   return 0
 }
 
+case_tilde_path_entry_conflict_stops() {
+  setup_case tilde-path-entry-conflict-stops || return 1
+  cargo_bin="$case_home/.cargo/bin"
+  mkdir -p "$cargo_bin" || return 1
+  write_fake_tool "$cargo_bin" crapper
+  run_path="$case_fakebin:~/.cargo/bin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$cargo_bin/crapper" || return 1
+  expect_contains "$stderr_file" "cargo uninstall crapper" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "a tilde PATH conflict changed the install"
+    return 1
+  fi
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -1745,6 +1762,7 @@ run_case parent-step-path-collision-stops case_parent_step_path_collision_stops
 run_case path-entry-parent-step-ignored case_path_entry_parent_step_ignored
 run_case relative-missing-path-entry-ignored case_relative_missing_path_entry_ignored
 run_case tilde-path-entry-is-literal case_tilde_path_entry_is_literal
+run_case tilde-path-entry-conflict-stops case_tilde_path_entry_conflict_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1

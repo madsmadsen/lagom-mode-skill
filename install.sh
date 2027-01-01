@@ -324,7 +324,7 @@ add_unique_dir() {
 }
 
 find_conflict_for_tool() {
-  local _tool="$1" _rest _entry _canon _candidate
+  local _tool="$1" _rest _entry _canon _candidate _expanded _expanded_candidate
   conflict_path=""
   conflict_dir=""
   if [ "$bin_on_path" -ne 1 ]; then
@@ -347,6 +347,21 @@ find_conflict_for_tool() {
       conflict_dir="$_canon"
       return 0
     fi
+    case "$_entry" in
+      "~"|"~/"*)
+        if [ -n "$home_dir" ]; then
+          _expanded="$(abs_path "$_entry")"
+          if ! same_path "$_expanded" "$bin_dir"; then
+            _expanded_candidate="$_expanded/$_tool"
+            if [ -f "$_expanded_candidate" ] && [ -x "$_expanded_candidate" ]; then
+              conflict_path="$_expanded_candidate"
+              conflict_dir="$_expanded"
+              return 0
+            fi
+          fi
+        fi
+        ;;
+    esac
   done
   return 0
 }

@@ -1731,3 +1731,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Reason: finding F54 of plan `versions-and-install` work item W3 changed `install.sh`, its test, the release PRD, and the logs. `path_entry_matches_bin_dir` and `find_conflict_for_tool` resolved a `PATH` entry with `abs_path`, so a literal quoted `~/bin` entry counted as `$HOME/bin` on the PATH. Finding F50 stays fixed from round 3 and `parent-step-path-collision-stops` passes; findings F36 and F37 stay fixed from eb62344.
 - Change: `install.sh` resolves a `PATH` entry without tilde expansion through `abs_path_literal`. `ci/install-test.sh` adds `tilde-path-entry-is-literal`. `docs/prd/release.md` lists the new case. No mutator source changed.
 - Proof: `bash ci/install-test.sh` prints 50 PASS lines and exits 0.
+
+## 2027-01-01: install fix for plan versions-and-install work item W3, round 7 (RL-6 to RL-12, R4, R43)
+
+- Reason: finding F55 of plan `versions-and-install` work item W3 changed `install.sh`, its test, the release PRD, and the logs. Bash expands a leading tilde in a `PATH` entry when it looks for a program, but `find_conflict_for_tool` checked only the literal `~` folder, so an old tool in the home folder named by a quoted tilde entry such as `~/.cargo/bin` was missed. F50 stays fixed from round 3; findings F36 and F37 stay fixed from eb62344, and F44 and F45 stay fixed from 73506c4.
+- Change: `install.sh` also checks the home-replaced folder of a tilde `PATH` entry for a conflicting tool, and skips that check when the expanded folder is the bin folder. `ci/install-test.sh` adds `tilde-path-entry-conflict-stops`. `docs/prd/release.md` lists the new case. No mutator source changed.
+- Proof: `bash ci/install-test.sh` prints 51 PASS lines and exits 0.
