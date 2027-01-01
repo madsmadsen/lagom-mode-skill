@@ -185,6 +185,34 @@ write_tool "$dir" crapper "$need_crapper"
 write_tool "$dir" dryer "$need_dryer"
 check "$dir" "$block" tool-missing-fails 1 1 "mutator is missing"
 
+dir="$tmp/empty-version-fails"
+mkdir -p "$dir"
+write_tool "$dir" crapper ""
+write_tool "$dir" dryer "$need_dryer"
+write_tool "$dir" mutator "$need_mutator"
+check "$dir" "$block" empty-version-fails 1 1 "unexpected version"
+
+dir="$tmp/one-part-version-fails"
+mkdir -p "$dir"
+write_tool "$dir" crapper "1"
+write_tool "$dir" dryer "$need_dryer"
+write_tool "$dir" mutator "$need_mutator"
+check "$dir" "$block" one-part-version-fails 1 1 "unexpected version"
+
+dir="$tmp/huge-major-version-fails"
+mkdir -p "$dir"
+write_tool "$dir" crapper "99999999999999999999.0.0"
+write_tool "$dir" dryer "$need_dryer"
+write_tool "$dir" mutator "$need_mutator"
+check "$dir" "$block" huge-major-version-fails 1 1 "another major number"
+
+dir="$tmp/huge-minor-version-passes"
+mkdir -p "$dir"
+write_tool "$dir" crapper "${need_major}.99999999999999999999.0"
+write_tool "$dir" dryer "$need_dryer"
+write_tool "$dir" mutator "$need_mutator"
+check "$dir" "$block" huge-minor-version-passes 0 0 ""
+
 if [ "$failures" -ne 0 ]; then
   exit 1
 fi

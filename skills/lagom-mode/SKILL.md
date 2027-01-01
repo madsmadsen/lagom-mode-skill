@@ -32,6 +32,20 @@ Before you create a worktree in step 2, run this shell block. It fails when a to
 
 ```sh
 fail=0
+bad_version() {
+  echo "$tool --version printed an unexpected version: $ver"
+  fail=1
+}
+version_cmp() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    split(a, x, "."); split(b, y, ".")
+    for (i = 1; i <= 3; i++) {
+      if (x[i] + 0 < y[i] + 0) { print -1; exit }
+      if (x[i] + 0 > y[i] + 0) { print 1; exit }
+    }
+    print 0
+  }'
+}
 check_tool() {
   tool="$1"
   need="$2"
@@ -56,38 +70,25 @@ check_tool() {
   ver=${line#"$tool "}
   ver=${ver%% *}
   case "$ver" in
-    *[!0-9.]*|.*|*..*|*.)
-      echo "$tool --version printed an unexpected version: $ver"
-      fail=1
-      return
-      ;;
+    *[!0-9.]*|.*|*..*|*.) bad_version; return ;;
+    *.*.*) ;;
+    *) bad_version; return ;;
   esac
   have_major=${ver%%.*}
   rest=${ver#*.}
   have_minor=${rest%%.*}
   have_patch=${rest#*.}
   case "$have_patch" in
-    *.*)
-      echo "$tool --version printed an unexpected version: $ver"
-      fail=1
-      return
-      ;;
+    ""|*.*) bad_version; return ;;
   esac
   need_major=${need%%.*}
-  need_rest=${need#*.}
-  need_minor=${need_rest%%.*}
-  need_patch=${need_rest#*.}
-  if [ "$have_major" -ne "$need_major" ]; then
-    if [ "$have_major" -gt "$need_major" ]; then
-      echo "$tool $ver has another major number than the minimum $need."
-    else
-      echo "$tool $ver is older than the minimum $need."
-    fi
+  if [ "$(version_cmp "$ver" "$need")" = "-1" ]; then
+    echo "$tool $ver is older than the minimum $need."
     fail=1
     return
   fi
-  if [ "$have_minor" -lt "$need_minor" ] || { [ "$have_minor" -eq "$need_minor" ] && [ "$have_patch" -lt "$need_patch" ]; }; then
-    echo "$tool $ver is older than the minimum $need."
+  if [ "$have_major" != "$need_major" ]; then
+    echo "$tool $ver has another major number than the minimum $need."
     fail=1
   fi
 }
