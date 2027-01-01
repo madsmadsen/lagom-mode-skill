@@ -535,3 +535,8 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 - README: added Blood to the language list. Added the Blood form rules, test names, and output folder rule. Updated the differences list and the fixture rename note.
 - Tests: `cargo test` passes 298 tests in 7 suites.
 - DR-21 gates: `crapper` found `language_for` at CRAP 11, so the three script grammars moved to `script_language_for`. `mutator` found two survivors in `src/astnorm.rs`, both in dead code, so `is_construct_head` was removed and `assemble_path` now calls `callee_value`. `mutator` ran with `--test-command "cargo test --lib --test cli --test parity_expected"`, because its worker copy lacks `../../ci`. After the changes: `cargo test` passed, no `dryer` pair, CRAP 10 or lower, no survivor and no uncovered site.
+
+## 2027-01-01: approval of 8 entries
+
+- Added `approved_by = "Mads Madsen"` to the 8 pending entries of `parity/fixes.toml`: `nullish-assignment-operator`, `csharp-forms`, `nested-csharp-function-own-form`, `help-long-names-csharp`, `help-short-names-csharp`, `blood-forms`, `help-long-names-blood`, `help-short-names-blood`. Reason: Mads Madsen approved them on this date. No other field changed.
+- Proof: `cargo test` and `python3.12 -m unittest parity/test_run_parity.py` pass. The parity run against the original did not run.
