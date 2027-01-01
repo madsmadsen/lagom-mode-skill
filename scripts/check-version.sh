@@ -173,11 +173,15 @@ changelog_row_ok() {
 }
 
 git_skill_version() {
-  git -C "$root" show "$1:skills/$2/SKILL.md" 2>/dev/null | skill_version_stdin
+  local content
+  content="$(git -C "$root" show "$1:skills/$2/SKILL.md" 2>/dev/null)" || return 1
+  printf '%s\n' "$content" | skill_version_stdin
 }
 
 git_tool_version() {
-  git -C "$root" show "$1:tools/$2/Cargo.toml" 2>/dev/null | cargo_version_stdin
+  local content
+  content="$(git -C "$root" show "$1:tools/$2/Cargo.toml" 2>/dev/null)" || return 1
+  printf '%s\n' "$content" | cargo_version_stdin
 }
 
 tool_changed() {
@@ -333,24 +337,31 @@ if [ -f "$lagom" ]; then
 fi
 
 if [ "$release" -eq 1 ]; then
-  if ! tag_list="$(git -C "$root" tag --list 'v*' --sort=-version:refname 2>&1)"; then
-    problem "git: cannot list release tags: $tag_list"
+  if ! tag_list="$(git -C "$root" tag --list 'v*' --sort=-version:refname 2>/dev/null)"; then
+    problem "git: cannot list release tags"
     exit 1
   fi
   tag="$(printf '%s\n' "$tag_list" | head -n 1)"
   if [ -n "$tag" ]; then
-    if ! changed="$(set -o pipefail; git -C "$root" diff --no-renames --name-only -z "$tag" -- 2>&1 | tr '\000' '\n')"; then
-      problem "git: cannot compare with $tag: $changed"
+    if ! changed="$(set -o pipefail; git -C "$root" diff --no-renames --name-only -z "$tag" -- 2>/dev/null | tr '\000' '\n')"; then
+      problem "git: cannot compare with $tag"
       exit 1
     fi
-    old_set="$(git -C "$root" show "$tag:VERSION" 2>/dev/null | tr -d '[:space:]')"
+    if ! old_set="$(git -C "$root" show "$tag:VERSION" 2>/dev/null)"; then
+      problem "git: cannot read VERSION at $tag"
+      exit 1
+    fi
+    old_set="$(printf '%s\n' "$old_set" | tr -d '[:space:]')"
     if ! valid_version "$old_set"; then
       old_set="0.0.0"
     fi
     max_step=0
     for skill in lagom-mode crapper dryer mutator; do
       if printf '%s\n' "$changed" | grep -q "^skills/$skill/"; then
-        old_version="$(git_skill_version "$tag" "$skill")"
+        if ! old_version="$(git_skill_version "$tag" "$skill")"; then
+          problem "git: cannot read skills/$skill/SKILL.md at $tag"
+          exit 1
+        fi
         if ! valid_version "$old_version"; then
           old_version="0.0.0"
         fi
@@ -367,7 +378,10 @@ if [ "$release" -eq 1 ]; then
     done
     for tool in crapper dryer mutator; do
       if tool_changed "$changed" "$tool"; then
-        old_version="$(git_tool_version "$tag" "$tool")"
+        if ! old_version="$(git_tool_version "$tag" "$tool")"; then
+          problem "git: cannot read tools/$tool/Cargo.toml at $tag"
+          exit 1
+        fi
         if ! valid_version "$old_version"; then
           old_version="0.0.0"
         fi

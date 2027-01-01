@@ -454,6 +454,72 @@ git_commit "$dir"
 out="$(bash "$dir/scripts/check-version.sh" --release 2>&1)"
 report release-quoted-tool-file-change-fails 1 "$?" "tools/dryer/Cargo.toml"
 
+# 30. release-git-warning-ignored
+new_copy release-git-warning-ignored
+dir="$tmp/release-git-warning-ignored"
+mkdir -p "$tmp/fake-git-warning"
+cat > "$tmp/fake-git-warning/git" <<EOF
+#!/bin/sh
+case "\$*" in
+  *" tag --list "*) echo "warning: fake git warning" >&2 ;;
+esac
+exec "$git_bin" "\$@"
+EOF
+chmod +x "$tmp/fake-git-warning/git"
+out="$(PATH="$tmp/fake-git-warning:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
+report release-git-warning-ignored 0 "$?" ""
+
+# 31. release-git-set-read-failure-fails
+new_copy release-git-set-read-failure-fails
+dir="$tmp/release-git-set-read-failure-fails"
+printf 'changed\n' >> "$dir/tools/dryer/src/probe.txt"
+git_commit "$dir"
+mkdir -p "$tmp/fake-git-set-read"
+cat > "$tmp/fake-git-set-read/git" <<EOF
+#!/bin/sh
+case "\$*" in
+  *" tag --list "*|*" diff "*) exec "$git_bin" "\$@" ;;
+  *) echo "fatal: fake git show failure" >&2; exit 128 ;;
+esac
+EOF
+chmod +x "$tmp/fake-git-set-read/git"
+out="$(PATH="$tmp/fake-git-set-read:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
+report release-git-set-read-failure-fails 1 "$?" "git: cannot read VERSION at v$setver"
+
+# 32. release-skill-read-failure-fails
+new_copy release-skill-read-failure-fails
+dir="$tmp/release-skill-read-failure-fails"
+printf '\nchanged\n' >> "$dir/skills/dryer/SKILL.md"
+git_commit "$dir"
+mkdir -p "$tmp/fake-git-skill-read"
+cat > "$tmp/fake-git-skill-read/git" <<EOF
+#!/bin/sh
+case "\$*" in
+  *" tag --list "*|*" diff "*|*" show "*":VERSION"*) exec "$git_bin" "\$@" ;;
+  *) echo "fatal: fake git show failure" >&2; exit 128 ;;
+esac
+EOF
+chmod +x "$tmp/fake-git-skill-read/git"
+out="$(PATH="$tmp/fake-git-skill-read:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
+report release-skill-read-failure-fails 1 "$?" "git: cannot read skills/dryer/SKILL.md at v$setver"
+
+# 33. release-tool-read-failure-fails
+new_copy release-tool-read-failure-fails
+dir="$tmp/release-tool-read-failure-fails"
+printf 'changed\n' >> "$dir/tools/dryer/src/probe.txt"
+git_commit "$dir"
+mkdir -p "$tmp/fake-git-tool-read"
+cat > "$tmp/fake-git-tool-read/git" <<EOF
+#!/bin/sh
+case "\$*" in
+  *" tag --list "*|*" diff "*|*" show "*":VERSION"*) exec "$git_bin" "\$@" ;;
+  *) echo "fatal: fake git show failure" >&2; exit 128 ;;
+esac
+EOF
+chmod +x "$tmp/fake-git-tool-read/git"
+out="$(PATH="$tmp/fake-git-tool-read:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
+report release-tool-read-failure-fails 1 "$?" "git: cannot read tools/dryer/Cargo.toml at v$setver"
+
 if [ "$failures" -ne 0 ]; then
   exit 1
 fi

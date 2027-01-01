@@ -75,9 +75,7 @@ check_tool() {
     *) bad_version; return ;;
   esac
   have_major=${ver%%.*}
-  rest=${ver#*.}
-  have_minor=${rest%%.*}
-  have_patch=${rest#*.}
+  have_patch=${ver##*.}
   case "$have_patch" in
     ""|*.*) bad_version; return ;;
   esac
