@@ -8,6 +8,12 @@ dryer finds code that repeats in a similar shape. It compares each function or m
 cargo install --locked --git https://github.com/madsmadsen/lagom-mode-skill dryer
 ```
 
+To install the 1.0.0 release, use its tag:
+
+```sh
+cargo install --locked --git https://github.com/madsmadsen/lagom-mode-skill --tag v1.0.0 dryer
+```
+
 `--locked` uses the versions in `Cargo.lock`. Without it, Cargo may take a newer grammar, and the scores can change.
 
 You must have:

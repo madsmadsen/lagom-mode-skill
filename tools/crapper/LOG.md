@@ -934,3 +934,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Reason: the QA scope pass found that CR-2, CR-3 and AC-9 said without exception that the port rejects every flag the original rejects, which contradicts CR-52.
 - Change: `docs/prd/crapper.md` names the sole-argument `--version` exception in CR-2, CR-3 and AC-9.
 - Proof: no behavior changes. The text now agrees with CR-52 and the parity run `fix-version-option`.
+
+## 2027-01-01: pinned install command and release steps (RL-6, R16, R17)
+
+- Reason: plan `versions-and-install` work item W2 adds the release steps and the install instructions for the 1.0.0 release.
+- Change: `tools/crapper/README.md` keeps the unpinned `cargo install` command and adds the `--tag v1.0.0` command. `install.sh`, `ci/install-test.sh`, `README.md`, and `docs/releasing.md` cover the one-command install. No crapper source changed.
+- Proof: `bash ci/install-test.sh` prints 26 PASS lines and exits 0.

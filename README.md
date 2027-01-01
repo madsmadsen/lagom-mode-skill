@@ -50,29 +50,29 @@ At the end, the agent fast-forwards the branch that you started from. It never m
 
 ## Install
 
-You need Git 2.30 or later, the Rust stable toolchain, and a C compiler.
+The requirements are Git 2.30 or later, Rust 1.90 or later, and a C compiler. The first build needs network access.
 
-1. Install the three tools:
+First install:
 
-   ```bash
-   cargo install --locked --git https://github.com/madsmadsen/lagom-mode-skill crapper
-   cargo install --locked --git https://github.com/madsmadsen/lagom-mode-skill dryer
-   cargo install --locked --git https://github.com/madsmadsen/lagom-mode-skill mutator
-   ```
+```bash
+git clone --branch v1.0.0 https://github.com/madsmadsen/lagom-mode-skill
+cd lagom-mode-skill
+./install.sh --skills-dir ~/.claude/skills
+```
 
-   The dryer build downloads a Python grammar from Git, so it needs network access. It does not need Python.
+Upgrade, in the same checkout. The example uses version 1.1.0:
 
-2. Make sure that the tools are on the `PATH`:
+```bash
+git fetch --tags
+git checkout v1.1.0
+./install.sh
+```
 
-   ```bash
-   crapper --help && dryer --help && mutator --help
-   ```
+To go back to an older version, check out its tag and run `./install.sh` again. This works for version 1.0.0 and later.
 
-3. Copy the four folders under `skills/` into the skill folder of your agent. For Claude Code, that folder is `~/.claude/skills/`.
+If you installed version 0.1.0 by hand, first remove the old tools with `cargo uninstall crapper dryer mutator`. Then run the first install with `--force`. The script keeps a copy of your old skill folders.
 
-   ```bash
-   cp -R skills/lagom-mode skills/crapper skills/dryer skills/mutator ~/.claude/skills/
-   ```
+To uninstall, delete the three tools, the four skill folders, and the folder of the receipt. The receipt lists the folders.
 
 ## Use
 
@@ -92,7 +92,7 @@ dryer --changed --threshold 0.8                       # similar pairs in the cha
 mutator --lines 12,40,41 src/demo.rs                  # mutation tests on these lines
 ```
 
-Each tool works on Clojure, Java, Go, TypeScript, JavaScript, Rust, and Python. The README of each tool lists its flags and exit codes.
+Each tool works on Clojure, Java, Go, TypeScript, JavaScript, Rust, Python, C#, and Blood. The README of each tool lists its flags and exit codes.
 
 ## Repository
 

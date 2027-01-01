@@ -18,4 +18,5 @@ Changes for users since 0.1.0:
 - `lagom-mode` checks the version of the three tools before it creates a worktree. It stops when a tool is missing, does not know `--version`, has another major number than the minimum, or is older than the minimum.
 - The skills use `--version` to find an older build.
 - `scripts/check-version.sh` checks that the version of each skill and tool agrees with the version in `VERSION`. It also checks the changelog entry and the minimum tool versions.
+- `./install.sh` installs the three tools and the four skills from a checkout. It records the installed files in a receipt and can upgrade or downgrade the install.
 - This release contains the four skills and the three Rust tools at version 1.0.0.

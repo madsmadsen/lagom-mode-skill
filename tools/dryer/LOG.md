@@ -567,3 +567,9 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 - Reason: QA scope finding F10. A parity fixture can have several `[[fix]]` entries, and `judge` marked the whole case accepted when one entry had `approved_by`. It then printed every entry of the case on the `accepted by:` line, also an entry without approval.
 - Change: `parity/run_parity.py` `judge` returns ACCEPTED only when every entry of the case is approved, and PENDING otherwise. `report_case` prints the approved ids on the `accepted by:` line and the unapproved ids on the `awaiting approval by:` line. `parity/test_run_parity.py` adds `test_dr_pb_6_each_fix_entry_of_a_case_has_its_own_approval_state`, which covers a mixed case, all approved entries, and all pending entries.
 - Proof: `python3.12 -B -m unittest parity/test_run_parity.py` passes 62 tests.
+
+## 2027-01-01: pinned install command and release steps (RL-6, R16, R17)
+
+- Reason: plan `versions-and-install` work item W2 adds the release steps and the install instructions for the 1.0.0 release.
+- Change: `tools/dryer/README.md` keeps the unpinned `cargo install` command and adds the `--tag v1.0.0` command. `install.sh`, `ci/install-test.sh`, `README.md`, and `docs/releasing.md` cover the one-command install. No dryer source changed.
+- Proof: `bash ci/install-test.sh` prints 26 PASS lines and exits 0.

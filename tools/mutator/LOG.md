@@ -1653,3 +1653,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Reason: `approved_fix_ids` and `exit_change_fix_ids` repeated the same `fixes.toml` read.
 - Change: `parity/run.py` moves the shared lookup into `_fix_ids`, and both functions call it.
 - Proof: `python3.12 -B -m unittest parity/test_status.py parity/test_pin.py` passes 35 tests, and `cargo test --manifest-path tools/mutator/Cargo.toml` passes.
+
+## 2027-01-01: pinned install command and release steps (RL-6, R16, R17)
+
+- Reason: plan `versions-and-install` work item W2 adds the release steps and the install instructions for the 1.0.0 release.
+- Change: `tools/mutator/README.md` keeps the unpinned `cargo install` command and adds the `--tag v1.0.0` command. `install.sh`, `ci/install-test.sh`, `README.md`, and `docs/releasing.md` cover the one-command install. No mutator source changed.
+- Proof: `bash ci/install-test.sh` prints 26 PASS lines and exits 0.

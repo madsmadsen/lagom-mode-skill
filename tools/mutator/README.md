@@ -15,6 +15,12 @@ names the file of the original, or of crapper, that it matches.
 cargo install --locked --git https://github.com/madsmadsen/lagom-mode-skill mutator
 ```
 
+To install the 1.0.0 release, use its tag:
+
+```bash
+cargo install --locked --git https://github.com/madsmadsen/lagom-mode-skill --tag v1.0.0 mutator
+```
+
 `--locked` uses the versions in `Cargo.lock`. Without it, Cargo may take a newer grammar, and the
 sites can change. The repository is public on GitHub, and the crate is not published to crates.io.
 
