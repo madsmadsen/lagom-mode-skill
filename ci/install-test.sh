@@ -769,7 +769,7 @@ case_bin_dir_not_on_path() {
   run_path="$case_fakebin:/usr/bin:/bin"
   run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
   expect_status 0 || return 1
-  expect_contains "$stdout_file" "export PATH=\"$case_bin:\$PATH\"" || return 1
+  expect_contains "$stdout_file" "export PATH='$case_bin':\"\$PATH\"" || return 1
   check_tool_versions "$case_bin" 1.0.0 || return 1
   return 0
 }
@@ -1196,6 +1196,23 @@ case_bin_dir_matches_skills_dir_stops() {
     fail "the shared folder wrote a receipt"
     return 1
   fi
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_bin/crapper"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$case_bin" || return 1
+  if [ -n "$(ls -A "$case_bin")" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "a skills folder inside a tool target changed the install"
+    return 1
+  fi
+  mkdir -p "$case_dir/CaseProbe" || return 1
+  if [ -d "$case_dir/caseprobe" ] && [ "$case_dir/CaseProbe" -ef "$case_dir/caseprobe" ]; then
+    run_install "$case_checkout" --bin-dir "$case_dir/InstallBin" --skills-dir "$case_dir/installbin"
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "$case_dir/InstallBin" || return 1
+    if [ -e "$case_dir/InstallBin" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
+      fail "a case-only folder collision changed the install"
+      return 1
+    fi
+  fi
   return 0
 }
 
@@ -1226,9 +1243,54 @@ case_skill_target_directory_stops() {
   return 0
 }
 
+case_skill_folder_from_receipt_replaced() {
+  setup_case skill-folder-from-receipt-replaced || return 1
+  checkout_old="$case_dir/checkout-v1.0"
+  checkout_new="$case_dir/checkout-v1.1"
+  make_checkout "$checkout_old" "1.0.0" || return 1
+  make_checkout "$checkout_new" "1.1.0" || return 1
+  mkdir -p "$checkout_old/skills/lagom-mode/extra" || return 1
+  printf 'old\n' > "$checkout_old/skills/lagom-mode/extra/part.txt" || return 1
+  printf 'new\n' > "$checkout_new/skills/lagom-mode/extra" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$checkout_old" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  if [ ! -f "$case_skills/lagom-mode/extra/part.txt" ]; then
+    fail "the old skill folder did not install its nested file"
+    return 1
+  fi
+  printf 'local change\n' >> "$case_skills/lagom-mode/extra/part.txt" || return 1
+  snapshot_install > "$case_dir/before"
+  run_install "$checkout_new"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$case_skills/lagom-mode/extra" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a changed file in the folder at a skill file path changed the install"
+    return 1
+  fi
+  cp "$checkout_old/skills/lagom-mode/extra/part.txt" "$case_skills/lagom-mode/extra/part.txt" || return 1
+  run_install "$checkout_new"
+  expect_status 0 || return 1
+  if [ ! -f "$case_skills/lagom-mode/extra" ] || [ -d "$case_skills/lagom-mode/extra" ]; then
+    fail "the new skill file did not replace the old folder"
+    return 1
+  fi
+  if ! cmp -s "$checkout_new/skills/lagom-mode/extra" "$case_skills/lagom-mode/extra"; then
+    fail "the new skill file does not match the checkout"
+    return 1
+  fi
+  check_skills "$case_skills" "$checkout_new" || return 1
+  if [ -d "$case_data/lagom-mode/backup" ]; then
+    fail "a folder that matches the receipt made a backup"
+    return 1
+  fi
+  return 0
+}
+
 case_bin_dir_special_characters_path_line() {
   setup_case bin-dir-special-characters-path-line || return 1
-  special_bin="$case_dir/bin \$HOME \"q\" \\b \`true\`"
+  special_bin="$case_dir/bin \$HOME \"q\" \\b \`true\` !a 's'"
   run_path="$case_fakebin:/usr/bin:/bin"
   run_install "$case_checkout" --bin-dir "$special_bin" --skills-dir "$case_skills"
   expect_status 0 || return 1
@@ -1241,6 +1303,11 @@ case_bin_dir_special_characters_path_line() {
   got="$(PATH=/usr/bin:/bin; eval "$line"; printf '%s' "$PATH")"
   if [ "$got" != "$special_bin:/usr/bin:/bin" ]; then
     fail "the PATH line sets '$got' instead of '$special_bin:/usr/bin:/bin'"
+    return 1
+  fi
+  pasted="$(printf '%s\n%s\n' "$line" 'printf "RESULT:%s\n" "$PATH"' | env PATH=/usr/bin:/bin HOME="$case_home" HISTFILE=/dev/null bash --norc --noprofile -i 2>/dev/null | sed -n 's/^RESULT://p' | tail -n 1)"
+  if [ "$pasted" != "$special_bin:/usr/bin:/bin" ]; then
+    fail "the PATH line pasted at a prompt sets '$pasted' instead of '$special_bin:/usr/bin:/bin'"
     return 1
   fi
   return 0
@@ -1296,6 +1363,7 @@ run_case leftover-receipt-temp-removed case_leftover_receipt_temp_removed
 run_case tool-target-folder-or-link-stops case_tool_target_folder_or_link_stops
 run_case bin-dir-matches-skills-dir-stops case_bin_dir_matches_skills_dir_stops
 run_case skill-target-directory-stops case_skill_target_directory_stops
+run_case skill-folder-from-receipt-replaced case_skill_folder_from_receipt_replaced
 run_case bin-dir-special-characters-path-line case_bin_dir_special_characters_path_line
 
 if [ "$failures" -ne 0 ]; then

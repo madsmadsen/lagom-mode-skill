@@ -595,5 +595,11 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 ## 2027-01-01: install fixes from the W2 review, round 5 (RL-6 to RL-12, R4)
 
 - Reason: findings F36 and F37 of plan `versions-and-install` work item W2 (round 5) changed `install.sh`, its test, and the release PRD.
-- Change: `install.sh` checks a tool target that is a folder or a symbolic link, refuses a skills folder that collides with a tool target or a skill file path, and escapes the bin folder in the printed PATH line. `ci/install-test.sh` adds `tool-target-folder-or-link-stops`, `bin-dir-matches-skills-dir-stops`, `skill-target-directory-stops`, and `bin-dir-special-characters-path-line`. `docs/prd/release.md` lists the new cases. No dryer source changed.
+- Change: `install.sh` checks a tool target that is a folder or a symbolic link, refuses a skills folder that would put a folder at or below a tool target, stops when a folder sits where a skill file belongs unless `--force` copies it to backup and replaces it, and quotes the bin folder in the printed PATH line. `ci/install-test.sh` adds `tool-target-folder-or-link-stops`, `bin-dir-matches-skills-dir-stops`, `skill-target-directory-stops`, and `bin-dir-special-characters-path-line`. `docs/prd/release.md` lists the new cases. No dryer source changed.
 - Proof: `bash ci/install-test.sh` prints 40 PASS lines and exits 0 with Bash 3.2 and Bash 5.
+
+## 2027-01-01: install fixes from the W2 review, round 6 (RL-6 to RL-12, R4)
+
+- Reason: findings F38, F39, F40, F41, and F42 of plan `versions-and-install` work item W2 (round 6) changed `install.sh`, its test, the release PRD, and the logs.
+- Change: `install.sh` prints the PATH line with single-quote shell quoting, compares tool and skills folder paths by file system case, and allows a receipt-backed folder to be replaced by the new file. `ci/install-test.sh` extends `bin-dir-matches-skills-dir-stops` and `bin-dir-special-characters-path-line` and adds `skill-folder-from-receipt-replaced`. `docs/prd/release.md` describes the new folder and case rules and lists the new case. No dryer source changed.
+- Proof: `bash ci/install-test.sh` prints 41 PASS lines and exits 0 with Bash 3.2 and Bash 5.

@@ -170,6 +170,48 @@ old_checksum_for() {
   return 0
 }
 
+path_case_key() {
+  local _path="$1" _probe _parent _toggled
+  _probe="$_path"
+  while [ "$_probe" != "/" ] && [ ! -d "$_probe" ]; do
+    _parent="${_probe%/*}"
+    if [ -z "$_parent" ]; then
+      _probe="/"
+    else
+      _probe="$_parent"
+    fi
+  done
+  if [ -d "$_probe" ] && [ "$_probe" != "/" ]; then
+    _toggled="$(printf '%s' "$_probe" | tr '[:lower:][:upper:]' '[:upper:][:lower:]')"
+    if [ "$_toggled" != "$_probe" ] && [ -d "$_toggled" ] && [ "$_probe" -ef "$_toggled" ]; then
+      printf '%s\n' "$_path" | tr '[:upper:]' '[:lower:]'
+      return 0
+    fi
+  fi
+  printf '%s\n' "$_path"
+}
+
+folder_matches_receipt() {
+  local _folder="$1" _files _file _sum _old _count=0
+  [ "$receipt_exists" -eq 1 ] || return 1
+  _files="$(find "$_folder" ! -type d -print 2>/dev/null)" || return 1
+  [ -n "$_files" ] || return 1
+  while IFS= read -r _file; do
+    if [ -L "$_file" ] || [ ! -f "$_file" ]; then
+      return 1
+    fi
+    _sum="$(sha256_file "$_file")" || return 1
+    _old="$(old_checksum_for "$_file")"
+    if [ -z "$_old" ] || [ "$_sum" != "$_old" ]; then
+      return 1
+    fi
+    _count=$((_count + 1))
+  done <<EOF
+$_files
+EOF
+  [ "$_count" -gt 0 ]
+}
+
 add_unique_dir() {
   local _dir="$1" _i=0
   if [ -z "$_dir" ]; then
@@ -396,7 +438,7 @@ make_backups() {
 }
 
 install_skills() {
-  local _i=0 _target_skills_dir _skill _src_dir _target _entries _oldfile _rel _src_file _dest
+  local _i=0 _target_skills_dir _skill _src_dir _target _entries _oldfile _rel _src_file _dest _dirs _olddir
   while [ "$_i" -lt "$skills_count" ]; do
     _target_skills_dir="${skills_dirs[$_i]}"
     for _skill in lagom-mode crapper dryer mutator; do
@@ -423,6 +465,16 @@ install_skills() {
             fi
           done <<EOF
 $_entries
+EOF
+        fi
+        _dirs="$(find "$_target" -depth -type d -print 2>/dev/null)"
+        if [ -n "$_dirs" ]; then
+          while IFS= read -r _olddir; do
+            if [ "$_olddir" != "$_target" ]; then
+              rmdir "$_olddir" 2>/dev/null || true
+            fi
+          done <<EOF
+$_dirs
 EOF
         fi
       fi
@@ -543,14 +595,11 @@ write_receipt() {
   return 0
 }
 
-double_quote_safe() {
-  printf '%s' "$1" | sed 's/[\\"$`]/\\&/g'
-}
-
 check_tool_targets() {
-  local _tool _dest _i _target_skills_dir _target_skill
+  local _tool _dest _dest_key _i _target_skills_dir _target_skill _target_skill_key
   for _tool in crapper dryer mutator; do
     _dest="$bin_dir/$_tool"
+    _dest_key="$(path_case_key "$_dest")"
     if [ -L "$_dest" ]; then
       err "$_dest is a symbolic link. Remove the link and run the installer again. --force does not replace symbolic links."
       return 1
@@ -563,8 +612,9 @@ check_tool_targets() {
     while [ "$_i" -lt "$skills_count" ]; do
       _target_skills_dir="${skills_dirs[$_i]}"
       _target_skill="$_target_skills_dir/$_tool"
-      case "$_target_skill" in
-        "$_dest"|"$_dest"/*)
+      _target_skill_key="$(path_case_key "$_target_skill")"
+      case "$_target_skill_key" in
+        "$_dest_key"|"$_dest_key"/*)
           err "The skills folder $_target_skills_dir puts $_target_skill where the tool $_dest belongs. Use a different --skills-dir or --bin-dir."
           return 1
           ;;
@@ -943,10 +993,12 @@ EOF
         while IFS= read -r src_file; do
           rel="${src_file#"$src_dir"/}"
           if [ -d "$target/$rel" ] && [ ! -L "$target/$rel" ]; then
-            if [ "$force" -ne 1 ]; then
+            if [ "$force" -ne 1 ] && ! folder_matches_receipt "$target/$rel"; then
               err "File $target/$rel is a folder and is not from the receipt or the new version."
+              folder_conflict=1
+            elif [ "$force" -eq 1 ]; then
+              folder_conflict=1
             fi
-            folder_conflict=1
           fi
         done <<EOF
 $src_entries
@@ -995,6 +1047,6 @@ while [ "$i" -lt "$skills_count" ]; do
 done
 if [ "$bin_on_path" -ne 1 ]; then
   printf 'Add %s to PATH:\n' "$bin_dir"
-  printf 'export PATH="%s:$PATH"\n' "$(double_quote_safe "$bin_dir")"
+  printf 'export PATH=%s:"$PATH"\n' "$(shell_quote "$bin_dir")"
 fi
 exit 0
