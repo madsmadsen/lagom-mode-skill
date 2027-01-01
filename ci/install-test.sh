@@ -6,8 +6,9 @@
 # It prints PASS <case> or FAIL <case> for each case and exits 1 if a case fails.
 
 set -u
+unset CDPATH
 
-root="$(cd "$(dirname "$0")/.." && pwd -P)"
+root="$(cd -P "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/install-test.XXXXXX")" || exit 1
 tmp="$(cd "$tmp" && pwd -P)"
 failures=0
@@ -198,6 +199,7 @@ setup_case() {
   run_unset_home=0
   run_file_limit=""
   run_cwd=""
+  run_cdpath=""
 }
 
 kill_process_tree() {
@@ -213,6 +215,10 @@ run_install() {
   shift
   (
     unset CARGO_HOME
+    unset CDPATH
+    if [ -n "${run_cdpath:-}" ]; then
+      export CDPATH="$run_cdpath"
+    fi
     export PATH="$run_path" XDG_DATA_HOME="$run_xdg" TMPDIR="$run_tmp" \
       FAKE_CARGO_VERSION="${fake_cargo_version:-}" \
       FAKE_CARGO_FAIL="${fake_cargo_fail:-}" \
@@ -1128,6 +1134,17 @@ case_home_unset_with_folders() {
   run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
   expect_status 1 || return 1
   expect_contains "$stderr_file" "XDG_DATA_HOME" || return 1
+  run_xdg="$case_data"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "~/skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "absolute path" || return 1
+  run_install "$case_checkout" --bin-dir "~/bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "absolute path" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ] || [ -e "$case_skills/lagom-mode" ]; then
+    fail "a tilde folder option with an unset HOME changed the install"
+    return 1
+  fi
   return 0
 }
 
@@ -2182,6 +2199,127 @@ case_bin_dir_backup_folder_overlap_stops() {
   return 0
 }
 
+case_skill_folder_file_stops() {
+  setup_case skill-folder-file-stops || return 1
+  printf 'keep\n' > "$case_skills/lagom-mode" || return 1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$case_skills/lagom-mode" || return 1
+  expect_contains "$stderr_file" "not a directory" || return 1
+  if ! grep -Fqx 'keep' "$case_skills/lagom-mode"; then
+    fail "the file at the skill folder path was changed"
+    return 1
+  fi
+  if [ -e "$case_data/lagom-mode" ] || [ -e "$case_bin/crapper" ] || [ -e "$case_skills/crapper" ]; then
+    fail "a file at a skill folder path changed the install"
+    return 1
+  fi
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "not a directory" || return 1
+  if ! grep -Fqx 'keep' "$case_skills/lagom-mode"; then
+    fail "--force changed the file at the skill folder path"
+    return 1
+  fi
+  if [ -e "$case_data/lagom-mode" ] || [ -e "$case_bin/crapper" ] || [ -e "$case_skills/crapper" ]; then
+    fail "--force with a file at a skill folder path changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_missing_checksum_program_stops() {
+  setup_case missing-checksum-program-stops || return 1
+  limited="$case_dir/limited-bin"
+  mkdir -p "$limited" || return 1
+  ln -s "$case_fakebin/cargo" "$limited/cargo" || return 1
+  ln -s "$(command -v sed)" "$limited/sed" || return 1
+  {
+    printf '#!/bin/sh\n'
+    printf 'exit 0\n'
+  } > "$limited/cc" || return 1
+  chmod +x "$limited/cc" || return 1
+  run_path="$limited"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "Neither shasum nor sha256sum is installed." || return 1
+  if [ -e "$case_data/lagom-mode" ] || [ -e "$case_bin/crapper" ] || [ -e "$case_skills/lagom-mode" ]; then
+    fail "a run without a checksum program changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_path_entry_symlink_parent_ignored() {
+  setup_case path-entry-symlink-parent-ignored || return 1
+  mkdir -p "$case_dir/deep/real" || return 1
+  ln -s "$case_dir/deep/real" "$case_dir/link" || return 1
+  bogus="$case_dir/link/../install-bin"
+  run_path="$case_fakebin:$bogus:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  expect_contains "$stdout_file" "export PATH='$case_bin':\"\$PATH\"" || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  other="$case_dir/other-bin"
+  mkdir -p "$other" || return 1
+  write_fake_tool "$other" crapper
+  snapshot_install > "$case_dir/before"
+  run_path="$case_fakebin:$bogus:$other:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$other/crapper" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a PATH conflict after a symlink parent entry changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_symlink_parent_folder_option_resolves() {
+  setup_case symlink-parent-folder-option-resolves || return 1
+  mkdir -p "$case_dir/deep/real" || return 1
+  ln -s "$case_dir/deep/real" "$case_dir/link" || return 1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_dir/link/../new-bin" --skills-dir "$case_dir/link/../zz-none/skills"
+  expect_status 0 || return 1
+  check_tool_versions "$case_dir/deep/new-bin" 1.0.0 || return 1
+  check_skills "$case_dir/deep/zz-none/skills" "$case_checkout" || return 1
+  if [ -e "$case_dir/new-bin" ] || [ -e "$case_dir/zz-none" ]; then
+    fail "a folder option with a symlink and two dots used the link parent"
+    return 1
+  fi
+  expect_contains "$stdout_file" "export PATH='$case_dir/deep/new-bin':\"\$PATH\"" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "bin-dir $case_dir/deep/new-bin" || return 1
+  expect_line "$receipt" "skills-dir $case_dir/deep/zz-none/skills" || return 1
+  run_cwd="$case_dir/link"
+  run_install "$case_checkout" --skills-dir "../rel-skills"
+  expect_status 0 || return 1
+  check_skills "$case_dir/deep/rel-skills" "$case_checkout" || return 1
+  if [ -e "$case_dir/rel-skills" ]; then
+    fail "a relative folder option from a symlink folder used the link parent"
+    return 1
+  fi
+  expect_line "$receipt" "skills-dir $case_dir/deep/rel-skills" || return 1
+  return 0
+}
+
+case_cdpath_relative_script_path() {
+  setup_case cdpath-relative-script-path || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_cwd="$case_dir"
+  run_cdpath="$case_dir"
+  run_install "checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  expect_file "$case_data/lagom-mode/receipt" || return 1
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -2255,6 +2393,11 @@ run_case receipt-folder-symlink-stops case_receipt_folder_symlink_stops
 run_case backup-folder-symlink-stops case_backup_folder_symlink_stops
 run_case bin-dir-backup-folder-overlap-stops case_bin_dir_backup_folder_overlap_stops
 run_case backup-folder-inside-tool-target-stops case_backup_folder_inside_tool_target_stops
+run_case skill-folder-file-stops case_skill_folder_file_stops
+run_case missing-checksum-program-stops case_missing_checksum_program_stops
+run_case path-entry-symlink-parent-ignored case_path_entry_symlink_parent_ignored
+run_case symlink-parent-folder-option-resolves case_symlink_parent_folder_option_resolves
+run_case cdpath-relative-script-path case_cdpath_relative_script_path
 
 if [ "$failures" -ne 0 ]; then
   exit 1

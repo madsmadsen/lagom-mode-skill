@@ -5,6 +5,7 @@
 # Installs the three tools and the four skills from this checkout (RL-6 to RL-12).
 
 set -u
+unset CDPATH
 
 work_dir=""
 active_temp=""
@@ -114,7 +115,7 @@ resolve_existing_prefix() {
     fi
   done
   if [ -d "$_probe" ]; then
-    _canon="$(cd "$_probe" 2>/dev/null && pwd -P)" || _canon="$_probe"
+    _canon="$(cd -P "$_probe" 2>/dev/null && pwd -P)" || _canon="$_probe"
   else
     _canon="$_probe"
   fi
@@ -379,7 +380,7 @@ check_write_dir() {
   _existing="$_dir"
   while [ ! -d "$_existing" ]; do
     if [ -e "$_existing" ] || [ -L "$_existing" ]; then
-      err "Could not create $_dir. $_existing is not a directory."
+      err "Could not create $_dir. $_existing is not a directory. Move it away and run again."
       return 1
     fi
     _parent="$(dir_of "$_existing")"
@@ -523,7 +524,7 @@ make_backups() {
   fi
   _backup_root="$receipt_dir/backup"
   mkdir -p "$_backup_root" || {
-    err "Could not create $_backup_root."
+    err "Could not create $_backup_root. Check permissions and run again."
     return 1
   }
   _i=0
@@ -673,7 +674,7 @@ write_receipt_body() {
 write_receipt() {
   local _tmp _body
   mkdir -p "$receipt_dir" || {
-    err "Could not create $receipt_dir."
+    err "Could not create $receipt_dir. Check permissions and run again."
     return 1
   }
   remove_leftover_temps "$receipt_dir" ".receipt." || return 1
@@ -796,7 +797,7 @@ case "$0" in
   */*) script_dir="${0%/*}" ;;
   *) script_dir="." ;;
 esac
-root="$(cd "$script_dir" && pwd -P)" || {
+root="$(cd -P "$script_dir" && pwd -P)" || {
   err "Could not find the checkout folder."
   exit 1
 }
@@ -1041,7 +1042,7 @@ if command -v shasum >/dev/null 2>&1; then
 elif command -v sha256sum >/dev/null 2>&1; then
   sha_tool="sha256sum"
 else
-  err "Neither shasum nor sha256sum is installed."
+  err "Neither shasum nor sha256sum is installed. Install one of them and run the installer again."
   exit 1
 fi
 
