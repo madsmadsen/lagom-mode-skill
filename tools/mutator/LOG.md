@@ -1707,3 +1707,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Reason: findings F47 and F46 of plan `versions-and-install` work item W3 changed `install.sh`, its test, the release PRD, and the logs.
 - Change: `install.sh` writes the receipt body through `cat` so a failed write stops the run with an error and keeps the old receipt. `ci/install-test.sh` adds `receipt-write-fails-keeps-old` and gives each installer run a 30-second limit that reports exit 124. `docs/prd/release.md` lists the new case. No mutator source changed.
 - Proof: `bash ci/install-test.sh` prints 45 PASS lines and exits 0 with Bash 3.2 and Bash 5.
+
+## 2027-01-01: install fixes for plan versions-and-install work item W3, round 3 (RL-6 to RL-12, R4, R39, R48)
+
+- Reason: findings F48, F49, and F50 of plan `versions-and-install` work item W3 changed `install.sh`, its test, the release PRD, and the logs.
+- Change: `install.sh` resolves `.` and `..` components in folder options and passes file lists to loops with process substitution instead of here-documents. `ci/install-test.sh` adds `skill-list-write-failure-stops` and `parent-step-path-collision-stops`. `docs/prd/release.md` fixes the case list wording and lists the two new cases. No mutator source changed.
+- Proof: `bash ci/install-test.sh` prints 47 PASS lines and exits 0.

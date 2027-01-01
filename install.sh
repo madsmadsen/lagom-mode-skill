@@ -65,16 +65,36 @@ dir_of() {
   printf '%s\n' "$_dir"
 }
 
-abs_path() {
+collapse_path() {
+  local _in="$1" _out="" _part
+  _in="${_in#/}"
+  while [ -n "$_in" ]; do
+    _part="${_in%%/*}"
+    case "$_in" in
+      */*) _in="${_in#*/}" ;;
+      *) _in="" ;;
+    esac
+    case "$_part" in
+      ""|.) ;;
+      ..)
+        if [ -n "$_out" ]; then
+          _out="${_out%/*}"
+        fi
+        ;;
+      *)
+        _out="$_out/$_part"
+        ;;
+    esac
+  done
+  if [ -z "$_out" ]; then
+    printf '/\n'
+  else
+    printf '%s\n' "$_out"
+  fi
+}
+
+resolve_existing_prefix() {
   local _path="$1" _suffix _probe _base _parent _canon
-  case "$_path" in
-    "~") _path="${HOME:-}" ;;
-    "~/"*) _path="${HOME:-}/${_path#"~/"}" ;;
-  esac
-  case "$_path" in
-    /*) ;;
-    *) _path="$(pwd)/$_path" ;;
-  esac
   _suffix=""
   _probe="$_path"
   while [ "$_probe" != "/" ] && [ "${_probe%/}" != "$_probe" ]; do
@@ -106,6 +126,23 @@ abs_path() {
   else
     printf '%s%s\n' "$_canon" "$_suffix"
   fi
+}
+
+abs_path() {
+  local _path="$1" _resolved
+  case "$_path" in
+    "~") _path="${HOME:-}" ;;
+    "~/"*) _path="${HOME:-}/${_path#"~/"}" ;;
+  esac
+  case "$_path" in
+    /*) ;;
+    *) _path="$(pwd)/$_path" ;;
+  esac
+  _resolved="$(resolve_existing_prefix "$_path")"
+  _resolved="$(collapse_path "$_resolved")"
+  _resolved="$(resolve_existing_prefix "$_resolved")"
+  _resolved="$(collapse_path "$_resolved")"
+  printf '%s\n' "$_resolved"
 }
 
 skill_version_from_file() {
@@ -232,9 +269,7 @@ folder_matches_receipt() {
       return 1
     fi
     _count=$((_count + 1))
-  done <<EOF
-$_files
-EOF
+  done < <(printf '%s\n' "$_files")
   [ "$_count" -gt 0 ]
 }
 
@@ -489,9 +524,7 @@ install_skills() {
                 return 1
               }
             fi
-          done <<EOF
-$_entries
-EOF
+          done < <(printf '%s\n' "$_entries")
         fi
         _dirs="$(find "$_target" -depth -type d -print 2>/dev/null)"
         if [ -n "$_dirs" ]; then
@@ -499,9 +532,7 @@ EOF
             if [ "$_olddir" != "$_target" ]; then
               rmdir "$_olddir" 2>/dev/null || true
             fi
-          done <<EOF
-$_dirs
-EOF
+          done < <(printf '%s\n' "$_dirs")
         fi
       fi
       _entries="$(find "$_src_dir" -type f -print 2>/dev/null)" || {
@@ -516,9 +547,7 @@ EOF
             err "Could not install $_dest. Check permissions and run again."
             return 1
           fi
-        done <<EOF
-$_entries
-EOF
+        done < <(printf '%s\n' "$_entries")
       fi
     done
     _i=$((_i + 1))
@@ -586,9 +615,7 @@ write_receipt_body() {
         while IFS= read -r _file; do
           _sum="$(sha256_file "$_file")" || return 1
           printf 'sha256 %s %s\n' "$_sum" "$_file"
-        done <<EOF
-$_entries
-EOF
+        done < <(printf '%s\n' "$_entries")
       fi
     done
     _i=$((_i + 1))
@@ -1013,9 +1040,7 @@ while [ "$skills_dir_i" -lt "$skills_count" ]; do
           fi
           folder_conflict=1
         fi
-      done <<EOF
-$entries
-EOF
+      done < <(printf '%s\n' "$entries")
     fi
     if [ "$folder_conflict" -eq 0 ] && [ -d "$target" ]; then
       src_entries="$(find "$src_dir" -type f -print 2>/dev/null)" || {
@@ -1033,9 +1058,7 @@ EOF
               folder_conflict=1
             fi
           fi
-        done <<EOF
-$src_entries
-EOF
+        done < <(printf '%s\n' "$src_entries")
       fi
     fi
     if [ "$folder_conflict" -eq 1 ]; then

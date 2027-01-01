@@ -1516,6 +1516,65 @@ case_cut_off_checksum_receipt_installs() {
   return 0
 }
 
+case_skill_list_write_failure_stops() {
+  setup_case skill-list-write-failure-stops || return 1
+  for skill in lagom-mode crapper dryer mutator; do
+    rm -rf "$case_checkout/skills/$skill" || return 1
+    mkdir -p "$case_checkout/skills/$skill" || return 1
+    printf '%s\n' '---' 'version: 1.0.0' '---' > "$case_checkout/skills/$skill/SKILL.md" || return 1
+    printf 'lic\n' > "$case_checkout/skills/$skill/LICENSE" || return 1
+  done
+  long_name="$(awk 'BEGIN { s = ""; for (i = 0; i < 160; i++) s = s "x"; print s }')"
+  extra=0
+  while [ "$extra" -lt 30 ]; do
+    printf 'x\n' > "$case_checkout/skills/lagom-mode/$long_name$extra" || return 1
+    extra=$((extra + 1))
+  done
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_file_limit=8
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  if [ "$install_status" -eq 0 ]; then
+    fail "a failed skill list write reported success"
+    return 1
+  fi
+  expect_contains "$stderr_file" "Could not write the receipt" || return 1
+  run_file_limit=""
+  return 0
+}
+
+case_parent_step_path_collision_stops() {
+  setup_case parent-step-path-collision-stops || return 1
+  shared="$case_dir/shared"
+  mkdir -p "$shared" || return 1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_dir/missing/../shared" --skills-dir "$shared"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$shared" || return 1
+  if [ -n "$(ls -A "$shared")" ]; then
+    fail "the shared bin and skills folder got entries: $(ls -A "$shared")"
+    return 1
+  fi
+  if [ -e "$case_dir/missing" ]; then
+    fail "the collision check created the missing folder $case_dir/missing"
+    return 1
+  fi
+  if [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "the shared folder wrote a receipt"
+    return 1
+  fi
+  run_install "$case_checkout" --bin-dir "$case_dir/missing/../install-bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "bin-dir $case_bin" || return 1
+  if [ -e "$case_dir/missing" ]; then
+    fail "the successful install created the missing folder $case_dir/missing"
+    return 1
+  fi
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -1572,6 +1631,8 @@ run_case skills-dir-case-uses-receipt case_skills_dir_case_uses_receipt
 run_case path-case-matches-bin-dir case_path_case_matches_bin_dir
 run_case receipt-write-fails-keeps-old case_receipt_write_fails_keeps_old
 run_case cut-off-checksum-receipt-installs case_cut_off_checksum_receipt_installs
+run_case skill-list-write-failure-stops case_skill_list_write_failure_stops
+run_case parent-step-path-collision-stops case_parent_step_path_collision_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1
