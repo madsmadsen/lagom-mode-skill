@@ -553,6 +553,18 @@ chmod +x "$tmp/fake-git-tag-error/git"
 out="$(PATH="$tmp/fake-git-tag-error:$PATH" bash "$dir/scripts/check-version.sh" --release 2>&1)"
 report release-git-tag-list-error-text-fails 1 "$?" "git: cannot list release tags: fatal: fake tag list failure"
 
+# 38. malformed-min-tool-version-fails
+new_copy malformed-min-tool-version-fails
+set_skill_min "$tmp/malformed-min-tool-version-fails" crapper "1.0"
+out="$(bash "$tmp/malformed-min-tool-version-fails/scripts/check-version.sh" 2>&1)"
+report malformed-min-tool-version-fails 1 "$?" "skills/crapper/SKILL.md: missing metadata.min-tool-version"
+
+# 39. malformed-need-version-fails
+new_copy malformed-need-version-fails
+set_need "$tmp/malformed-need-version-fails" crapper "1.0"
+out="$(bash "$tmp/malformed-need-version-fails/scripts/check-version.sh" 2>&1)"
+report malformed-need-version-fails 1 "$?" "skills/lagom-mode/SKILL.md: bad need line for crapper: 1.0"
+
 if [ "$failures" -ne 0 ]; then
   exit 1
 fi
