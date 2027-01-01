@@ -1,0 +1,871 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Mads Madsen <mads@onmadsen.com>
+# SPDX-License-Identifier: MIT
+#
+# Tests install.sh against temporary folders and a fake cargo (RL-6 to RL-12).
+# It prints PASS <case> or FAIL <case> for each case and exits 1 if a case fails.
+
+set -u
+
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/install-test.XXXXXX")" || exit 1
+tmp="$(cd "$tmp" && pwd -P)"
+failures=0
+trap 'rm -rf "$tmp"' EXIT
+
+bash_bin="${INSTALL_TEST_BASH:-${BASH:-}}"
+case "$bash_bin" in
+  /*) [ -x "$bash_bin" ] || bash_bin="/bin/bash" ;;
+  *) bash_bin="/bin/bash" ;;
+esac
+real_cp=""
+if [ -x /bin/cp ]; then
+  real_cp=/bin/cp
+elif [ -x /usr/bin/cp ]; then
+  real_cp=/usr/bin/cp
+else
+  real_cp="$(command -v cp)"
+fi
+if command -v shasum >/dev/null 2>&1; then
+  sha_kind=shasum
+elif command -v sha256sum >/dev/null 2>&1; then
+  sha_kind=sha256sum
+else
+  printf 'no SHA-256 program found\n' >&2
+  exit 1
+fi
+
+sha_file() {
+  if [ "$sha_kind" = shasum ]; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    sha256sum "$1" | awk '{print $1}'
+  fi
+}
+
+fail() {
+  printf '  %s\n' "$*" >&2
+}
+
+write_fake_tool() {
+  local dir="$1"
+  local name="$2"
+  {
+    printf '#!/bin/sh\n'
+    printf 'echo "%s"\n' "$name"
+    printf 'exit 0\n'
+  } > "$dir/$name"
+  chmod +x "$dir/$name"
+}
+
+write_fake_cargo() {
+  dir="$1"
+  cat > "$dir/cargo" <<'FAKE_CARGO'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+  printf 'cargo %s (fake)\n' "${FAKE_CARGO_VERSION:-1.90.0}"
+  exit 0
+fi
+if [ "${1:-}" != "install" ]; then
+  printf 'fake cargo: unsupported command: %s\n' "$*" >&2
+  exit 1
+fi
+locked=0
+path=""
+root=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --locked) locked=1 ;;
+    --path) shift; path="${1:-}" ;;
+    --root) shift; root="${1:-}" ;;
+    --path=*) path="${1#--path=}" ;;
+    --root=*) root="${1#--root=}" ;;
+  esac
+  shift
+done
+if [ "$locked" -ne 1 ] || [ -z "$path" ] || [ -z "$root" ]; then
+  printf 'fake cargo: expected --locked --path <dir> --root <dir>\n' >&2
+  exit 1
+fi
+tool="${path##*/}"
+if [ "${FAKE_CARGO_FAIL:-}" = "$tool" ]; then
+  printf 'fake cargo: build failed for %s\n' "$tool" >&2
+  exit 1
+fi
+version="$(awk '
+  /^\[package\]/ { in_pkg = 1; next }
+  /^\[/ { in_pkg = 0 }
+  in_pkg && /^version = "/ {
+    line = $0
+    sub(/^version = "/, "", line)
+    sub(/"$/, "", line)
+    print line
+    exit
+  }' "$path/Cargo.toml")"
+if [ -z "$version" ]; then
+  printf 'fake cargo: no version in %s\n' "$path/Cargo.toml" >&2
+  exit 1
+fi
+if [ "${FAKE_CARGO_WRONG_VERSION:-}" = "$tool" ]; then
+  version="9.9.9"
+fi
+mkdir -p "$root/bin" || exit 1
+out="$root/bin/$tool"
+{
+  printf '#!/bin/sh\n'
+  printf 'if [ "${1:-}" = "--version" ]; then\n'
+  printf '  echo "%s %s (rust)"\n' "$tool" "$version"
+  printf '  exit 0\n'
+  printf 'fi\n'
+  printf 'echo "unexpected arguments" >&2\n'
+  printf 'exit 1\n'
+} > "$out"
+chmod +x "$out"
+exit 0
+FAKE_CARGO
+  chmod +x "$dir/cargo"
+}
+
+set_cargo_version() {
+  local file="$1"
+  local version="$2"
+  awk -v v="$version" '
+    /^\[package\]/ { print; in_pkg = 1; next }
+    /^\[/ { in_pkg = 0 }
+    in_pkg && /^version = "/ {
+      print "version = \"" v "\""
+      in_pkg = 0
+      next
+    }
+    { print }' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+}
+
+set_skill_version() {
+  local file="$1"
+  local version="$2"
+  awk -v v="$version" '
+    /^  version:[[:space:]]/ {
+      print "  version: " v
+      next
+    }
+    { print }' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+}
+
+make_checkout() {
+  dest="$1"
+  version="$2"
+  mkdir -p "$dest/tools/crapper" "$dest/tools/dryer" "$dest/tools/mutator" "$dest/skills" || return 1
+  cp "$root/install.sh" "$dest/install.sh" || return 1
+  chmod +x "$dest/install.sh" || return 1
+  printf '%s\n' "$version" > "$dest/VERSION" || return 1
+  for skill in lagom-mode crapper dryer mutator; do
+    cp -R "$root/skills/$skill" "$dest/skills/$skill" || return 1
+    set_skill_version "$dest/skills/$skill/SKILL.md" "$version" || return 1
+  done
+  for tool in crapper dryer mutator; do
+    cp "$root/tools/$tool/Cargo.toml" "$dest/tools/$tool/Cargo.toml" || return 1
+    set_cargo_version "$dest/tools/$tool/Cargo.toml" "$version" || return 1
+  done
+}
+
+setup_case() {
+  local name="$1"
+  case_dir="$tmp/$name"
+  case_home="$case_dir/home"
+  case_data="$case_dir/data"
+  case_tmp="$case_dir/tmp"
+  case_fakebin="$case_dir/fake-cargo"
+  case_bin="$case_dir/install-bin"
+  case_skills="$case_dir/skills"
+  case_checkout="$case_dir/checkout"
+  capture_dir="$case_tmp"
+  stdout_file="$capture_dir/stdout"
+  stderr_file="$capture_dir/stderr"
+  fake_cargo_version=""
+  fake_cargo_fail=""
+  fake_cargo_wrong=""
+  mkdir -p "$case_home" "$case_data" "$case_tmp" "$case_fakebin" "$case_bin" "$case_skills" || return 1
+  write_fake_cargo "$case_fakebin" || return 1
+  make_checkout "$case_checkout" "1.0.0" || return 1
+  run_home="$case_home"
+  run_xdg="$case_data"
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_tmp="$case_tmp"
+}
+
+run_install() {
+  checkout="$1"
+  shift
+  (
+    unset CARGO_HOME
+    PATH="$run_path" HOME="$run_home" XDG_DATA_HOME="$run_xdg" TMPDIR="$run_tmp" \
+      FAKE_CARGO_VERSION="${fake_cargo_version:-}" \
+      FAKE_CARGO_FAIL="${fake_cargo_fail:-}" \
+      FAKE_CARGO_WRONG_VERSION="${fake_cargo_wrong:-}" \
+      "$bash_bin" "$checkout/install.sh" "$@"
+  ) > "$stdout_file" 2> "$stderr_file"
+  install_status=$?
+}
+
+expect_status() {
+  want="$1"
+  if [ "$install_status" -ne "$want" ]; then
+    fail "expected exit $want, got $install_status"
+    fail "stdout: $(cat "$stdout_file")"
+    fail "stderr: $(cat "$stderr_file")"
+    return 1
+  fi
+  return 0
+}
+
+expect_file() {
+  if [ ! -f "$1" ]; then
+    fail "missing file: $1"
+    return 1
+  fi
+  return 0
+}
+
+expect_contains() {
+  file="$1"
+  text="$2"
+  if ! grep -Fq -- "$text" "$file"; then
+    fail "$file does not contain: $text"
+    fail "content: $(cat "$file")"
+    return 1
+  fi
+  return 0
+}
+
+expect_line() {
+  file="$1"
+  text="$2"
+  if ! grep -Fqx -- "$text" "$file"; then
+    fail "$file does not have line: $text"
+    fail "content: $(cat "$file")"
+    return 1
+  fi
+  return 0
+}
+
+check_tool_versions() {
+  bin="$1"
+  version="$2"
+  for tool in crapper dryer mutator; do
+    if [ ! -x "$bin/$tool" ]; then
+      fail "missing tool $bin/$tool"
+      return 1
+    fi
+    got="$("$bin/$tool" --version)" || {
+      fail "$bin/$tool --version failed"
+      return 1
+    }
+    if [ "$got" != "$tool $version (rust)" ]; then
+      fail "$bin/$tool --version printed '$got', expected '$tool $version (rust)'"
+      return 1
+    fi
+  done
+  return 0
+}
+
+check_skills() {
+  skills_dir="$1"
+  checkout="$2"
+  for skill in lagom-mode crapper dryer mutator; do
+    if ! cmp -s "$checkout/skills/$skill/SKILL.md" "$skills_dir/$skill/SKILL.md"; then
+      fail "$skills_dir/$skill/SKILL.md does not match the checkout"
+      return 1
+    fi
+  done
+  return 0
+}
+
+snapshot_install() {
+  for dir in "$case_bin" "$case_skills"; do
+    if [ -d "$dir" ]; then
+      find "$dir" -type f -print | sort | while IFS= read -r file; do
+        printf '%s %s\n' "$(sha_file "$file")" "$file"
+      done
+    fi
+  done
+  receipt="$case_data/lagom-mode/receipt"
+  if [ -f "$receipt" ]; then
+    printf '%s %s\n' "$(sha_file "$receipt")" "$receipt"
+  fi
+}
+
+case_first_install() {
+  setup_case first-install || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  expect_file "$case_data/lagom-mode/receipt" || return 1
+  return 0
+}
+
+case_default_bin_dir() {
+  setup_case default-bin-dir || return 1
+  run_home="$case_home"
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$case_home/.local/bin" 1.0.0 || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_file "$receipt" || return 1
+  expect_line "$receipt" "bin-dir $case_home/.local/bin" || return 1
+  return 0
+}
+
+case_no_skills_dir() {
+  setup_case no-skills-dir || return 1
+  run_install "$case_checkout" --bin-dir "$case_bin"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "~/.claude/skills" || return 1
+  expect_contains "$stderr_file" "~/.codex/skills" || return 1
+  if [ -e "$case_bin/crapper" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "refused install changed files"
+    return 1
+  fi
+  return 0
+}
+
+case_two_skills_dirs() {
+  setup_case two-skills-dirs || return 1
+  skills2="$case_dir/skills2"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills" --skills-dir "$skills2"
+  expect_status 0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  check_skills "$skills2" "$case_checkout" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "skills-dir $case_skills" || return 1
+  expect_line "$receipt" "skills-dir $skills2" || return 1
+  return 0
+}
+
+case_later_skills_dir_is_added() {
+  setup_case later-skills-dir-is-added || return 1
+  skills2="$case_dir/skills2"
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  run_install "$case_checkout" --skills-dir "$skills2"
+  expect_status 0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  check_skills "$skills2" "$case_checkout" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "skills-dir $case_skills" || return 1
+  expect_line "$receipt" "skills-dir $skills2" || return 1
+  expect_line "$receipt" "bin-dir $case_bin" || return 1
+  return 0
+}
+
+case_unknown_option() {
+  setup_case unknown-option || return 1
+  run_install "$case_checkout" --not-an-option
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "Usage:" || return 1
+  expect_contains "$stderr_file" "--skills-dir" || return 1
+  expect_contains "$stderr_file" "--force" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "unknown option wrote a receipt"
+    return 1
+  fi
+  return 0
+}
+
+case_help() {
+  setup_case help || return 1
+  run_install "$case_checkout" --help
+  expect_status 0 || return 1
+  expect_contains "$stdout_file" "Usage:" || return 1
+  for option in --impl --bin-dir --skills-dir --force --help; do
+    expect_contains "$stdout_file" "$option" || return 1
+  done
+  if [ -s "$stderr_file" ]; then
+    fail "help wrote to stderr: $(cat "$stderr_file")"
+    return 1
+  fi
+  return 0
+}
+
+case_upgrade_uses_receipt() {
+  setup_case upgrade-uses-receipt || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  run_install "$checkout2"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.1.0 || return 1
+  check_skills "$case_skills" "$checkout2" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "version 1.1.0" || return 1
+  expect_line "$receipt" "bin-dir $case_bin" || return 1
+  expect_line "$receipt" "skills-dir $case_skills" || return 1
+  return 0
+}
+
+case_downgrade() {
+  setup_case downgrade || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$checkout2" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  run_install "$case_checkout"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "version 1.0.0" || return 1
+  return 0
+}
+
+case_receipt_content() {
+  setup_case receipt-content || return 1
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_file "$receipt" || return 1
+  expect_line "$receipt" "version 1.0.0" || return 1
+  for name in lagom-mode crapper dryer mutator; do
+    expect_line "$receipt" "part skill $name 1.0.0" || return 1
+  done
+  for name in crapper dryer mutator; do
+    expect_line "$receipt" "part tool $name 1.0.0" || return 1
+  done
+  expect_line "$receipt" "bin-dir $case_bin" || return 1
+  expect_line "$receipt" "skills-dir $case_skills" || return 1
+  expected=0
+  for tool in crapper dryer mutator; do
+    path="$case_bin/$tool"
+    expect_line "$receipt" "sha256 $(sha_file "$path") $path" || return 1
+    expected=$((expected + 1))
+  done
+  for skill in lagom-mode crapper dryer mutator; do
+    for file in "$case_skills/$skill"/*; do
+      [ -f "$file" ] || continue
+      expect_line "$receipt" "sha256 $(sha_file "$file") $file" || return 1
+      expected=$((expected + 1))
+    done
+  done
+  count="$(grep -c '^sha256 ' "$receipt")"
+  if [ "$count" -ne "$expected" ]; then
+    fail "receipt has $count checksum lines, expected $expected"
+    return 1
+  fi
+  return 0
+}
+
+case_build_fails_keeps_old() {
+  setup_case build-fails-keeps-old || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  snapshot_install > "$case_dir/before"
+  fake_cargo_fail="dryer"
+  run_install "$checkout2"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "dryer" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a failed build changed the old install"
+    return 1
+  fi
+  return 0
+}
+
+case_wrong_built_version_keeps_old() {
+  setup_case wrong-built-version-keeps-old || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  snapshot_install > "$case_dir/before"
+  fake_cargo_wrong="mutator"
+  run_install "$checkout2"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "mutator" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a wrong built version changed the old install"
+    return 1
+  fi
+  return 0
+}
+
+case_missing_cargo() {
+  setup_case missing-cargo || return 1
+  empty_path="$case_dir/empty-path"
+  mkdir -p "$empty_path"
+  run_path="$empty_path"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "cargo" || return 1
+  expect_contains "$stderr_file" "1.90" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "missing cargo changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_old_cargo() {
+  setup_case old-cargo || return 1
+  fake_cargo_version="1.89.0"
+  run_path="$case_fakebin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "1.89.0" || return 1
+  expect_contains "$stderr_file" "1.90" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "old cargo changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_missing_c_compiler() {
+  setup_case missing-c-compiler || return 1
+  run_path="$case_fakebin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "cc" || return 1
+  expect_contains "$stderr_file" "C compiler" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "missing cc changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_other_tool_first_on_path() {
+  setup_case other-tool-first-on-path || return 1
+  other="$case_dir/other-bin"
+  mkdir -p "$other"
+  write_fake_tool "$other" crapper
+  run_path="$case_fakebin:$other:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "crapper" || return 1
+  expect_contains "$stderr_file" "$other/crapper" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "PATH conflict changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_cargo_tool_names_uninstall() {
+  setup_case cargo-tool-names-uninstall || return 1
+  cargo_bin="$case_home/.cargo/bin"
+  mkdir -p "$cargo_bin"
+  write_fake_tool "$cargo_bin" crapper
+  run_path="$case_fakebin:$cargo_bin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "cargo uninstall crapper" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "Cargo PATH conflict changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_changed_skill_stops() {
+  setup_case changed-skill-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  printf 'local change\n' >> "$case_skills/lagom-mode/SKILL.md"
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "lagom-mode/SKILL.md" || return 1
+  expect_contains "$stderr_file" "--force" || return 1
+  expect_contains "$case_skills/lagom-mode/SKILL.md" "local change" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "changed skill conflict changed the install"
+    return 1
+  fi
+  if [ -d "$case_data/lagom-mode/backup" ]; then
+    fail "changed skill conflict made a backup without --force"
+    return 1
+  fi
+  return 0
+}
+
+case_added_skill_file_stops() {
+  setup_case added-skill-file-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  printf 'local notes\n' > "$case_skills/lagom-mode/local-notes.md"
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "local-notes.md" || return 1
+  expect_contains "$stderr_file" "--force" || return 1
+  expect_file "$case_skills/lagom-mode/local-notes.md" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "added skill file conflict changed the install"
+    return 1
+  fi
+  if [ -d "$case_data/lagom-mode/backup" ]; then
+    fail "added skill file conflict made a backup without --force"
+    return 1
+  fi
+  return 0
+}
+
+case_force_keeps_backup() {
+  setup_case force-keeps-backup || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  printf 'local change\n' >> "$case_skills/lagom-mode/SKILL.md"
+  printf 'local notes\n' > "$case_skills/lagom-mode/local-notes.md"
+  run_install "$checkout2" --force
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.1.0 || return 1
+  check_skills "$case_skills" "$checkout2" || return 1
+  backup_root="$case_data/lagom-mode/backup"
+  if [ ! -d "$backup_root" ]; then
+    fail "missing backup folder: $backup_root"
+    return 1
+  fi
+  if ! grep -RFq -- "local change" "$backup_root"; then
+    fail "backup has no copy of the changed skill file"
+    return 1
+  fi
+  if ! find "$backup_root" -type f -name local-notes.md -print | grep -q .; then
+    fail "backup has no copy of the added skill file"
+    return 1
+  fi
+  if [ -e "$case_skills/lagom-mode/local-notes.md" ]; then
+    fail "--force kept an old added file in the installed skill folder"
+    return 1
+  fi
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "version 1.1.0" || return 1
+  return 0
+}
+
+case_run_again_after_stopped_run() {
+  setup_case run-again-after-stopped-run || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  snapshot_install > "$case_dir/before"
+  wrap="$case_dir/cp-wrap"
+  mkdir -p "$wrap"
+  {
+    printf '#!/bin/sh\n'
+    printf 'last=\n'
+    printf 'for arg in "$@"; do last="$arg"; done\n'
+    printf 'case "$last" in\n'
+    printf '  */skills/*/.lagom-install-tmp.*)\n'
+    printf '    printf "partial" > "$last"\n'
+    printf '    kill -TERM "$PPID" 2>/dev/null\n'
+    printf '    exit 1\n'
+    printf '    ;;\n'
+    printf 'esac\n'
+    printf 'exec "%s" "$@"\n' "$real_cp"
+  } > "$wrap/cp"
+  chmod +x "$wrap/cp"
+  run_path="$wrap:$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$checkout2"
+  if [ "$install_status" -eq 0 ]; then
+    fail "the interrupted install exited 0"
+    return 1
+  fi
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "the stopped run changed an installed file"
+    return 1
+  fi
+  if find "$case_skills" -name '.lagom-install-tmp.*' -print | grep -q .; then
+    fail "the stopped run left a temporary file"
+    return 1
+  fi
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$checkout2"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.1.0 || return 1
+  check_skills "$case_skills" "$checkout2" || return 1
+  if find "$case_skills" -name '.lagom-install-tmp.*' -print | grep -q .; then
+    fail "the rerun left a temporary file"
+    return 1
+  fi
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "version 1.1.0" || return 1
+  return 0
+}
+
+case_symlinked_skill_stops() {
+  setup_case symlinked-skill-stops || return 1
+  target="$case_dir/symlink-target"
+  mkdir -p "$target"
+  printf 'keep\n' > "$target/keep.txt"
+  ln -s "$target" "$case_skills/lagom-mode"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "symbolic link" || return 1
+  if [ ! -L "$case_skills/lagom-mode" ]; then
+    fail "the symbolic link was changed"
+    return 1
+  fi
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "symbolic link" || return 1
+  if [ ! -L "$case_skills/lagom-mode" ]; then
+    fail "--force changed the symbolic link"
+    return 1
+  fi
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "a symbolic link changed the install"
+    return 1
+  fi
+  expect_file "$target/keep.txt" || return 1
+  return 0
+}
+
+case_bin_dir_not_on_path() {
+  setup_case bin-dir-not-on-path || return 1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  expect_contains "$stdout_file" "export PATH=\"$case_bin:\$PATH\"" || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  return 0
+}
+
+case_impl_recorded_only_when_given() {
+  setup_case impl-recorded-only-when-given || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  if grep -Eq '^impl ' "$receipt"; then
+    fail "receipt records impl without --impl"
+    return 1
+  fi
+  run_install "$case_checkout" --impl rust
+  expect_status 0 || return 1
+  expect_line "$receipt" "impl rust" || return 1
+  run_install "$case_checkout"
+  expect_status 0 || return 1
+  if grep -Eq '^impl ' "$receipt"; then
+    fail "receipt keeps impl after a run without --impl"
+    return 1
+  fi
+  return 0
+}
+
+case_blood_not_available() {
+  setup_case blood-not-available || return 1
+  run_install "$case_checkout" --impl blood --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_line "$stderr_file" "This release has no Blood version of the tools." || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "blood refusal changed the install"
+    return 1
+  fi
+  return 0
+}
+
+snapshot_outside() {
+  find "$case_dir" -print | sort | while IFS= read -r path; do
+    case "$path" in
+      "$case_bin"|"$case_bin"/*) continue ;;
+      "$case_skills/lagom-mode"|"$case_skills/lagom-mode"/*) continue ;;
+      "$case_skills/crapper"|"$case_skills/crapper"/*) continue ;;
+      "$case_skills/dryer"|"$case_skills/dryer"/*) continue ;;
+      "$case_skills/mutator"|"$case_skills/mutator"/*) continue ;;
+      "$case_data/lagom-mode"|"$case_data/lagom-mode"/*) continue ;;
+      "$case_tmp"|"$case_tmp"/*) continue ;;
+    esac
+    if [ -f "$path" ]; then
+      printf '%s file %s\n' "$path" "$(sha_file "$path")"
+    elif [ -L "$path" ]; then
+      printf '%s link\n' "$path"
+    elif [ -d "$path" ]; then
+      printf '%s dir\n' "$path"
+    else
+      printf '%s other\n' "$path"
+    fi
+  done
+}
+
+case_nothing_outside_named_folders() {
+  setup_case nothing-outside-named-folders || return 1
+  before_file="$tmp/nothing-outside-before"
+  after_file="$tmp/nothing-outside-after"
+  snapshot_outside > "$before_file"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  snapshot_outside > "$after_file"
+  if ! cmp -s "$before_file" "$after_file"; then
+    fail "install wrote outside the named folders"
+    return 1
+  fi
+  expect_file "$case_data/lagom-mode/receipt" || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  return 0
+}
+
+run_case() {
+  local case_name="$1"
+  local func="$2"
+  if "$func"; then
+    printf 'PASS %s\n' "$case_name"
+  else
+    printf 'FAIL %s\n' "$case_name"
+    failures=$((failures + 1))
+  fi
+}
+
+run_case first-install case_first_install
+run_case default-bin-dir case_default_bin_dir
+run_case no-skills-dir case_no_skills_dir
+run_case two-skills-dirs case_two_skills_dirs
+run_case later-skills-dir-is-added case_later_skills_dir_is_added
+run_case unknown-option case_unknown_option
+run_case help case_help
+run_case upgrade-uses-receipt case_upgrade_uses_receipt
+run_case downgrade case_downgrade
+run_case receipt-content case_receipt_content
+run_case build-fails-keeps-old case_build_fails_keeps_old
+run_case wrong-built-version-keeps-old case_wrong_built_version_keeps_old
+run_case missing-cargo case_missing_cargo
+run_case old-cargo case_old_cargo
+run_case missing-c-compiler case_missing_c_compiler
+run_case other-tool-first-on-path case_other_tool_first_on_path
+run_case cargo-tool-names-uninstall case_cargo_tool_names_uninstall
+run_case changed-skill-stops case_changed_skill_stops
+run_case added-skill-file-stops case_added_skill_file_stops
+run_case force-keeps-backup case_force_keeps_backup
+run_case run-again-after-stopped-run case_run_again_after_stopped_run
+run_case symlinked-skill-stops case_symlinked_skill_stops
+run_case bin-dir-not-on-path case_bin_dir_not_on_path
+run_case impl-recorded-only-when-given case_impl_recorded_only_when_given
+run_case blood-not-available case_blood_not_available
+run_case nothing-outside-named-folders case_nothing_outside_named_folders
+
+if [ "$failures" -ne 0 ]; then
+  exit 1
+fi
+exit 0
