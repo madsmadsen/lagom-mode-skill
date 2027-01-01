@@ -908,3 +908,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 ## Correction: the blood-cov repository (2026-12-31)
 
 - The blood-cov repository of this project is https://github.com/madsmadsen/blood-cov, which supports Blood 0.0.28. Earlier entries and texts that name `jah2488/blood-cov`, or only Blood 0.0.21 and 0.0.22, are wrong. Reason: Mads Madsen reported the error. A run with the installed binary on Blood 0.0.28, without `BLOOD_TOOLCHAIN`, gave the same results on the fixture.
+
+## 2027-01-01: restore the coverage report of the rust fixture
+
+- Restored `parity/fixtures/rust/target/coverage/rust/lcov.info` with the bytes of commit `f1406c6`. Reason: commit `0bb89ca` deleted it, and three replay tests in `tests/recorded.rs` (AC-8, AC-11, AC-16) read it through the run `rust-existing`. Mads Madsen asked for this fix.
+- The file is test data, not build output. Git ignores `target/`, so a new copy needs `git add -f`. Do not delete this folder in a cleanup.
+- Proof: before the change, the three tests failed on `rust-existing`. After it, all 12 tests of `tests/recorded.rs` pass. In the full suite, only `ac_24_fixes_entries_approved` fails, because 12 entries of `fixes.toml` wait for approval.
