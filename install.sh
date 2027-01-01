@@ -734,7 +734,7 @@ check_tool_targets() {
 
 check_skill_targets() {
   local _i=0 _target_skills_dir _skill _target _target_key _receipt_key
-  _receipt_key="$(path_case_key "$receipt_dir")"
+  _receipt_key="$(path_case_key "$(abs_path_literal "$receipt_dir")")"
   while [ "$_i" -lt "$skills_count" ]; do
     _target_skills_dir="${skills_dirs[$_i]}"
     for _skill in lagom-mode crapper dryer mutator; do

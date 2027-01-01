@@ -1918,6 +1918,28 @@ case_skills_dir_receipt_folder_overlap_stops() {
     fail "a skills folder inside the receipt folder changed the files"
     return 1
   fi
+  mkdir -p "$case_dir/CaseProbe" || return 1
+  if [ -d "$case_dir/caseprobe" ] && [ "$case_dir/CaseProbe" -ef "$case_dir/caseprobe" ]; then
+    run_xdg="$case_dir/DataCase"
+    run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_dir/datacase"
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "receipt folder" || return 1
+    expect_contains "$stderr_file" "different --skills-dir" || return 1
+    expect_contains "$stderr_file" "$case_dir/DataCase/lagom-mode" || return 1
+    if [ -e "$case_dir/DataCase" ] || [ -e "$case_bin/crapper" ]; then
+      fail "a case-only skills folder equal to XDG_DATA_HOME changed the files"
+      return 1
+    fi
+    run_xdg="$case_dir/dataskills/lagom-mode/data"
+    run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_dir/DataSkills"
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "receipt folder" || return 1
+    expect_contains "$stderr_file" "different --skills-dir" || return 1
+    if [ -e "$case_dir/DataSkills" ] || [ -e "$case_bin/crapper" ]; then
+      fail "a case-only receipt folder inside a skill folder changed the files"
+      return 1
+    fi
+  fi
   return 0
 }
 
@@ -1950,6 +1972,85 @@ case_receipt_in_skills_folder_force_stops() {
   fi
   check_tool_versions "$case_bin" 1.0.0 || return 1
   check_skills "$case_skills" "$case_checkout" || return 1
+  mkdir -p "$case_dir/CaseProbe" || return 1
+  if [ -d "$case_dir/caseprobe" ] && [ "$case_dir/CaseProbe" -ef "$case_dir/caseprobe" ]; then
+    snapshot_install > "$case_dir/before"
+    run_xdg="$case_dir/ForceData"
+    run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_dir/forcedata" --force
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "receipt folder" || return 1
+    expect_contains "$stderr_file" "different --skills-dir" || return 1
+    snapshot_install > "$case_dir/after"
+    if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+      fail "--force with a case-only receipt folder overlap changed the install"
+      return 1
+    fi
+    if [ -e "$case_dir/ForceData" ]; then
+      fail "--force with a case-only receipt folder overlap created $case_dir/ForceData"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+case_receipt_folder_symlink_stops() {
+  setup_case receipt-folder-symlink-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_file "$receipt" || return 1
+  printf 'local change\n' >> "$case_skills/lagom-mode/SKILL.md" || return 1
+  link_data="$case_dir/link-data"
+  mkdir -p "$link_data" || return 1
+  ln -s "$case_skills/lagom-mode" "$link_data/lagom-mode" || return 1
+  cp "$receipt" "$case_skills/lagom-mode/receipt" || return 1
+  snapshot_install > "$case_dir/before"
+  run_xdg="$link_data"
+  run_install "$case_checkout"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a receipt folder link to a skill folder changed the install"
+    return 1
+  fi
+  run_install "$case_checkout" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with a receipt folder link to a skill folder changed the install"
+    return 1
+  fi
+  if [ -d "$case_skills/lagom-mode/backup" ]; then
+    fail "--force put the backup inside the linked skill folder"
+    return 1
+  fi
+  if ! grep -Fq "local change" "$case_skills/lagom-mode/SKILL.md"; then
+    fail "--force lost the local change in the linked skill folder"
+    return 1
+  fi
+  inner_data="$case_dir/inner-data"
+  mkdir -p "$inner_data" "$case_skills/lagom-mode/state" || return 1
+  ln -s "$case_skills/lagom-mode/state" "$inner_data/lagom-mode" || return 1
+  cp "$receipt" "$case_skills/lagom-mode/state/receipt" || return 1
+  snapshot_install > "$case_dir/before"
+  run_xdg="$inner_data"
+  run_install "$case_checkout" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with a receipt folder link inside a skill folder changed the install"
+    return 1
+  fi
+  if [ -d "$case_skills/lagom-mode/state/backup" ]; then
+    fail "--force put the backup inside the linked folder in the skill folder"
+    return 1
+  fi
   return 0
 }
 
@@ -2022,6 +2123,7 @@ run_case non-executable-path-entry-ignored case_non_executable_path_entry_ignore
 run_case backslash-skills-path-checksum-receipt case_backslash_skills_path_checksum_receipt
 run_case skills-dir-receipt-folder-overlap-stops case_skills_dir_receipt_folder_overlap_stops
 run_case receipt-in-skills-folder-force-stops case_receipt_in_skills_folder_force_stops
+run_case receipt-folder-symlink-stops case_receipt_folder_symlink_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1
