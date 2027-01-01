@@ -100,11 +100,14 @@ Each tool works on Clojure, Java, Go, TypeScript, JavaScript, Rust, Python, C#, 
 | --- | --- |
 | `skills/lagom-mode/` | The main skill: the loop, the gates, and the rules of ub-mode. |
 | `skills/crapper/`, `skills/dryer/`, `skills/mutator/` | One skill for each tool. It tells the agent how to run the tool and what to do about each result. |
+| `install.sh` | The install script for the three tools and the four skills. |
 | `tools/crapper/` | Rust port of crapper. See [its README](tools/crapper/README.md). |
 | `tools/dryer/` | Rust port of dryer. See [its README](tools/dryer/README.md). |
 | `tools/mutator/` | Rust port of mutator. See [its README](tools/mutator/README.md). |
 | `samples/rust-todo/` | A small command-line to-do list. The sample features of the skills PRD run on it. |
-| `docs/prd/` | The requirements: one document for each tool, and one for the skills. |
+| `docs/prd/` | The requirements: one document for each tool, one for the skills, and one for the release. |
+| `docs/releasing.md` | The steps for a release. |
+| `CHANGELOG.md` | The changes of each release. |
 | `ci/linux-vm/` | Scripts that build and test the ports in Ubuntu guests with qemu. |
 
 Each tool is its own Cargo project. No tool depends on another tool.

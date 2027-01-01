@@ -11,7 +11,7 @@ root="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/install-test.XXXXXX")" || exit 1
 tmp="$(cd "$tmp" && pwd -P)"
 failures=0
-trap 'rm -rf "$tmp"' EXIT
+trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 
 bash_bin="${INSTALL_TEST_BASH:-${BASH:-}}"
 case "$bash_bin" in
@@ -191,6 +191,7 @@ setup_case() {
   run_xdg="$case_data"
   run_path="$case_fakebin:/usr/bin:/bin"
   run_tmp="$case_tmp"
+  run_unset_home=0
 }
 
 run_install() {
@@ -198,11 +199,16 @@ run_install() {
   shift
   (
     unset CARGO_HOME
-    PATH="$run_path" HOME="$run_home" XDG_DATA_HOME="$run_xdg" TMPDIR="$run_tmp" \
+    export PATH="$run_path" XDG_DATA_HOME="$run_xdg" TMPDIR="$run_tmp" \
       FAKE_CARGO_VERSION="${fake_cargo_version:-}" \
       FAKE_CARGO_FAIL="${fake_cargo_fail:-}" \
-      FAKE_CARGO_WRONG_VERSION="${fake_cargo_wrong:-}" \
-      "$bash_bin" "$checkout/install.sh" "$@"
+      FAKE_CARGO_WRONG_VERSION="${fake_cargo_wrong:-}"
+    if [ "${run_unset_home:-0}" -eq 1 ]; then
+      unset HOME
+    else
+      export HOME="$run_home"
+    fi
+    "$bash_bin" "$checkout/install.sh" "$@"
   ) > "$stdout_file" 2> "$stderr_file"
   install_status=$?
 }
@@ -767,10 +773,7 @@ case_impl_recorded_only_when_given() {
   expect_line "$receipt" "impl rust" || return 1
   run_install "$case_checkout"
   expect_status 0 || return 1
-  if grep -Eq '^impl ' "$receipt"; then
-    fail "receipt keeps impl after a run without --impl"
-    return 1
-  fi
+  expect_line "$receipt" "impl rust" || return 1
   return 0
 }
 
@@ -827,6 +830,176 @@ case_nothing_outside_named_folders() {
   return 0
 }
 
+case_run_again_after_killed_run() {
+  setup_case run-again-after-killed-run || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  wrap="$case_dir/kill-wrap"
+  mkdir -p "$wrap" || return 1
+  {
+    printf '#!/bin/sh\n'
+    printf 'last=\n'
+    printf 'for arg in "$@"; do last="$arg"; done\n'
+    printf 'case "$last" in\n'
+    printf '  */skills/*/.lagom-install-tmp.*)\n'
+    printf '    printf "partial" > "$last"\n'
+    printf '    kill -KILL "$PPID" 2>/dev/null\n'
+    printf '    exit 1\n'
+    printf '    ;;\n'
+    printf 'esac\n'
+    printf 'exec "%s" "$@"\n' "$real_cp"
+  } > "$wrap/cp"
+  chmod +x "$wrap/cp"
+  run_path="$wrap:$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$checkout2"
+  if [ "$install_status" -eq 0 ]; then
+    fail "the killed install exited 0"
+    return 1
+  fi
+  if ! find "$case_skills" -name '.lagom-install-tmp.*' -print | grep -q .; then
+    fail "the killed run left no temporary file to test"
+    return 1
+  fi
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$checkout2"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.1.0 || return 1
+  check_skills "$case_skills" "$checkout2" || return 1
+  if find "$case_skills" -name '.lagom-install-tmp.*' -print | grep -q .; then
+    fail "the rerun left a temporary file"
+    return 1
+  fi
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "version 1.1.0" || return 1
+  return 0
+}
+
+case_quoted_tilde_path() {
+  setup_case quoted-tilde-path || return 1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir '~/.local/bin' --skills-dir '~/.claude/skills'
+  expect_status 0 || return 1
+  check_tool_versions "$case_home/.local/bin" 1.0.0 || return 1
+  check_skills "$case_home/.claude/skills" "$case_checkout" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "bin-dir $case_home/.local/bin" || return 1
+  expect_line "$receipt" "skills-dir $case_home/.claude/skills" || return 1
+  return 0
+}
+
+case_force_command_keeps_folders() {
+  setup_case force-command-keeps-folders || return 1
+  cp -R "$case_checkout/skills/lagom-mode" "$case_skills/lagom-mode" || return 1
+  printf 'hand copied\n' >> "$case_skills/lagom-mode/SKILL.md"
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  cmd_line="$(sed -n 's/^Run \(.*\) to copy .*$/\1/p' "$stderr_file" | head -n 1)"
+  case "$cmd_line" in
+    './install.sh --force'*) ;;
+    *) fail "force message has no usable command: $cmd_line"; return 1 ;;
+  esac
+  force_args="${cmd_line#./install.sh }"
+  eval "set -- $force_args"
+  run_install "$case_checkout" "$@"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  if ! grep -RFq -- "hand copied" "$case_data/lagom-mode/backup"; then
+    fail "backup has no copy of the hand copied skill folder"
+    return 1
+  fi
+  skills2="$case_dir/skills2"
+  mkdir -p "$skills2" || return 1
+  cp -R "$case_checkout/skills/lagom-mode" "$skills2/lagom-mode" || return 1
+  printf 'old copy\n' >> "$skills2/lagom-mode/SKILL.md"
+  run_install "$case_checkout" --skills-dir "$skills2"
+  expect_status 1 || return 1
+  cmd_line="$(sed -n 's/^Run \(.*\) to copy .*$/\1/p' "$stderr_file" | head -n 1)"
+  case "$cmd_line" in
+    './install.sh --force'*) ;;
+    *) fail "force message has no usable command: $cmd_line"; return 1 ;;
+  esac
+  force_args="${cmd_line#./install.sh }"
+  eval "set -- $force_args"
+  run_install "$case_checkout" "$@"
+  expect_status 0 || return 1
+  check_skills "$skills2" "$case_checkout" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "skills-dir $case_skills" || return 1
+  expect_line "$receipt" "skills-dir $skills2" || return 1
+  return 0
+}
+
+case_broken_c_compiler() {
+  setup_case broken-c-compiler || return 1
+  printf '#!/bin/sh\nexit 1\n' > "$case_fakebin/cc"
+  chmod +x "$case_fakebin/cc"
+  run_path="$case_fakebin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "C compiler" || return 1
+  expect_contains "$stderr_file" "xcode-select --install" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "a broken cc changed the install"
+    return 1
+  fi
+  return 0
+}
+
+case_unwritable_bin_stops_before_changes() {
+  setup_case unwritable-bin-stops-before-changes || return 1
+  checkout2="$case_dir/checkout-v1.1"
+  make_checkout "$checkout2" "1.1.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  snapshot_install > "$case_dir/before"
+  chmod 555 "$case_bin" || return 1
+  run_install "$checkout2"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$case_bin" || return 1
+  snapshot_install > "$case_dir/after"
+  chmod 755 "$case_bin"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "an unwritable bin folder changed the install"
+    return 1
+  fi
+  check_skills "$case_skills" "$case_checkout" || return 1
+  return 0
+}
+
+case_home_unset_with_folders() {
+  setup_case home-unset-with-folders || return 1
+  run_unset_home=1
+  run_path="$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  expect_file "$case_data/lagom-mode/receipt" || return 1
+  rm -rf "$case_data/lagom-mode" || return 1
+  rm -rf "$case_bin" || return 1
+  rm -rf "$case_skills" || return 1
+  mkdir -p "$case_bin" "$case_skills" || return 1
+  run_install "$case_checkout"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "HOME" || return 1
+  expect_contains "$stderr_file" "--bin-dir" || return 1
+  if [ -e "$case_data/lagom-mode/receipt" ] || [ -e "$case_bin/crapper" ]; then
+    fail "an unset HOME changed the install"
+    return 1
+  fi
+  run_xdg=""
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "XDG_DATA_HOME" || return 1
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -864,6 +1037,12 @@ run_case bin-dir-not-on-path case_bin_dir_not_on_path
 run_case impl-recorded-only-when-given case_impl_recorded_only_when_given
 run_case blood-not-available case_blood_not_available
 run_case nothing-outside-named-folders case_nothing_outside_named_folders
+run_case run-again-after-killed-run case_run_again_after_killed_run
+run_case quoted-tilde-path case_quoted_tilde_path
+run_case force-command-keeps-folders case_force_command_keeps_folders
+run_case broken-c-compiler case_broken_c_compiler
+run_case unwritable-bin-stops-before-changes case_unwritable_bin_stops_before_changes
+run_case home-unset-with-folders case_home_unset_with_folders
 
 if [ "$failures" -ne 0 ]; then
   exit 1

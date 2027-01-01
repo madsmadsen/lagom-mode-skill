@@ -68,8 +68,8 @@ dir_of() {
 abs_path() {
   local _path="$1" _suffix _probe _base _parent _canon
   case "$_path" in
-    "~") _path="$HOME" ;;
-    "~/"*) _path="$HOME/${_path#~/}" ;;
+    "~") _path="${HOME:-}" ;;
+    "~/"*) _path="${HOME:-}/${_path#"~/"}" ;;
   esac
   case "$_path" in
     /*) ;;
@@ -222,6 +222,41 @@ is_replace_target() {
     _i=$((_i + 1))
   done
   return 1
+}
+
+check_write_dir() {
+  local _dir="$1" _probe
+  if ! mkdir -p "$_dir" 2>/dev/null; then
+    err "Could not create $_dir. Check permissions and run again."
+    return 1
+  fi
+  _probe="$(mktemp "$_dir/.lagom-install-tmp.XXXXXX")" || {
+    err "Cannot write to $_dir. Check permissions and run again."
+    return 1
+  }
+  if ! rm -f "$_probe"; then
+    err "Cannot write to $_dir. Check permissions and run again."
+    return 1
+  fi
+  return 0
+}
+
+check_write_dirs() {
+  local _i=0 _target_skills_dir _skill
+  check_write_dir "$bin_dir" || return 1
+  check_write_dir "$receipt_dir" || return 1
+  while [ "$_i" -lt "$skills_count" ]; do
+    _target_skills_dir="${skills_dirs[$_i]}"
+    for _skill in lagom-mode crapper dryer mutator; do
+      check_write_dir "$_target_skills_dir/$_skill" || return 1
+    done
+    _i=$((_i + 1))
+  done
+  return 0
+}
+
+shell_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
 install_file() {
@@ -433,7 +468,7 @@ write_receipt_body() {
     printf 'skills-dir %s\n' "${skills_dirs[$_i]}"
     _i=$((_i + 1))
   done
-  if [ "$impl_given" -eq 1 ]; then
+  if [ "$impl_given" -eq 1 ] || [ -n "$old_impl" ]; then
     printf 'impl %s\n' "$impl"
   fi
   for _tool in crapper dryer mutator; do
@@ -561,24 +596,59 @@ if [ "$show_help" -eq 1 ]; then
   print_help
   exit 0
 fi
-if [ "$impl" = "blood" ]; then
+if [ "$impl_given" -eq 1 ] && [ "$impl" = "blood" ]; then
   err "This release has no Blood version of the tools."
   exit 1
 fi
-if [ -z "${HOME:-}" ]; then
-  err "HOME is not set. Set HOME or pass --bin-dir and --skills-dir."
-  exit 1
+force_command="./install.sh --force"
+if [ "$impl_given" -eq 1 ]; then
+  force_command="$force_command --impl $impl"
+fi
+if [ "$bin_dir_given" -eq 1 ]; then
+  force_command="$force_command --bin-dir $(shell_quote "$bin_dir_arg")"
+fi
+i=0
+while [ "$i" -lt "$skills_args_count" ]; do
+  force_command="$force_command --skills-dir $(shell_quote "${skills_args[$i]}")"
+  i=$((i + 1))
+done
+
+home_dir="${HOME:-}"
+if [ -z "$home_dir" ]; then
+  i=0
+  while [ "$i" -lt "$skills_args_count" ]; do
+    case "${skills_args[$i]}" in
+      "~"|"~/"*)
+        err "HOME is not set. Use an absolute path instead of ${skills_args[$i]}."
+        exit 1
+        ;;
+    esac
+    i=$((i + 1))
+  done
+  if [ "$bin_dir_given" -eq 1 ]; then
+    case "$bin_dir_arg" in
+      "~"|"~/"*)
+        err "HOME is not set. Use an absolute path instead of $bin_dir_arg."
+        exit 1
+        ;;
+    esac
+  fi
 fi
 
 xdg_data="${XDG_DATA_HOME:-}"
 if [ -z "$xdg_data" ]; then
-  xdg_data="$HOME/.local/share"
+  if [ -z "$home_dir" ]; then
+    err "HOME is not set. Set HOME or set XDG_DATA_HOME."
+    exit 1
+  fi
+  xdg_data="$home_dir/.local/share"
 fi
 receipt_base="$(abs_path "$xdg_data")"
 receipt_dir="$receipt_base/lagom-mode"
 receipt_path="$receipt_dir/receipt"
 receipt_exists=0
 old_bin_dir=""
+old_impl=""
 old_skills_count=0
 old_skills_dirs=()
 if [ -f "$receipt_path" ]; then
@@ -588,12 +658,22 @@ if [ -f "$receipt_path" ]; then
       "bin-dir "*)
         old_bin_dir="${line#bin-dir }"
         ;;
+      "impl "*)
+        old_impl="${line#impl }"
+        ;;
       "skills-dir "*)
         old_skills_dirs[$old_skills_count]="${line#skills-dir }"
         old_skills_count=$((old_skills_count + 1))
         ;;
     esac
   done < "$receipt_path"
+fi
+if [ "$impl_given" -eq 0 ] && [ -n "$old_impl" ]; then
+  impl="$old_impl"
+fi
+if [ "$impl" = "blood" ]; then
+  err "This release has no Blood version of the tools."
+  exit 1
 fi
 
 if [ "$bin_dir_given" -eq 1 ]; then
@@ -604,7 +684,11 @@ elif [ "$receipt_exists" -eq 1 ]; then
   err "The receipt $receipt_path has no bin-dir. Pass --bin-dir or remove the receipt."
   exit 1
 else
-  bin_dir="$(abs_path "$HOME/.local/bin")"
+  if [ -z "$home_dir" ]; then
+    err "HOME is not set. Set HOME, or pass --bin-dir <dir>."
+    exit 1
+  fi
+  bin_dir="$(abs_path "$home_dir/.local/bin")"
 fi
 
 skills_dirs=()
@@ -663,7 +747,13 @@ if [ "$cargo_major_number" -lt 1 ] || { [ "$cargo_major_number" -eq 1 ] && [ "$c
   err "cargo $cargo_version_word is older than 1.90. Update Rust with: rustup update stable"
   exit 1
 fi
+cc_ok=1
 if ! command -v cc >/dev/null 2>&1; then
+  cc_ok=0
+elif ! printf 'int main(void){return 0;}\n' | cc -x c -c - -o /dev/null >/dev/null 2>&1; then
+  cc_ok=0
+fi
+if [ "$cc_ok" -ne 1 ]; then
   err "No C compiler 'cc' found. On macOS run: xcode-select --install. On Ubuntu install build-essential."
   exit 1
 fi
@@ -677,7 +767,13 @@ else
   exit 1
 fi
 
-cargo_bin_dir="$(abs_path "${CARGO_HOME:-$HOME/.cargo}/bin")"
+if [ -n "${CARGO_HOME:-}" ]; then
+  cargo_bin_dir="$(abs_path "$CARGO_HOME/bin")"
+elif [ -n "$home_dir" ]; then
+  cargo_bin_dir="$(abs_path "$home_dir/.cargo/bin")"
+else
+  cargo_bin_dir=""
+fi
 bin_on_path=0
 path_rest="$PATH:"
 while [ -n "$path_rest" ]; do
@@ -736,6 +832,9 @@ while [ "$skills_dir_i" -lt "$skills_count" ]; do
     }
     if [ -n "$entries" ]; then
       while IFS= read -r found; do
+        case "${found##*/}" in
+          .lagom-install-tmp.*) continue ;;
+        esac
         if [ -L "$found" ] || [ ! -f "$found" ]; then
           if [ "$force" -ne 1 ]; then
             err "File $found is not a regular file and is not from the receipt or the new version."
@@ -773,7 +872,7 @@ EOF
     fi
     if [ "$folder_conflict" -eq 1 ]; then
       if [ "$force" -ne 1 ]; then
-        err "Run ./install.sh --force to copy $target to $receipt_dir/backup and replace it."
+        err "Run $force_command to copy $target to $receipt_dir/backup and replace it."
         validation_failed=1
       else
         replace_targets[$replace_count]="$target"
@@ -788,6 +887,7 @@ if [ "$validation_failed" -ne 0 ]; then
 fi
 
 validate_versions || exit 1
+check_write_dirs || exit 1
 
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/lagom-install.XXXXXX")" || {
   err "Could not create a temporary folder."

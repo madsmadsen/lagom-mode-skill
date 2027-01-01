@@ -940,3 +940,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Reason: plan `versions-and-install` work item W2 adds the release steps and the install instructions for the 1.0.0 release.
 - Change: `tools/crapper/README.md` keeps the unpinned `cargo install` command and adds the `--tag v1.0.0` command. `install.sh`, `ci/install-test.sh`, `README.md`, and `docs/releasing.md` cover the one-command install. No crapper source changed.
 - Proof: `bash ci/install-test.sh` prints 26 PASS lines and exits 0.
+
+## 2027-01-01: install fixes from the W2 review (RL-6 to RL-12, R4)
+
+- Reason: findings F21, F22, F23, F24, F25, F26, F27, F28, and F29 of plan `versions-and-install` work item W2 (round 2) changed `install.sh`, its test, and the install and release docs.
+- Change: `install.sh`, `ci/install-test.sh`, `README.md`, and `docs/releasing.md` cover the fixes. No crapper source changed.
+- Proof: `bash ci/install-test.sh` prints 32 PASS lines and exits 0 with Bash 3.2 and Bash 5.

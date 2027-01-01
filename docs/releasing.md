@@ -16,8 +16,10 @@ This document gives the steps for a release of the four skills, the three tools,
 2. Update the version in each place:
 
    - `VERSION` holds the version of the set.
+   - `README.md` holds the release tag in `git clone --branch v<version>`.
    - `skills/<skill>/SKILL.md` holds `metadata.version`.
    - `tools/<tool>/Cargo.toml` holds the package version.
+   - `tools/<tool>/README.md` holds the release tag in `cargo install ... --tag v<version>`.
    - The `[[package]]` entry for the tool in `tools/<tool>/Cargo.lock` holds the same version.
    - `tools/<tool>/blood/package.blood` holds the same version when that file exists.
    - If the release raises a minimum tool version, update `need <tool> <version>` in `skills/lagom-mode/SKILL.md` and `metadata.min-tool-version` in that tool's skill. Keep both values equal.
