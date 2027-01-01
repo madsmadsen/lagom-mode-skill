@@ -35,7 +35,7 @@ These go in a new PRD, `docs/prd/release.md`.
   2. The places that hold the version of one tool differ.
   3. `CHANGELOG.md` has no entry for the version of the set, or the entry does not list the version of each part.
   4. A minimum tool version in a skill is higher than the version of that tool, or the `lagom-mode` skill and the tool skill name a different minimum.
-  5. With the option `--release`, a part changed since the newest tag `v*` and its version is not higher, or the version of the set is not higher. Without such a tag, this case does not apply.
+  5. With the option `--release`, a part changed since the newest tag `v*` and its version is not higher, or the set did not go up by at least the largest step of its parts. Without such a tag, this case does not apply.
 - RL-3: The public interface is section 5 of `docs/prd/skills.md` (flags, exit codes, outputs and snapshots), the steps that the skills give, and the options of `install.sh`. The default of `--impl` is not part of it.
 - RL-4: The version of a part changes by these rules:
 
@@ -140,7 +140,7 @@ To uninstall, delete the three tools, the four skill folders, and the folder of 
 
 ## 12. Exit Criteria
 
-1. `bash ci/check-version-test.sh` exits 0. It proves RL-1, RL-2 and the change rules of section 4. It changes one place at a time in a temporary copy and prints one line for each case: `correct`, `own-minor-and-patch-pass`, `tool-major-differs`, `skill-major-differs`, `cargo-lock-differs`, `package-blood-differs`, `changelog-missing`, `changelog-part-missing`, `minimum-too-high`, `minimum-differs-between-skills`, `release-part-not-raised`, `release-set-not-raised`, `release-tests-only-change-passes`, `release-without-tag-passes`.
+1. `bash ci/check-version-test.sh` exits 0. It proves RL-1 and RL-2. The choice between major, minor and patch for one part (RL-4) is a decision of a person, and no script checks it. The test changes one place at a time in a temporary copy and prints one line for each case: `correct`, `own-minor-and-patch-pass`, `tool-major-differs`, `skill-major-differs`, `cargo-lock-differs`, `package-blood-differs`, `changelog-missing`, `changelog-part-missing`, `minimum-too-high`, `minimum-differs-between-skills`, `release-tool-not-raised`, `release-skill-not-raised`, `release-set-not-raised`, `release-set-step-too-small`, `release-correct-steps-pass`, `release-tests-change-passes`, `release-parity-change-passes`, `release-readme-change-passes`, `release-license-change-passes`, `release-log-change-passes`, `release-without-tag-passes`.
 2. `scripts/check-version.sh` exits 0.
 3. `bash -c 'test "$(cat VERSION)" = 1.0.0 && test "$(grep -hE "^version = \"1\.0\.0\"" tools/*/Cargo.toml | wc -l | tr -d " ")" = 3'` exits 0.
 4. `bash ci/install-test.sh` exits 0. It proves RL-6 to RL-12 and prints one line for each case: `first-install`, `default-bin-dir`, `no-skills-dir`, `two-skills-dirs`, `later-skills-dir-is-added`, `unknown-option`, `help`, `upgrade-uses-receipt`, `downgrade`, `receipt-content`, `build-fails-keeps-old`, `wrong-built-version-keeps-old`, `missing-cargo`, `old-cargo`, `missing-c-compiler`, `other-tool-first-on-path`, `cargo-tool-names-uninstall`, `changed-skill-stops`, `added-skill-file-stops`, `force-keeps-backup`, `run-again-after-stopped-run`, `symlinked-skill-stops`, `bin-dir-not-on-path`, `impl-recorded-only-when-given`, `blood-not-available`, `nothing-outside-named-folders`.
