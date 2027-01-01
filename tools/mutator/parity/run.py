@@ -137,18 +137,21 @@ def edn_reader(python: str | None = None, run=subprocess.run):
     return loads
 
 
-def approved_fix_ids(path: Path = FIXES_TOML) -> set[str]:
-    """Ids of the fixes.toml entries that Mads Madsen approved (MU-PB-6)."""
+def _fix_ids(path: Path, flag: str) -> set[str]:
+    """Ids of the fixes.toml entries whose boolean `flag` is true."""
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     return {fix["id"] for fix in data.get("fix", [])
-            if fix.get("approved") is True and "id" in fix}
+            if fix.get(flag) is True and "id" in fix}
+
+
+def approved_fix_ids(path: Path = FIXES_TOML) -> set[str]:
+    """Ids of the fixes.toml entries that Mads Madsen approved (MU-PB-6)."""
+    return _fix_ids(path, "approved")
 
 
 def exit_change_fix_ids(path: Path = FIXES_TOML) -> set[str]:
     """Ids of the fixes.toml entries that change the exit code on purpose (MU-49)."""
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    return {fix["id"] for fix in data.get("fix", [])
-            if fix.get("changes_exit_code") is True and "id" in fix}
+    return _fix_ids(path, "changes_exit_code")
 
 
 def pinned_commit(path: Path = UPSTREAM_TOML, section: str = "original") -> str:
