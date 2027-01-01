@@ -74,7 +74,7 @@ flowchart LR
   P4 --> P5[Part 5: Blood as the default]
 ```
 
-Each part is one `/implement` run and one release. Before a part starts, its section and its exit criteria move to a plan file of their own. The C# work used the same split, because the dryer gate of `/implement` compares all changed files, and two tools can hold similar code on purpose.
+Each part is one `/implement` run and one release. Before a part starts, its section and its exit criteria move to a plan file of their own. Part 1 has one: `plans/versions-and-install.md`. The C# work used the same split, because the dryer gate of `/implement` compares all changed files, and two tools can hold similar code on purpose.
 
 |Part|Release|
 |---|---|
@@ -86,76 +86,7 @@ These numbers assume that no other release comes between the parts.
 
 ## 7. Part 1: versions and install
 
-### 7.1 Requirements
-
-A new PRD, `docs/prd/release.md`, holds the `RL` requirements.
-
-- RL-1: The seven parts are the four skills and the three tools. The version of a skill is `metadata.version` in its `SKILL.md`. The version of a tool is in its `Cargo.toml`. Its entry in `Cargo.lock` and its `package.blood`, if it exists, hold the same version. The file `VERSION` in the root holds the version of the set.
-- RL-2: `scripts/check-version.sh` names each wrong file and fails in these cases:
-  1. The major number of a part differs from the major number in `VERSION`.
-  2. The places that hold the version of one tool differ.
-  3. `CHANGELOG.md` has no entry for the set, or the entry does not list the version of each part.
-  4. A skill needs a tool version that is newer than the one in the repository (SK-37).
-  5. With `--release`, a part changed since the last tag and its version is not higher, or the version of the set is not higher.
-- RL-3: The public interface is section 5 of `docs/prd/skills.md` (flags, exit codes, outputs and snapshots), the steps that the skills give, and the options of `install.sh`. The default of `--impl` is not part of it, because both versions of a tool behave the same.
-- RL-4: The version of a part changes by these rules:
-
-  |Change in the part|Number that goes up|
-  |---|---|
-  |Something in the public interface is removed or changes its meaning|major|
-  |A new flag, language or skill rule|minor|
-  |A fix that can change a gate from pass to fail on the same files|minor|
-  |Another fix, also a fix in only the Rust or only the Blood version|patch|
-
-  A new major number in one part gives all seven parts and the set that major number, with minor and patch 0. Otherwise, a part that did not change keeps its version. The set goes up by the largest change of its parts. A change of only the install script counts as a change of the set.
-- RL-5: A release is an annotated tag `v<version of the set>` on `master`. A published tag never moves. A wrong release gets a new patch version.
-- RL-6: `./install.sh` installs the three tools and the four skills from its own checkout. An upgrade is the same command from a newer tag.
-- RL-7: The options are `--impl blood|rust`, `--bin-dir <dir>`, `--skills-dir <dir>`, `--force` and `--help`. The default of `--bin-dir` is `~/.local/bin`. The first install needs `--skills-dir`, because each agent has its own folder. The option can occur more than once.
-- RL-8: The script writes a receipt to `${XDG_DATA_HOME:-~/.local/share}/lagom-mode/receipt`. It holds the version of the set and of each part, the folders, and the checksum of each installed file. The next run reads the folders from it. It holds the value of `--impl` only when the user gave the option, so another user follows the default.
-- RL-9: The script builds all three tools in a temporary folder and runs `--version` on each before it changes an installed file. If a build fails, the old install stays as it was.
-- RL-10: The script stops before it changes a file in these cases, and it names the command that fixes the problem:
-  1. A build tool is missing or too old.
-  2. Another `crapper`, `dryer` or `mutator` comes first on the `PATH`, for example in `~/.cargo/bin`.
-  3. A skill file differs from the receipt, so the user changed it. With `--force`, the script first copies that file to the `backup` folder next to the receipt.
-
-Each tool gets one new requirement: DR-22, CR-52 and MU-49. `--version` prints `<tool> <version> (<impl>)` and exits 0, for example `dryer 1.0.0 (rust)`. The originals do not have this flag, so each tool needs an entry in `fixes.toml` without approval, and a test that fails on the original.
-
-The skills get SK-37. Before `lagom-mode` creates a worktree, it runs `--version` on the three tools. Each tool must have the same major number as the skill, and at least the minimum version that the skill names for it. The minimum is necessary because a skill can use a flag that a later minor version added. For example, a skill that uses a new flag of crapper 1.2.0 names `crapper 1.2.0`. Each tool skill names the same minimum for its own tool. If a tool is outside these limits, or does not know `--version`, the loop stops and asks the user to upgrade. The list of stop conditions (SK-25) gets this case.
-
-### 7.2 Steps
-
-1. Write `docs/prd/release.md`. Add the tool and skill requirements with their acceptance criteria. Change `docs/PRD.md`: the number of PRDs, section 5.2 item 6, and the reference to the new PRD.
-2. Add `--version` to each Rust tool, its help text, and its recorded help files. Read the number with `env!("CARGO_PKG_VERSION")`.
-3. Add `VERSION`, `CHANGELOG.md` and `scripts/check-version.sh`. Set every place to `1.0.0`. Each changelog entry has a table with the version of each part, and it lists the changes for users, not each commit.
-4. Write `ci/install-test.sh` first, and then `install.sh`. The test uses temporary folders and a small fake `cargo` on the `PATH`, so it needs no build and does not touch the home folder.
-5. In this part, `--impl blood` stops with `This release has no Blood version`.
-6. Replace the Install section of the README with the text of section 7.3. Keep the `cargo install` line in each tool README, because the PRDs need it, and add `--tag v1.0.0` in a second example.
-7. Update the skills: `metadata.version`, the minimum tool versions of SK-37, and the two passages that tell the agent to search `--help` for an older build.
-8. Write `docs/releasing.md` with the release steps: change the version of each changed part, change the version of the set, write the changelog entry, run `scripts/check-version.sh --release` and the other checks, tag, push.
-
-### 7.3 Text for the README
-
-First install:
-
-```bash
-git clone --branch v1.0.0 https://github.com/madsmadsen/lagom-mode-skill
-cd lagom-mode-skill
-./install.sh --skills-dir ~/.claude/skills
-```
-
-Upgrade, in the same checkout:
-
-```bash
-git fetch --tags
-git checkout v1.1.0
-./install.sh
-```
-
-To go back to an older version, check out its tag and run `./install.sh` again. This works for version 1.0.0 and later.
-
-If you installed version 0.1.0 by hand, remove the old tools first with `cargo uninstall crapper dryer mutator`. Then run the first install with `--force`. The script keeps a copy of each old skill file.
-
-The README also says how to uninstall: delete the three tools, the four skill folders, and the `lagom-mode` data folder.
+Part 1 has its own plan: `plans/versions-and-install.md`. It holds the rules for versions (RL-1 to RL-5), the rules for `install.sh` (RL-6 to RL-12), the `--version` option of each tool (DR-22, CR-52 and MU-49), the version check of `lagom-mode` (SK-37), and the README text. After Part 1, `docs/prd/release.md` holds the `RL` requirements.
 
 ## 8. Rules for Parts 2, 3 and 4
 
@@ -231,15 +162,7 @@ Mads Madsen approves the change of the default, as `docs/PRD.md` section 5.1 ite
 
 ### Part 1
 
-1. `scripts/check-version.sh` exits 0. It proves RL-1 and RL-2.
-2. `bash ci/check-version-test.sh` exits 0. It proves RL-2. It changes one place at a time in a temporary copy and prints one line for each case: `own-minor-and-patch-pass`, `tool-major-differs`, `skill-major-differs`, `cargo-lock-differs`, `package-blood-differs`, `changelog-missing`, `minimum-too-new`, `release-part-not-raised`, `release-set-not-raised`.
-3. `bash ci/install-test.sh` exits 0. It proves RL-6 to RL-10 and prints one line for each case: `first-install`, `no-skills-dir`, `two-skills-dirs`, `upgrade-uses-receipt`, `downgrade`, `build-fails-keeps-old`, `missing-build-tool`, `other-tool-first-on-path`, `changed-skill-stops`, `force-keeps-backup`, `impl-recorded-only-when-given`, `blood-not-available`.
-4. `bash -c 'd=$(mktemp -d) && XDG_DATA_HOME="$d/data" PATH="$d/bin:$PATH" ./install.sh --bin-dir "$d/bin" --skills-dir "$d/skills" && for t in crapper dryer mutator; do test "$("$d/bin/$t" --version)" = "$t $(grep -m1 "^version" tools/$t/Cargo.toml | cut -d\" -f2) (rust)" || exit 1; done; s=$?; rm -rf "$d"; exit $s'` exits 0. It proves RL-6 and RL-9 with a real build.
-5. `cargo test --manifest-path tools/dryer/Cargo.toml` exits 0. It proves DR-22.
-6. `cargo test --manifest-path tools/crapper/Cargo.toml -- --skip ac_24_fixes_entries_approved` exits 0. It proves CR-52. The skipped test passes after Mads Madsen approves the new entry.
-7. `cargo test --manifest-path tools/mutator/Cargo.toml` exits 0. It proves MU-49.
-8. `bash -c 'for t in crapper dryer mutator; do grep -qE "$t [0-9]+\.[0-9]+\.[0-9]+" skills/lagom-mode/SKILL.md && grep -qE "$t [0-9]+\.[0-9]+\.[0-9]+" skills/$t/SKILL.md || exit 1; done; grep -q -- "--version" skills/lagom-mode/SKILL.md'` exits 0. It proves SK-37.
-9. `grep -qF './install.sh --skills-dir' README.md` exits 0.
+The criteria are in the plan of Part 1. The numbers below start at 10 so that they stay stable.
 
 ### Part 2
 
