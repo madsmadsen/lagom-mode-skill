@@ -732,6 +732,36 @@ check_tool_targets() {
   return 0
 }
 
+check_skill_targets() {
+  local _i=0 _target_skills_dir _skill _target _target_key _receipt_key
+  _receipt_key="$(path_case_key "$receipt_dir")"
+  while [ "$_i" -lt "$skills_count" ]; do
+    _target_skills_dir="${skills_dirs[$_i]}"
+    for _skill in lagom-mode crapper dryer mutator; do
+      _target="$_target_skills_dir/$_skill"
+      _target_key="$(path_case_key "$_target")"
+      if [ "$_target_key" = "$_receipt_key" ]; then
+        err "The skills folder $_target_skills_dir makes $_target the same folder as the receipt folder $receipt_dir. Use a different --skills-dir or set another XDG_DATA_HOME."
+        return 1
+      fi
+      case "$_target_key" in
+        "$_receipt_key"/*)
+          err "The skills folder $_target_skills_dir puts $_target inside the receipt folder $receipt_dir. Use a different --skills-dir or set another XDG_DATA_HOME."
+          return 1
+          ;;
+      esac
+      case "$_receipt_key" in
+        "$_target_key"/*)
+          err "The skills folder $_target_skills_dir puts the receipt folder $receipt_dir inside the skill folder $_target. Use a different --skills-dir or set another XDG_DATA_HOME."
+          return 1
+          ;;
+      esac
+    done
+    _i=$((_i + 1))
+  done
+  return 0
+}
+
 # Main
 
 case "$0" in
@@ -1025,6 +1055,7 @@ if [ "$path_conflicts" -ne 0 ]; then
   exit 1
 fi
 check_tool_targets || exit 1
+check_skill_targets || exit 1
 
 replace_count=0
 replace_targets=()

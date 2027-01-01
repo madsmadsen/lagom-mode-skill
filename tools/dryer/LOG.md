@@ -664,3 +664,9 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 - Change: `install.sh` ignores a lookup result that is not an executable regular file and a result whose folder is the bin folder, and `sha256_file` drops the escape backslash of a checksum. `ci/install-test.sh` adds `tilde-tool-folder-entry-reinstall-passes`, `non-executable-path-entry-ignored`, and `backslash-skills-path-checksum-receipt`, takes the result over the bin folder of `tilde-path-entry-is-literal` from the Bash lookup, and strips the escape in `sha_file`. `docs/prd/release.md` lists the new cases. No dryer source changed.
 - Proof: `bash ci/install-test.sh` prints 56 PASS lines and exits 0.
 
+## 2027-01-01: install fix for plan versions-and-install work item W4, round 3 (RL-6 to RL-12, R4, R44)
+
+- Reason: finding F61 of plan `versions-and-install` work item W4 changed `install.sh`, its test, the release PRD, and the logs. A skills folder equal to the data folder made the `lagom-mode` skill target and the receipt folder the same folder, so a later run stopped on the receipt as an unknown skill file and `--force` put the backup inside the folder that it copied and then deleted. F50 stays fixed from efd6a06 and needs its closure by the security review; findings F56, F57, F58, F59, and F60 stay fixed.
+- Change: `install.sh` adds `check_skill_targets`, which stops with a remedy when a skill target is the same folder as the receipt folder or one of the two folders holds the other. `ci/install-test.sh` adds `skills-dir-receipt-folder-overlap-stops` and `receipt-in-skills-folder-force-stops`. `docs/prd/release.md` adds RL-10 case 6 and lists the two new cases. No dryer source changed.
+- Proof: `bash ci/install-test.sh` prints 58 PASS lines and exits 0.
+

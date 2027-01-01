@@ -1873,6 +1873,86 @@ case_backslash_skills_path_checksum_receipt() {
   return 0
 }
 
+case_skills_dir_receipt_folder_overlap_stops() {
+  setup_case skills-dir-receipt-folder-overlap-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_xdg=""
+  default_skills="$case_home/.local/share"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$default_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  expect_contains "$stderr_file" "$default_skills/lagom-mode" || return 1
+  if [ -e "$default_skills" ] || [ -e "$case_bin/crapper" ]; then
+    fail "a skills folder equal to the default data folder changed the files"
+    return 1
+  fi
+  run_xdg="$case_data"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_data"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  expect_contains "$stderr_file" "$case_data/lagom-mode" || return 1
+  if [ -n "$(ls -A "$case_data")" ] || [ -e "$case_bin/crapper" ]; then
+    fail "a skills folder equal to XDG_DATA_HOME changed the files"
+    return 1
+  fi
+  run_xdg="$case_skills/lagom-mode/data"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  expect_contains "$stderr_file" "$case_skills/lagom-mode" || return 1
+  expect_contains "$stderr_file" "$case_skills/lagom-mode/data/lagom-mode" || return 1
+  if [ -n "$(ls -A "$case_skills")" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "a receipt folder inside a skill folder changed the files"
+    return 1
+  fi
+  run_xdg="$case_data"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_data/lagom-mode/backup"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  expect_contains "$stderr_file" "$case_data/lagom-mode" || return 1
+  if [ -e "$case_data/lagom-mode" ] || [ -e "$case_bin/crapper" ]; then
+    fail "a skills folder inside the receipt folder changed the files"
+    return 1
+  fi
+  return 0
+}
+
+case_receipt_in_skills_folder_force_stops() {
+  setup_case receipt-in-skills-folder-force-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout" --skills-dir "$case_data" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a receipt folder collision with --force changed the install"
+    return 1
+  fi
+  if [ -d "$case_data/lagom-mode/backup" ] || [ ! -f "$case_data/lagom-mode/receipt" ]; then
+    fail "--force put a backup of the receipt folder inside it or lost the receipt"
+    return 1
+  fi
+  run_install "$case_checkout" --skills-dir "$case_data"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a receipt folder collision changed the install"
+    return 1
+  fi
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -1940,6 +2020,8 @@ run_case tilde-plus-path-entry-conflict-stops case_tilde_plus_path_entry_conflic
 run_case tilde-tool-folder-entry-reinstall-passes case_tilde_tool_folder_entry_reinstall_passes
 run_case non-executable-path-entry-ignored case_non_executable_path_entry_ignored
 run_case backslash-skills-path-checksum-receipt case_backslash_skills_path_checksum_receipt
+run_case skills-dir-receipt-folder-overlap-stops case_skills_dir_receipt_folder_overlap_stops
+run_case receipt-in-skills-folder-force-stops case_receipt_in_skills_folder_force_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1
