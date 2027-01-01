@@ -21,8 +21,7 @@ This is Part 1 of `plans/install-semver-blood-tools.md`. It gives each skill and
 - The three `Cargo.toml` files say `0.1.0`. No Git tag exists.
 - `tree-sitter` 0.27.2 needs Rust 1.90. This is the highest minimum of all dependencies.
 - macOS has Bash 3.2. The scripts must run on it and on Bash 5.
-- `ac_24_fixes_entries_approved` is the only crapper test that fails today. 12 entries of `fixes.toml` wait for the approval of Mads Madsen. This plan adds one more and does not approve any.
-- The full test suites of dryer and mutator pass today.
+- The full test suites of the three tools pass today. This plan adds one entry to each `fixes.toml` without approval. From then on, `ac_24_fixes_entries_approved` in crapper fails until Mads Madsen approves the new entry, so criterion 11 skips that test.
 
 ## 4. Requirements for versions
 
