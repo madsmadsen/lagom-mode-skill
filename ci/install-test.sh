@@ -11,6 +11,7 @@ root="$(cd "$(dirname "$0")/.." && pwd -P)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/install-test.XXXXXX")" || exit 1
 tmp="$(cd "$tmp" && pwd -P)"
 failures=0
+install_time_limit=30
 trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 
 bash_bin="${INSTALL_TEST_BASH:-${BASH:-}}"
@@ -195,6 +196,14 @@ setup_case() {
   run_file_limit=""
 }
 
+kill_process_tree() {
+  local signal="$1" pid="$2" child
+  for child in $(ps -axo pid=,ppid= | awk -v parent="$pid" '$2 == parent { print $1 }'); do
+    kill_process_tree "$signal" "$child"
+  done
+  kill -"$signal" "$pid" 2>/dev/null || true
+}
+
 run_install() {
   checkout="$1"
   shift
@@ -214,8 +223,30 @@ run_install() {
       ulimit -f "$run_file_limit" || exit 1
     fi
     exec "$bash_bin" "$checkout/install.sh" "$@"
-  ) > "$stdout_file" 2> "$stderr_file"
+  ) > "$stdout_file" 2> "$stderr_file" &
+  install_pid=$!
+  timeout_marker="$tmp/install-timeout"
+  rm -f "$timeout_marker"
+  (
+    sleep_pid=""
+    trap 'if [ -n "$sleep_pid" ]; then kill "$sleep_pid" 2>/dev/null; fi; exit 0' TERM
+    sleep "$install_time_limit" &
+    sleep_pid=$!
+    wait "$sleep_pid" 2>/dev/null
+    : > "$timeout_marker"
+    kill_process_tree TERM "$install_pid"
+    sleep 1
+    kill_process_tree KILL "$install_pid"
+  ) &
+  watchdog_pid=$!
+  wait "$install_pid"
   install_status=$?
+  kill -TERM "$watchdog_pid" 2>/dev/null
+  wait "$watchdog_pid" 2>/dev/null
+  if [ -e "$timeout_marker" ]; then
+    install_status=124
+  fi
+  rm -f "$timeout_marker"
 }
 
 expect_status() {
