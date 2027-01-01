@@ -774,15 +774,26 @@ check_skill_target_overlap() {
 }
 
 check_skill_targets() {
-  local _i=0 _target_skills_dir _skill _target _target_key _receipt_key _backup_dir _backup_key
+  local _i=0 _target_skills_dir _skill _target _target_key _receipt_key _backup_dir _backup_key _root_key
   _receipt_key="$(path_case_key "$(abs_path_literal "$receipt_dir")")"
   _backup_dir="$receipt_dir/backup"
   _backup_key="$(path_case_key "$(abs_path_literal "$_backup_dir")")"
+  _root_key="$(path_case_key "$root")"
   while [ "$_i" -lt "$skills_count" ]; do
     _target_skills_dir="${skills_dirs[$_i]}"
     for _skill in lagom-mode crapper dryer mutator; do
       _target="$_target_skills_dir/$_skill"
       _target_key="$(path_case_key "$_target")"
+      if [ "$_root_key" = "$_target_key" ]; then
+        err "The checkout $root is the skill folder $_target. Move the checkout out of $_target or use a different --skills-dir. --force does not replace the checkout."
+        return 1
+      fi
+      case "$_root_key" in
+        "$_target_key"/*)
+          err "The checkout $root is inside the skill folder $_target. Move the checkout out of $_target or use a different --skills-dir. --force does not replace the checkout."
+          return 1
+          ;;
+      esac
       check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$receipt_dir" "$_receipt_key" "receipt" || return 1
       check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$_backup_dir" "$_backup_key" "backup" || return 1
     done

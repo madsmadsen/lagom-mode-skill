@@ -2365,6 +2365,98 @@ case_cdpath_relative_script_path() {
   return 0
 }
 
+case_checkout_is_skill_target_stops() {
+  setup_case checkout-is-skill-target-stops || return 1
+  checkout_at_target="$case_skills/lagom-mode"
+  make_checkout "$checkout_at_target" "1.0.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  snapshot_install > "$case_dir/before"
+  run_install "$checkout_at_target" --bin-dir "$case_bin" --skills-dir "$case_skills" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "is the skill folder" || return 1
+  expect_contains "$stderr_file" "Move the checkout out of" || return 1
+  expect_contains "$stderr_file" "$checkout_at_target" || return 1
+  expect_contains "$stderr_file" "--skills-dir" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with a checkout at a skill target changed the checkout or the install"
+    return 1
+  fi
+  if [ -d "$case_data/lagom-mode/backup" ] || [ -e "$case_bin/crapper" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "--force with a checkout at a skill target made a backup or installed files"
+    return 1
+  fi
+  if [ ! -f "$checkout_at_target/install.sh" ]; then
+    fail "--force with a checkout at a skill target deleted the checkout"
+    return 1
+  fi
+  run_install "$checkout_at_target" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "is the skill folder" || return 1
+  expect_contains "$stderr_file" "Move the checkout out of" || return 1
+  expect_contains "$stderr_file" "$checkout_at_target" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a checkout at a skill target changed the checkout or the install without --force"
+    return 1
+  fi
+  if [ -e "$case_bin/crapper" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "a checkout at a skill target installed files without --force"
+    return 1
+  fi
+  skills_link="$case_dir/skills-link"
+  ln -s "$case_skills" "$skills_link" || return 1
+  run_install "$checkout_at_target" --bin-dir "$case_bin" --skills-dir "$skills_link" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "is the skill folder" || return 1
+  expect_contains "$stderr_file" "Move the checkout out of" || return 1
+  expect_contains "$stderr_file" "$checkout_at_target" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with a linked skills folder changed the checkout or the install"
+    return 1
+  fi
+  return 0
+}
+
+case_checkout_inside_skill_target_stops() {
+  setup_case checkout-inside-skill-target-stops || return 1
+  checkout_in_target="$case_skills/lagom-mode/checkout"
+  mkdir -p "$case_skills/lagom-mode" || return 1
+  make_checkout "$checkout_in_target" "1.0.0" || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  snapshot_install > "$case_dir/before"
+  run_install "$checkout_in_target" --bin-dir "$case_bin" --skills-dir "$case_skills" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "is inside the skill folder" || return 1
+  expect_contains "$stderr_file" "Move the checkout out of" || return 1
+  expect_contains "$stderr_file" "$checkout_in_target" || return 1
+  expect_contains "$stderr_file" "$case_skills/lagom-mode" || return 1
+  expect_contains "$stderr_file" "--skills-dir" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with a checkout inside a skill target changed the checkout or the install"
+    return 1
+  fi
+  if [ -d "$case_data/lagom-mode/backup" ] || [ -e "$case_bin/crapper" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "--force with a checkout inside a skill target made a backup or installed files"
+    return 1
+  fi
+  if [ ! -f "$checkout_in_target/install.sh" ]; then
+    fail "--force with a checkout inside a skill target deleted the checkout"
+    return 1
+  fi
+  run_install "$checkout_in_target" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "is inside the skill folder" || return 1
+  expect_contains "$stderr_file" "Move the checkout out of" || return 1
+  if [ -e "$case_bin/crapper" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
+    fail "a checkout inside a skill target installed files without --force"
+    return 1
+  fi
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -2443,6 +2535,8 @@ run_case missing-checksum-program-stops case_missing_checksum_program_stops
 run_case path-entry-symlink-parent-ignored case_path_entry_symlink_parent_ignored
 run_case symlink-parent-folder-option-resolves case_symlink_parent_folder_option_resolves
 run_case cdpath-relative-script-path case_cdpath_relative_script_path
+run_case checkout-is-skill-target-stops case_checkout_is_skill_target_stops
+run_case checkout-inside-skill-target-stops case_checkout_inside_skill_target_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1
