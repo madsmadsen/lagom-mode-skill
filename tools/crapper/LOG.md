@@ -914,3 +914,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Restored `parity/fixtures/rust/target/coverage/rust/lcov.info` with the bytes of commit `f1406c6`. Reason: commit `0bb89ca` deleted it, and three replay tests in `tests/recorded.rs` (AC-8, AC-11, AC-16) read it through the run `rust-existing`. Mads Madsen asked for this fix.
 - The file is test data, not build output. Git ignores `target/`, so a new copy needs `git add -f`. Do not delete this folder in a cleanup.
 - Proof: before the change, the three tests failed on `rust-existing`. After it, all 12 tests of `tests/recorded.rs` pass. In the full suite, only `ac_24_fixes_entries_approved` fails, because 12 entries of `fixes.toml` wait for approval.
+
+## 2027-01-01: approval of 12 entries
+
+- Added `approved_by = "Mads Madsen"` to the 12 pending entries of `parity/fixes.toml`: `blood-language`, `blood-coverage`, `threshold-no-row-exit-6`, `empty-table-notes`, `source-changed-note`, `lcov-conflict-exit-5`, `incomplete-report-exit-5`, `incomplete-report-note`, `sparse-branch-records`, `coverage-basis-option`, `basis-column`, and `explain-option`. Reason: Mads Madsen approved all 12 on this date. No other field changed.
+- Removed the sentences of `README.md` that say that an entry waits for approval. Reason: every entry is now approved.
+- Proof: `python3.12 parity/run.py --check-meta` exits 0, and `cargo test` passes in full, with `ac_24_fixes_entries_approved`.

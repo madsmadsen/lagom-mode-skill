@@ -199,12 +199,14 @@ id = "blood-language"
 description = "Difference from the original, not from an upstream issue (CR-51). Mads Madsen asked for Blood support. The original reads no Blood."
 behavior = "The port reads `.blood` files as language `blood` with the vendored `tree-sitter-blood` grammar. An entry is each `fn_item` with a body, at any depth, except inside a `test_item`. A trait method without a body is not an entry. A closure is not an entry. A function name joins its name fields with dots, for example `Line.total`. A method of a `layer_item`, an `impl_item`, or a `trait_item` lists its owner first, for example `Greeter.Plain.greet`, `P.show`, and `T.d`. The namespace is the latest `namespace a.b` item before the function in file order, or the file path relative to the project root without a leading `src/` or `./` and without `.blood`. The decisions are `if_expr`, `for_expr`, `while_expr`, `loop_expr`, each `match_arm`, each `catch_arm`, `question_expr`, each `comprehension`, a `let_statement` with `otherwise`, and each `binary_expr` with `&&`, `||`, or `??`. A filtered `comprehension` counts one more point. A closure adds its decisions to the enclosing function. The decisions of a nested `fn_item` count for no enclosing function. A `.blood` file is a test file when its name is `tests.blood`, or ends in `_tests.blood` or `_spec.blood`. A `.blood` file below a folder named `.blood` or `.blood-cov` is left out. No other language reads these rules. The help text names Blood in the rules block, the coverage table, and the uml-viewer table."
 fixture = "blood"
+approved_by = "Mads Madsen"
 
 [[fix]]
 id = "blood-coverage"
 description = "Difference from the original, not from an upstream issue (CR-51). The original reads no Blood and runs no Blood coverage."
 behavior = "The port runs the third party `blood-cov` tool from PATH as `blood-cov --lcov <report> test` once for each nearest folder of a selected `.blood` file that holds a `package.blood` file, up to the project root. A project with no such folder warns `No package.blood; skipping Blood coverage.` and runs nothing. The report path is `target/coverage/blood/lcov.info` for the project root and `target/coverage/blood/<slug>/lcov.info` for a nested module. The port deletes a stale report first. A non-zero exit prints `Blood coverage exited <code> in <module>. Blood coverage will score 0%.` The port reads the LCOV report with the rules of CR-12. Under `--coverage-basis auto`, a Blood function with branch records gets the share of taken branches. `blood-cov` writes one branch record per region, so one missed side of a `??` or `&&` in a function with no other region gives 0% coverage. The user installs `blood-cov` from https://github.com/madsmadsen/blood-cov on PATH. The port installs no Blood tool. The help text names Blood in the coverage table."
 fixture = "blood-coverage"
+approved_by = "Mads Madsen"
 
 # CR-46: --threshold with a table that has no row exits 6. The original exits 0 and prints no reason.
 [[fix]]
@@ -212,6 +214,7 @@ id = "threshold-no-row-exit-6"
 description = "A file with no function and --threshold: the table has no row, so the run exits 6 with the threshold line on stderr. The original exits 0."
 behavior = "CR-46 item 3: --threshold and an empty table end the run with exit 6 and print CRAP threshold cannot be checked: the table has no row."
 fixture = "threshold-no-row-exit-6"
+approved_by = "Mads Madsen"
 
 # CR-46: the reason line and the line notes for an empty table. The original rejects --lines with exit 1.
 [[fix]]
@@ -219,6 +222,7 @@ id = "empty-table-notes"
 description = "A run with --no-coverage and --lines for a line past the end of the file: the table has no row. The original rejects --lines."
 behavior = "CR-46 items 1 and 2: the stderr names the reason No row: no function holds a line of --lines and the line past the end of the file."
 fixture = "empty-table-notes"
+approved_by = "Mads Madsen"
 
 # CR-46: a selected source file that changes while the coverage command runs is named on stderr.
 [[fix]]
@@ -226,6 +230,7 @@ id = "source-changed-note"
 description = "A coverage command that changes a selected source file. The original prints no note about the change."
 behavior = "CR-46 item 4: stderr names the file with Source file changed while coverage ran: app.py."
 fixture = "source-changed-note"
+approved_by = "Mads Madsen"
 
 # CR-44: two reports with different records for one scored source file exit 5. The original scores the later report and exits 0.
 [[fix]]
@@ -233,6 +238,7 @@ id = "lcov-conflict-exit-5"
 description = "Two LCOV reports in coverage/ with different records for one scored source file: the run exits 5 with the conflict message on stderr and no table. The original scores the later report and exits 0."
 behavior = "CR-44: a selected source file that resolves to a conflicting LCOV key ends the run with exit 5, the message Coverage reports conflict for <key>: <path>, <path> on stderr, no table, and no snapshot."
 fixture = "lcov-conflict-exit-5"
+approved_by = "Mads Madsen"
 
 # CR-45: a command that writes a report that stops in a record makes the run exit 5. The original exits 0.
 [[fix]]
@@ -240,6 +246,7 @@ id = "incomplete-report-exit-5"
 description = "A coverage command that writes an LCOV report whose last non-empty line is not end_of_record: the run prints the incomplete-report note and exits 5 with no table. The original exits 0."
 behavior = "CR-45 items 1 and 2: when every coverage command exited with 0, an incomplete LCOV report prints Coverage report is incomplete: <path> on stderr and gives exit 5, no table, and no snapshot."
 fixture = "incomplete-report-exit-5"
+approved_by = "Mads Madsen"
 
 # CR-45: --use-existing-coverage with a report that stops in a record prints the note and exits as before. The original prints no note.
 [[fix]]
@@ -247,6 +254,7 @@ id = "incomplete-report-note"
 description = "A run with --use-existing-coverage on an LCOV report whose last non-empty line is not end_of_record: the port names the report on stderr. The original prints no note."
 behavior = "CR-45 items 1 and 3: an incomplete LCOV report prints Coverage report is incomplete: <path> on stderr in a run that reads reports that crapper did not make, and the exit code stays as before."
 fixture = "incomplete-report-note"
+approved_by = "Mads Madsen"
 
 # CR-49: sparse branch data uses line coverage under auto. The original prints the branch score.
 [[fix]]
@@ -254,6 +262,7 @@ id = "sparse-branch-records"
 description = "An LCOV report with one BRDA record for a function with complexity 3 and all lines hit: the port uses line coverage under auto and scores 3.0 with the Basis value line. The original uses branch coverage and scores 12.0."
 behavior = "CR-49: under --coverage-basis auto, fewer branch records than the decision points of the row give line coverage and the Basis value line."
 fixture = "sparse-branch-records"
+approved_by = "Mads Madsen"
 
 # CR-48: --coverage-basis selects the LCOV coverage rule. The original rejects the unknown option.
 [[fix]]
@@ -261,6 +270,7 @@ id = "coverage-basis-option"
 description = "The port accepts --coverage-basis line|branch|auto and scores the row with that rule. The original rejects the unknown option and exits with 1."
 behavior = "CR-48: --coverage-basis line uses line coverage for an LCOV row that holds branch records, and the help text lists the option."
 fixture = "coverage-basis-option"
+approved_by = "Mads Madsen"
 
 # CR-50: the table has a last Basis column. The original table has no Basis column.
 [[fix]]
@@ -268,6 +278,7 @@ id = "basis-column"
 description = "The port adds a last Basis column to the table header, separator, and rows. The original table has no Basis column."
 behavior = "CR-50: the table has a last 11-character column Basis with the value line, branch, statement, instruction, form, or none."
 fixture = "basis-column"
+approved_by = "Mads Madsen"
 
 # CR-47: --explain prints how a function's coverage was found. The original rejects the unknown option.
 [[fix]]
@@ -275,3 +286,4 @@ id = "explain-option"
 description = "The port accepts --explain <function> and prints a block for each matching row on stderr after the table. The original rejects the unknown option and exits with 1."
 behavior = "CR-47: --explain names a function by its table name, may repeat, takes any non-empty value including one that starts with -, and prints the reports, matched keys, chosen key or class, basis, counts, branch records, decision points, and left-out nested lines on stderr without changing stdout, the snapshot, or the exit code."
 fixture = "explain-option"
+approved_by = "Mads Madsen"
