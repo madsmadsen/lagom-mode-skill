@@ -1078,6 +1078,65 @@ case_home_unset_with_folders() {
   return 0
 }
 
+case_blood_receipt_command_keeps_folders() {
+  setup_case blood-receipt-command-keeps-folders || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  printf 'local change\n' >> "$case_skills/lagom-mode/SKILL.md" || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  printf 'impl blood\n' >> "$receipt" || return 1
+  bin2="$case_dir/install-bin2"
+  skills2="$case_dir/skills2"
+  run_path="$case_fakebin:$bin2:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$bin2" --skills-dir "$skills2" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "--impl rust" || return 1
+  expect_contains "$stderr_file" "--force" || return 1
+  expect_contains "$stderr_file" "--bin-dir" || return 1
+  expect_contains "$stderr_file" "$bin2" || return 1
+  expect_contains "$stderr_file" "--skills-dir" || return 1
+  expect_contains "$stderr_file" "$skills2" || return 1
+  cmd_line="$(sed -n 's/^.* Run \(\.\/install\.sh .*\) to install the Rust tools\.$/\1/p' "$stderr_file" | head -n 1)"
+  case "$cmd_line" in
+    './install.sh --impl rust'*) ;;
+    *) fail "blood receipt message has no usable command: $cmd_line"; return 1 ;;
+  esac
+  cmd_args="${cmd_line#./install.sh }"
+  eval "set -- $cmd_args"
+  run_install "$case_checkout" "$@"
+  expect_status 0 || return 1
+  check_tool_versions "$bin2" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  check_skills "$skills2" "$case_checkout" || return 1
+  expect_line "$receipt" "bin-dir $bin2" || return 1
+  expect_line "$receipt" "skills-dir $case_skills" || return 1
+  expect_line "$receipt" "skills-dir $skills2" || return 1
+  expect_line "$receipt" "impl rust" || return 1
+  if ! grep -RFq -- "local change" "$case_data/lagom-mode/backup"; then
+    fail "backup has no copy of the changed skill file"
+    return 1
+  fi
+  return 0
+}
+
+case_leftover_receipt_temp_removed() {
+  setup_case leftover-receipt-temp-removed || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  leftover="$case_data/lagom-mode/.receipt.stale123"
+  printf 'partial' > "$leftover" || return 1
+  run_install "$case_checkout"
+  expect_status 0 || return 1
+  if [ -e "$leftover" ]; then
+    fail "the rerun kept the leftover receipt temporary file"
+    return 1
+  fi
+  expect_file "$case_data/lagom-mode/receipt" || return 1
+  return 0
+}
+
 run_case() {
   local case_name="$1"
   local func="$2"
@@ -1123,6 +1182,8 @@ run_case force-command-keeps-folders case_force_command_keeps_folders
 run_case broken-c-compiler case_broken_c_compiler
 run_case unwritable-bin-stops-before-changes case_unwritable_bin_stops_before_changes
 run_case home-unset-with-folders case_home_unset_with_folders
+run_case blood-receipt-command-keeps-folders case_blood_receipt_command_keeps_folders
+run_case leftover-receipt-temp-removed case_leftover_receipt_temp_removed
 
 if [ "$failures" -ne 0 ]; then
   exit 1

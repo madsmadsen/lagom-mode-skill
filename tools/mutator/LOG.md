@@ -1671,3 +1671,9 @@ the root `bin` and `obj` become real empty folders too. That is MU-44.
 - Reason: findings F30, F31, and F32 of plan `versions-and-install` work item W2 (round 3) changed `install.sh` and `ci/install-test.sh`.
 - Change: `install.sh` checks the nearest existing folder for write access without creating anything, cleans leftover temporary files in the tool and receipt folders on the next install, and names the receipt and `--impl rust` when the receipt records `impl blood`. `ci/install-test.sh` adds `failed-build-leaves-no-folders` and `blood-receipt-names-impl-rust`, and extends `run-again-after-killed-run`. No mutator source changed.
 - Proof: `bash ci/install-test.sh` prints 34 PASS lines and exits 0 with Bash 3.2 and Bash 5.
+
+## 2027-01-01: install fixes from the W2 review, round 4 (RL-6 to RL-12, R4)
+
+- Reason: findings F33, F34, and F35 of plan `versions-and-install` work item W2 (round 4) changed `install.sh`, its test, and the release PRD.
+- Change: `install.sh` builds the `--impl rust` message command from the folder options and `--force` of the current run. `ci/install-test.sh` adds `blood-receipt-command-keeps-folders` and `leftover-receipt-temp-removed`. `docs/prd/release.md` documents the recorded `impl` value, the Blood stop message, and all 36 cases of the install test. No mutator source changed.
+- Proof: `bash ci/install-test.sh` prints 36 PASS lines and exits 0 with Bash 3.2 and Bash 5.

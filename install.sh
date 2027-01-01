@@ -624,18 +624,25 @@ if [ "$impl_given" -eq 1 ] && [ "$impl" = "blood" ]; then
   err "This release has no Blood version of the tools."
   exit 1
 fi
+folders_args=""
+if [ "$bin_dir_given" -eq 1 ]; then
+  folders_args="$folders_args --bin-dir $(shell_quote "$bin_dir_arg")"
+fi
+i=0
+while [ "$i" -lt "$skills_args_count" ]; do
+  folders_args="$folders_args --skills-dir $(shell_quote "${skills_args[$i]}")"
+  i=$((i + 1))
+done
 force_command="./install.sh --force"
 if [ "$impl_given" -eq 1 ]; then
   force_command="$force_command --impl $impl"
 fi
-if [ "$bin_dir_given" -eq 1 ]; then
-  force_command="$force_command --bin-dir $(shell_quote "$bin_dir_arg")"
+force_command="$force_command$folders_args"
+rust_command="./install.sh --impl rust"
+if [ "$force" -eq 1 ]; then
+  rust_command="$rust_command --force"
 fi
-i=0
-while [ "$i" -lt "$skills_args_count" ]; do
-  force_command="$force_command --skills-dir $(shell_quote "${skills_args[$i]}")"
-  i=$((i + 1))
-done
+rust_command="$rust_command$folders_args"
 
 home_dir="${HOME:-}"
 if [ -z "$home_dir" ]; then
@@ -696,7 +703,7 @@ if [ "$impl_given" -eq 0 ] && [ -n "$old_impl" ]; then
   impl="$old_impl"
 fi
 if [ "$impl" = "blood" ]; then
-  err "The receipt $receipt_path records impl blood. This release has no Blood version of the tools. Run ./install.sh --impl rust to install the Rust tools."
+  err "The receipt $receipt_path records impl blood. This release has no Blood version of the tools. Run $rust_command to install the Rust tools."
   exit 1
 fi
 
