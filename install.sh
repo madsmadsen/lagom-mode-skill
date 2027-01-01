@@ -748,37 +748,66 @@ check_tool_targets() {
 }
 
 check_skill_target_overlap() {
-  local _target_skills_dir="$1" _target="$2" _target_key="$3" _root="$4" _root_key="$5" _label="$6" _fix
-  if [ "$_label" = "backup" ]; then
-    _fix="Move or remove the backup folder $_root, use a different --skills-dir, or set another XDG_DATA_HOME."
-  else
-    _fix="Use a different --skills-dir or set another XDG_DATA_HOME."
-  fi
+  local _target_skills_dir="$1" _target="$2" _target_key="$3" _root_key="$4" _root_phrase="$5" _fix="$6"
   if [ "$_target_key" = "$_root_key" ]; then
-    err "The skills folder $_target_skills_dir makes $_target the same folder as the $_label folder $_root. $_fix"
+    err "The skills folder $_target_skills_dir makes $_target the same folder as $_root_phrase. $_fix"
     return 1
   fi
   case "$_target_key" in
     "$_root_key"/*)
-      err "The skills folder $_target_skills_dir puts $_target inside the $_label folder $_root. $_fix"
+      err "The skills folder $_target_skills_dir puts $_target inside $_root_phrase. $_fix"
       return 1
       ;;
   esac
   case "$_root_key" in
     "$_target_key"/*)
-      err "The skills folder $_target_skills_dir puts the $_label folder $_root inside the skill folder $_target. $_fix"
+      err "The skills folder $_target_skills_dir puts $_root_phrase inside the skill folder $_target. $_fix"
       return 1
       ;;
   esac
   return 0
 }
 
+check_folder_in_source() {
+  local _folder="$1" _folder_key="$2" _label="$3" _fix="$4" _source="$5" _source_key="$6" _root="$7" _phrase
+  _phrase="the source folder $_source of the checkout $_root"
+  if [ "$_folder_key" = "$_source_key" ]; then
+    err "The $_label folder $_folder is the same folder as $_phrase. $_fix"
+    return 1
+  fi
+  case "$_folder_key" in
+    "$_source_key"/*)
+      err "The $_label folder $_folder is inside $_phrase. $_fix"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+check_receipt_path() {
+  local _path="$1"
+  if [ -d "$_path" ]; then
+    err "The receipt path $_path is a folder. Move or remove it and run the installer again."
+    return 1
+  fi
+  return 0
+}
+
 check_skill_targets() {
   local _i=0 _target_skills_dir _skill _target _target_key _receipt_key _backup_dir _backup_key _root_key
+  local _skills_src _tools_src _skills_src_key _tools_src_key
   _receipt_key="$(path_case_key "$(abs_path_literal "$receipt_dir")")"
   _backup_dir="$receipt_dir/backup"
   _backup_key="$(path_case_key "$(abs_path_literal "$_backup_dir")")"
-  _root_key="$(path_case_key "$root")"
+  _root_key="$(path_case_key "$(abs_path_literal "$root")")"
+  _skills_src="$root/skills"
+  _tools_src="$root/tools"
+  _skills_src_key="$(path_case_key "$(abs_path_literal "$_skills_src")")"
+  _tools_src_key="$(path_case_key "$(abs_path_literal "$_tools_src")")"
+  check_folder_in_source "$receipt_dir" "$_receipt_key" "receipt" "Set another XDG_DATA_HOME." "$_skills_src" "$_skills_src_key" "$root" || return 1
+  check_folder_in_source "$receipt_dir" "$_receipt_key" "receipt" "Set another XDG_DATA_HOME." "$_tools_src" "$_tools_src_key" "$root" || return 1
+  check_folder_in_source "$_backup_dir" "$_backup_key" "backup" "Move or remove the backup folder $_backup_dir, or set another XDG_DATA_HOME." "$_skills_src" "$_skills_src_key" "$root" || return 1
+  check_folder_in_source "$_backup_dir" "$_backup_key" "backup" "Move or remove the backup folder $_backup_dir, or set another XDG_DATA_HOME." "$_tools_src" "$_tools_src_key" "$root" || return 1
   while [ "$_i" -lt "$skills_count" ]; do
     _target_skills_dir="${skills_dirs[$_i]}"
     for _skill in lagom-mode crapper dryer mutator; do
@@ -794,8 +823,10 @@ check_skill_targets() {
           return 1
           ;;
       esac
-      check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$receipt_dir" "$_receipt_key" "receipt" || return 1
-      check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$_backup_dir" "$_backup_key" "backup" || return 1
+      check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$_skills_src_key" "the source folder $_skills_src of the checkout $root" "Use a different --skills-dir." || return 1
+      check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$_tools_src_key" "the source folder $_tools_src of the checkout $root" "Use a different --skills-dir." || return 1
+      check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$_receipt_key" "the receipt folder $receipt_dir" "Use a different --skills-dir or set another XDG_DATA_HOME." || return 1
+      check_skill_target_overlap "$_target_skills_dir" "$_target" "$_target_key" "$_backup_key" "the backup folder $_backup_dir" "Move or remove the backup folder $_backup_dir, use a different --skills-dir, or set another XDG_DATA_HOME." || return 1
     done
     _i=$((_i + 1))
   done
@@ -936,6 +967,7 @@ fi
 receipt_base="$(abs_path "$xdg_data")"
 receipt_dir="$receipt_base/lagom-mode"
 receipt_path="$receipt_dir/receipt"
+check_receipt_path "$receipt_path" || exit 1
 receipt_exists=0
 old_bin_dir=""
 old_impl=""

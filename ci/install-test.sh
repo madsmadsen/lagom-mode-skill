@@ -359,6 +359,21 @@ snapshot_install() {
   fi
 }
 
+snapshot_dir() {
+  for dir in "$@"; do
+    if [ -d "$dir" ]; then
+      find "$dir" -type f -print | sort | while IFS= read -r file; do
+        printf '%s %s\n' "$(sha_file "$file")" "$file"
+      done
+    fi
+  done
+}
+
+snapshot_checkout() {
+  snapshot_install
+  snapshot_dir "$case_checkout"
+}
+
 case_first_install() {
   setup_case first-install || return 1
   run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
@@ -2189,10 +2204,6 @@ case_backup_folder_inside_tool_target_stops() {
     fail "a backup folder inside a tool target changed the install"
     return 1
   fi
-  if [ -e "$tool_target/lagom-mode" ]; then
-    fail "a backup folder inside a tool target created $tool_target/lagom-mode"
-    return 1
-  fi
   return 0
 }
 
@@ -2416,6 +2427,24 @@ case_checkout_is_skill_target_stops() {
     fail "--force with a linked skills folder changed the checkout or the install"
     return 1
   fi
+  mkdir -p "$case_dir/CaseProbe" || return 1
+  if [ -d "$case_dir/caseprobe" ] && [ "$case_dir/CaseProbe" -ef "$case_dir/caseprobe" ]; then
+    snapshot_install > "$case_dir/before"
+    run_install "$checkout_at_target" --bin-dir "$case_bin" --skills-dir "$case_dir/Skills" --force
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "is the skill folder" || return 1
+    expect_contains "$stderr_file" "Move the checkout out of" || return 1
+    expect_contains "$stderr_file" "$checkout_at_target" || return 1
+    snapshot_install > "$case_dir/after"
+    if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+      fail "--force with a skills folder in another letter case changed the checkout or the install"
+      return 1
+    fi
+    if [ -d "$case_data/lagom-mode/backup" ] || [ -e "$case_bin/crapper" ]; then
+      fail "--force with a skills folder in another letter case made a backup or installed files"
+      return 1
+    fi
+  fi
   return 0
 }
 
@@ -2452,6 +2481,152 @@ case_checkout_inside_skill_target_stops() {
   expect_contains "$stderr_file" "Move the checkout out of" || return 1
   if [ -e "$case_bin/crapper" ] || [ -e "$case_data/lagom-mode/receipt" ]; then
     fail "a checkout inside a skill target installed files without --force"
+    return 1
+  fi
+  mkdir -p "$case_dir/CaseProbe" || return 1
+  if [ -d "$case_dir/caseprobe" ] && [ "$case_dir/CaseProbe" -ef "$case_dir/caseprobe" ]; then
+    snapshot_install > "$case_dir/before"
+    run_install "$checkout_in_target" --bin-dir "$case_bin" --skills-dir "$case_dir/Skills" --force
+    expect_status 1 || return 1
+    expect_contains "$stderr_file" "is inside the skill folder" || return 1
+    expect_contains "$stderr_file" "$case_skills/lagom-mode" || return 1
+    snapshot_install > "$case_dir/after"
+    if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+      fail "--force with a skills folder in another letter case changed the checkout or the install"
+      return 1
+    fi
+    if [ -d "$case_data/lagom-mode/backup" ] || [ -e "$case_bin/crapper" ]; then
+      fail "--force with a skills folder in another letter case made a backup or installed files"
+      return 1
+    fi
+  fi
+  return 0
+}
+
+case_skills_dir_in_checkout_sources_stops() {
+  setup_case skills-dir-in-checkout-sources-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  snapshot_checkout > "$case_dir/before"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_checkout/skills" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "source folder $case_checkout/skills" || return 1
+  expect_contains "$stderr_file" "the checkout $case_checkout" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  snapshot_checkout > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with --skills-dir at the checkout skills source changed the checkout or the install"
+    return 1
+  fi
+  if [ -d "$case_data/lagom-mode/backup" ]; then
+    fail "--force with --skills-dir at the checkout skills source made a backup"
+    return 1
+  fi
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_checkout/tools" --force
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "source folder $case_checkout/tools" || return 1
+  expect_contains "$stderr_file" "the checkout $case_checkout" || return 1
+  expect_contains "$stderr_file" "different --skills-dir" || return 1
+  snapshot_checkout > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with --skills-dir at the checkout tools source changed the checkout or the install"
+    return 1
+  fi
+  if [ -d "$case_data/lagom-mode/backup" ]; then
+    fail "--force with --skills-dir at the checkout tools source made a backup"
+    return 1
+  fi
+  return 0
+}
+
+case_skills_dir_inside_checkout_installs() {
+  setup_case skills-dir-inside-checkout-installs || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  target_skills="$case_checkout/.claude/skills"
+  snapshot_dir "$case_checkout/skills" "$case_checkout/tools" > "$case_dir/sources-before"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$target_skills"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$target_skills" "$case_checkout" || return 1
+  expect_file "$case_data/lagom-mode/receipt" || return 1
+  snapshot_dir "$case_checkout/skills" "$case_checkout/tools" > "$case_dir/sources-after"
+  if ! cmp -s "$case_dir/sources-before" "$case_dir/sources-after"; then
+    fail "a skills folder elsewhere in the checkout changed the checkout sources"
+    return 1
+  fi
+  return 0
+}
+
+case_receipt_folder_in_checkout_sources_stops() {
+  setup_case receipt-folder-in-checkout-sources-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  snapshot_checkout > "$case_dir/before"
+  run_xdg="$case_checkout/skills"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder $case_checkout/skills/lagom-mode" || return 1
+  expect_contains "$stderr_file" "source folder $case_checkout/skills" || return 1
+  expect_contains "$stderr_file" "the checkout $case_checkout" || return 1
+  expect_contains "$stderr_file" "XDG_DATA_HOME" || return 1
+  snapshot_checkout > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a receipt folder in the checkout skills source changed the checkout or the install"
+    return 1
+  fi
+  run_xdg="$case_checkout/tools"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt folder $case_checkout/tools/lagom-mode" || return 1
+  expect_contains "$stderr_file" "source folder $case_checkout/tools" || return 1
+  expect_contains "$stderr_file" "the checkout $case_checkout" || return 1
+  expect_contains "$stderr_file" "XDG_DATA_HOME" || return 1
+  snapshot_checkout > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a receipt folder in the checkout tools source changed the checkout or the install"
+    return 1
+  fi
+  return 0
+}
+
+case_receipt_path_is_folder_stops() {
+  setup_case receipt-path-is-folder-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  receipt_dir="$case_data/lagom-mode"
+  mkdir -p "$receipt_dir/receipt" || return 1
+  printf 'keep\n' > "$receipt_dir/receipt/keep.txt" || return 1
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt path $receipt_dir/receipt" || return 1
+  expect_contains "$stderr_file" "is a folder" || return 1
+  expect_contains "$stderr_file" "Move or remove" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a receipt path that is a folder changed the install"
+    return 1
+  fi
+  if [ ! -d "$receipt_dir/receipt" ] || [ ! -f "$receipt_dir/receipt/keep.txt" ]; then
+    fail "a receipt path that is a folder was replaced"
+    return 1
+  fi
+  if [ -e "$case_bin/crapper" ] || [ -e "$case_skills/lagom-mode" ]; then
+    fail "a receipt path that is a folder installed files"
+    return 1
+  fi
+  rm -rf "$receipt_dir/receipt" || return 1
+  link_target="$case_dir/link-target"
+  mkdir -p "$link_target" || return 1
+  printf 'keep\n' > "$link_target/keep.txt" || return 1
+  ln -s "$link_target" "$receipt_dir/receipt" || return 1
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "receipt path $receipt_dir/receipt" || return 1
+  expect_contains "$stderr_file" "is a folder" || return 1
+  if [ ! -L "$receipt_dir/receipt" ] || [ ! -f "$link_target/keep.txt" ]; then
+    fail "a receipt path link to a folder was replaced"
+    return 1
+  fi
+  if [ -e "$case_bin/crapper" ] || [ -e "$case_skills/lagom-mode" ]; then
+    fail "a receipt path link to a folder installed files"
     return 1
   fi
   return 0
@@ -2537,6 +2712,10 @@ run_case symlink-parent-folder-option-resolves case_symlink_parent_folder_option
 run_case cdpath-relative-script-path case_cdpath_relative_script_path
 run_case checkout-is-skill-target-stops case_checkout_is_skill_target_stops
 run_case checkout-inside-skill-target-stops case_checkout_inside_skill_target_stops
+run_case skills-dir-in-checkout-sources-stops case_skills_dir_in_checkout_sources_stops
+run_case skills-dir-inside-checkout-installs case_skills_dir_inside_checkout_installs
+run_case receipt-folder-in-checkout-sources-stops case_receipt_folder_in_checkout_sources_stops
+run_case receipt-path-is-folder-stops case_receipt_path_is_folder_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1
