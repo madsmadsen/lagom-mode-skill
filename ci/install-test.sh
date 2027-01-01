@@ -2071,6 +2071,7 @@ case_backup_folder_symlink_stops() {
   expect_status 1 || return 1
   expect_contains "$stderr_file" "backup folder" || return 1
   expect_contains "$stderr_file" "different --skills-dir" || return 1
+  expect_contains "$stderr_file" "Move or remove the backup folder $receipt_dir/backup" || return 1
   snapshot_install > "$case_dir/after"
   if ! cmp -s "$case_dir/before" "$case_dir/after"; then
     fail "--force with a backup folder link inside a skill folder changed the install"
@@ -2092,6 +2093,7 @@ case_backup_folder_symlink_stops() {
   expect_status 1 || return 1
   expect_contains "$stderr_file" "backup folder" || return 1
   expect_contains "$stderr_file" "different --skills-dir" || return 1
+  expect_contains "$stderr_file" "Move or remove the backup folder $receipt_dir/backup" || return 1
   snapshot_install > "$case_dir/after"
   if ! cmp -s "$case_dir/before" "$case_dir/after"; then
     fail "--force with a backup folder link to a skill folder changed the install"
@@ -2103,6 +2105,54 @@ case_backup_folder_symlink_stops() {
   fi
   if ! grep -Fq "local change" "$case_skills/lagom-mode/SKILL.md"; then
     fail "--force lost the local change in the skill folder through the linked backup folder"
+    return 1
+  fi
+  return 0
+}
+
+case_bin_dir_backup_folder_overlap_stops() {
+  setup_case bin-dir-backup-folder-overlap-stops || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  printf 'local change\n' >> "$case_skills/crapper/SKILL.md" || return 1
+  backup_bin="$case_data/lagom-mode/backup"
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout" --bin-dir "$backup_bin" --skills-dir "$case_skills" --force --impl rust
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "backup folder" || return 1
+  expect_contains "$stderr_file" "different --bin-dir" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with the bin folder at the backup folder changed the install"
+    return 1
+  fi
+  if [ -e "$backup_bin" ]; then
+    fail "--force with the bin folder at the backup folder created $backup_bin"
+    return 1
+  fi
+  if ! grep -Fq "local change" "$case_skills/crapper/SKILL.md"; then
+    fail "--force with the bin folder at the backup folder lost the local change"
+    return 1
+  fi
+  mkdir -p "$backup_bin" || return 1
+  ln -s "$backup_bin" "$case_dir/bin-link" || return 1
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout" --bin-dir "$case_dir/bin-link" --skills-dir "$case_skills" --force --impl rust
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "backup folder" || return 1
+  expect_contains "$stderr_file" "different --bin-dir" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "--force with a bin folder link to the backup folder changed the install"
+    return 1
+  fi
+  if [ -e "$backup_bin/crapper" ] || [ -e "$backup_bin/dryer" ] || [ -e "$backup_bin/mutator" ]; then
+    fail "--force with a bin folder link to the backup folder put a tool there"
+    return 1
+  fi
+  if ! grep -Fq "local change" "$case_skills/crapper/SKILL.md"; then
+    fail "--force with a bin folder link to the backup folder lost the local change"
     return 1
   fi
   return 0
@@ -2179,6 +2229,7 @@ run_case skills-dir-receipt-folder-overlap-stops case_skills_dir_receipt_folder_
 run_case receipt-in-skills-folder-force-stops case_receipt_in_skills_folder_force_stops
 run_case receipt-folder-symlink-stops case_receipt_folder_symlink_stops
 run_case backup-folder-symlink-stops case_backup_folder_symlink_stops
+run_case bin-dir-backup-folder-overlap-stops case_bin_dir_backup_folder_overlap_stops
 
 if [ "$failures" -ne 0 ]; then
   exit 1

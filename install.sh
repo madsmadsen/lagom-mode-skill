@@ -703,7 +703,9 @@ write_receipt() {
 }
 
 check_tool_targets() {
-  local _tool _dest _dest_key _i _target_skills_dir _target_skill _target_skill_key
+  local _tool _dest _dest_key _i _target_skills_dir _target_skill _target_skill_key _backup_dir _backup_key
+  _backup_dir="$receipt_dir/backup"
+  _backup_key="$(path_case_key "$(abs_path_literal "$_backup_dir")")"
   for _tool in crapper dryer mutator; do
     _dest="$bin_dir/$_tool"
     _dest_key="$(path_case_key "$_dest")"
@@ -715,6 +717,18 @@ check_tool_targets() {
       err "$_dest exists and is not a file. Move it away and run the installer again."
       return 1
     fi
+    case "$_dest_key" in
+      "$_backup_key"|"$_backup_key"/*)
+        err "The bin folder $bin_dir puts the tool target $_dest in the backup folder $_backup_dir. Use a different --bin-dir or set another XDG_DATA_HOME."
+        return 1
+        ;;
+    esac
+    case "$_backup_key" in
+      "$_dest_key"/*)
+        err "The bin folder $bin_dir puts the backup folder $_backup_dir inside the tool target $_dest. Use a different --bin-dir or set another XDG_DATA_HOME."
+        return 1
+        ;;
+    esac
     _i=0
     while [ "$_i" -lt "$skills_count" ]; do
       _target_skills_dir="${skills_dirs[$_i]}"
@@ -733,20 +747,25 @@ check_tool_targets() {
 }
 
 check_skill_target_overlap() {
-  local _target_skills_dir="$1" _target="$2" _target_key="$3" _root="$4" _root_key="$5" _label="$6"
+  local _target_skills_dir="$1" _target="$2" _target_key="$3" _root="$4" _root_key="$5" _label="$6" _fix
+  if [ "$_label" = "backup" ]; then
+    _fix="Move or remove the backup folder $_root, use a different --skills-dir, or set another XDG_DATA_HOME."
+  else
+    _fix="Use a different --skills-dir or set another XDG_DATA_HOME."
+  fi
   if [ "$_target_key" = "$_root_key" ]; then
-    err "The skills folder $_target_skills_dir makes $_target the same folder as the $_label folder $_root. Use a different --skills-dir or set another XDG_DATA_HOME."
+    err "The skills folder $_target_skills_dir makes $_target the same folder as the $_label folder $_root. $_fix"
     return 1
   fi
   case "$_target_key" in
     "$_root_key"/*)
-      err "The skills folder $_target_skills_dir puts $_target inside the $_label folder $_root. Use a different --skills-dir or set another XDG_DATA_HOME."
+      err "The skills folder $_target_skills_dir puts $_target inside the $_label folder $_root. $_fix"
       return 1
       ;;
   esac
   case "$_root_key" in
     "$_target_key"/*)
-      err "The skills folder $_target_skills_dir puts the $_label folder $_root inside the skill folder $_target. Use a different --skills-dir or set another XDG_DATA_HOME."
+      err "The skills folder $_target_skills_dir puts the $_label folder $_root inside the skill folder $_target. $_fix"
       return 1
       ;;
   esac
