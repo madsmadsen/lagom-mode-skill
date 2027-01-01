@@ -1345,6 +1345,24 @@ case_skills_dir_case_uses_receipt() {
     fail "the receipt has $count skills-dir lines after a second run with another letter case, expected 1"
     return 1
   fi
+  checkout3="$case_dir/checkout-v1.2"
+  make_checkout "$checkout3" "1.2.0" || return 1
+  awk -v from="$skills_mixed/" -v to="$skills_lower/" '
+    $1 == "sha256" && index($3, from) == 1 {
+      $3 = to substr($3, length(from) + 1)
+    }
+    { print }' "$receipt" > "$receipt.new" || return 1
+  if ! grep -Fq -- " $skills_lower/" "$receipt.new"; then
+    fail "the receipt has no checksum line under $skills_lower"
+    return 1
+  fi
+  mv "$receipt.new" "$receipt" || return 1
+  run_install "$checkout3"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.2.0 || return 1
+  check_skills "$skills_mixed" "$checkout3" || return 1
+  expect_line "$receipt" "version 1.2.0" || return 1
+  expect_line "$receipt" "skills-dir $skills_mixed" || return 1
   return 0
 }
 
@@ -1363,6 +1381,20 @@ case_path_case_matches_bin_dir() {
     return 1
   fi
   check_tool_versions "$case_bin" 1.0.0 || return 1
+  snapshot_install > "$case_dir/before"
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$bin_mixed"
+  expect_status 0 || return 1
+  if grep -Fq 'export PATH=' "$stdout_file"; then
+    fail "the script printed a PATH line for a repeated install with the bin folder in other letter case"
+    return 1
+  fi
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a repeated install with the bin folder in other letter case changed the install"
+    return 1
+  fi
   other="$case_dir/other-bin"
   mkdir -p "$other" || return 1
   write_fake_tool "$other" crapper
@@ -1384,6 +1416,34 @@ case_path_case_matches_bin_dir() {
   run_install "$case_checkout" --bin-dir "$bin_mixed"
   expect_status 1 || return 1
   expect_contains "$stderr_file" "cargo uninstall crapper" || return 1
+  return 0
+}
+
+case_cut_off_checksum_receipt_installs() {
+  setup_case cut-off-checksum-receipt || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  expect_file "$receipt" || return 1
+  skill_file="$case_skills/lagom-mode/LICENSE"
+  if ! grep -Fq -- " $skill_file" "$receipt"; then
+    fail "the receipt has no checksum line for $skill_file"
+    return 1
+  fi
+  awk -v path="$skill_file" '
+    $1 == "sha256" && $3 == path { print "sha256 3fa9c1"; next }
+    { print }' "$receipt" > "$receipt.new" || return 1
+  mv "$receipt.new" "$receipt" || return 1
+  expect_line "$receipt" "sha256 3fa9c1" || return 1
+  run_install "$case_checkout"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  if grep -Fqx -- "sha256 3fa9c1" "$receipt"; then
+    fail "the receipt still has the cut-off checksum line"
+    return 1
+  fi
   return 0
 }
 
@@ -1441,6 +1501,7 @@ run_case skill-folder-from-receipt-replaced case_skill_folder_from_receipt_repla
 run_case bin-dir-special-characters-path-line case_bin_dir_special_characters_path_line
 run_case skills-dir-case-uses-receipt case_skills_dir_case_uses_receipt
 run_case path-case-matches-bin-dir case_path_case_matches_bin_dir
+run_case cut-off-checksum-receipt-installs case_cut_off_checksum_receipt_installs
 
 if [ "$failures" -ne 0 ]; then
   exit 1

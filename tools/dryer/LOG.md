@@ -609,3 +609,9 @@ Worktree `/tmp/lagom-blood-dryer`. The change is uncommitted in the worktree.
 - Reason: finding F43 of plan `versions-and-install` work item W2 (round 7) changed `install.sh`, its test, the release PRD, and the logs.
 - Change: `install.sh` compares receipt skills folders, receipt checksums, and PATH entries by file system case with `same_path`. `ci/install-test.sh` adds `skills-dir-case-uses-receipt` and `path-case-matches-bin-dir`. `docs/prd/release.md` records the case rule for the receipt and PATH and lists the two new cases. No dryer source changed.
 - Proof: `bash ci/install-test.sh` prints 43 PASS lines and exits 0 with Bash 3.2 and Bash 5.
+
+## 2027-01-01: install fixes for plan versions-and-install work item W3 (RL-6 to RL-12, R4)
+
+- Reason: findings F44 and F45 of plan `versions-and-install` work item W3 changed `install.sh`, its test, the release PRD, and the logs.
+- Change: `install.sh` skips a receipt checksum path without a leading slash in the letter-case search and ends the path walk for any input. `ci/install-test.sh` adds `cut-off-checksum-receipt-installs` and two letter-case runs. `docs/prd/release.md` lists the new case. No dryer source changed.
+- Proof: `bash ci/install-test.sh` prints 44 PASS lines and exits 0 with Bash 3.2 and Bash 5.

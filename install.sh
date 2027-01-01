@@ -174,6 +174,10 @@ old_checksum_for() {
         _rest="${_line#sha256 }"
         _sum="${_rest%% *}"
         _path="${_rest#* }"
+        case "$_path" in
+          /*) ;;
+          *) continue ;;
+        esac
         if [ "$(path_case_key "$_path")" = "$_want_key" ]; then
           printf '%s\n' "$_sum"
           return 0
@@ -185,14 +189,15 @@ old_checksum_for() {
 }
 
 path_case_key() {
-  local _path="$1" _probe _parent _toggled
+  local _path="$1" _probe _toggled
   _probe="$_path"
   while [ "$_probe" != "/" ] && [ ! -d "$_probe" ]; do
-    _parent="${_probe%/*}"
-    if [ -z "$_parent" ]; then
+    case "$_probe" in
+      */*) _probe="${_probe%/*}" ;;
+      *) _probe="/" ;;
+    esac
+    if [ -z "$_probe" ]; then
       _probe="/"
-    else
-      _probe="$_parent"
     fi
   done
   if [ -d "$_probe" ] && [ "$_probe" != "/" ]; then
