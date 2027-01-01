@@ -4,6 +4,9 @@ description: >
   Find code that repeats in a similar shape and remove the duplication. Use
   inside lagom-mode at the unit gates and the feature gates, or when the
   user asks for duplicate code.
+metadata:
+  version: 1.0.0
+  min-tool-version: 1.0.0
 ---
 
 # dryer
@@ -14,7 +17,7 @@ dryer works on Clojure, Java, Go, TypeScript, JavaScript, Rust, Python, C#, and 
 
 ## Install
 
-The install instructions are in `tools/dryer/README.md`. Run `dryer --help` to make sure that the command is on the `PATH`.
+The install instructions are in `tools/dryer/README.md`. Run `dryer --version` to make sure that the command is on the `PATH` and that the build is current. A build that does not know `--version`, has another major number than the minimum in `metadata.min-tool-version`, or is older than that minimum is too old.
 
 ## Run
 

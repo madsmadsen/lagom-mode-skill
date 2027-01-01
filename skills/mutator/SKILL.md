@@ -5,6 +5,9 @@ description: >
   fails. Cover uncovered sites, kill survivors, delete dead code. Use inside
   lagom-mode at the unit gates and the feature gates, or when the user asks
   whether the tests really check the code.
+metadata:
+  version: 1.0.0
+  min-tool-version: 1.0.0
 ---
 
 # mutator
@@ -15,7 +18,7 @@ mutator works on Clojure, Java, Go, TypeScript, JavaScript, Rust, Python, C#, an
 
 ## Install
 
-The install instructions are in the README of the Rust port of mutator, `tools/mutator/README.md`. Run `mutator --help` to make sure that the command is on the `PATH`.
+The install instructions are in the README of the Rust port of mutator, `tools/mutator/README.md`. Run `mutator --version` to make sure that the command is on the `PATH` and that the build is current.
 
 ## Side effects
 
@@ -182,7 +185,7 @@ If the explicit command fails, mutator exits 4. The first line on stderr after t
 
 `--use-existing-coverage` and `--scan` do not run the command. A failed command gives no failure there.
 
-Run `mutator --help` and make sure that it lists `--coverage-only` and `--coverage-report`. An older build lacks them. Install the release, see `docs/handoffs/coverage-release.md`.
+Run `mutator --version` to find an older build. A build that does not know `--version`, has another major number than the minimum in `metadata.min-tool-version`, or is older than that minimum is too old. Install the release before you use `--coverage-only` and `--coverage-report`, see `docs/handoffs/coverage-release.md`. `mutator --help` lists the two options.
 
 ## Act on an outcome
 

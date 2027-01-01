@@ -4,6 +4,9 @@ description: >
   Score each function with the CRAP metric (complexity and missing test
   coverage) and act on the result. Use inside lagom-mode at the unit gates
   and the feature gates, or when the user asks for function complexity.
+metadata:
+  version: 1.0.0
+  min-tool-version: 1.0.0
 ---
 
 # crapper
@@ -14,7 +17,7 @@ crapper works on Clojure, Java, Go, TypeScript, JavaScript, Rust, Python, C#, an
 
 ## Install
 
-The install instructions are in `tools/crapper/README.md`. Run `crapper --help` to make sure that the command is on the `PATH`.
+The install instructions are in `tools/crapper/README.md`. Run `crapper --version` to make sure that the command is on the `PATH` and that the build is current.
 
 ## Run
 
@@ -80,7 +83,7 @@ An `SF:` path in an LCOV report needs no work from you. crapper matches the `SF:
 
 A failed explicit `--coverage-command` exits 4, as the table below says. The reason is `exited with code N`, `killed by signal N`, or `could not start: <system error>`. The line reads `killed by signal N` only when the `sh` process itself dies, for example `kill -9 $$`. If only a child of the command dies from a signal, `sh` exits with 128 plus the signal. The line then reads `exited with code 137`. `--use-existing-coverage` does not run the command, so a failing command gives no failure there. The coverage tools that crapper runs by itself still only warn, and every function gets 0% coverage.
 
-Make sure that `crapper --help` lists `--coverage-only` and `--coverage-report`. An older build lacks them, so install the release (see `docs/handoffs/coverage-release.md`).
+Run `crapper --version` to find an older build. A build that does not know `--version`, has another major number than the minimum in `metadata.min-tool-version`, or is older than that minimum is too old. Install the release before you use `--coverage-only` and `--coverage-report` (see `docs/handoffs/coverage-release.md`). `crapper --help` lists the two options.
 
 ## Exit codes
 

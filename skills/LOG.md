@@ -230,3 +230,11 @@
 
 - Added a `blood test --timeout` rule and an orphan sweep to `lagom-mode`. Reason: Mads Madsen reported stray `cohort.bin` processes (anomalyco/blood#4005). A run on macOS with Blood 0.0.28 reproduced it: the test binary has its own process group. The sweep kept the binary of a running `blood` and killed it after `blood` died.
 - Added the `mutator` test command for Blood, and limited the sweep to test binaries of the current user. The sweep removes nothing unless the system says that the owner process does not exist.
+
+## 2027-01-01: skill versions and the tool version block (SK-37, RL-1)
+
+- Reason: plan `versions-and-install` work item W1 gives each skill a version, makes the tools report their version with `--version`, adds the version check script and tests, and prepares release `1.0.0`.
+- Change: each `SKILL.md` frontmatter now has `metadata.version: 1.0.0`. The three tool skills add `metadata.min-tool-version: 1.0.0`. `skills/lagom-mode/SKILL.md` adds the section "Tool versions" with the shell block that runs `--version` on `crapper`, `dryer`, and `mutator` and the three `need <tool> 1.0.0` lines. Step 2 runs the block before `git worktree add`, and stop condition 7 stops the loop and asks the user to upgrade when the block fails.
+- Probe rule: the three tool skills now tell the agent to use `--version`, and not a search of the `--help` text, to find an older build. No skill contains the word `cargo` or the name of this repository.
+- Scripts and docs: added `VERSION`, `CHANGELOG.md`, `scripts/check-version.sh`, `ci/check-version-test.sh`, `ci/version-block-test.sh`, `docs/prd/release.md`, and the SK-37, SK-25, SK-30, AC-17, and AC-22 updates to `docs/prd/skills.md`. `docs/skill-checklist.md` adds the SK-37 item and updates SK-25.
+- Proof: `bash ci/check-version-test.sh` prints 21 PASS lines and exits 0. `bash ci/version-block-test.sh` prints 8 PASS lines and exits 0. `scripts/check-version.sh` exits 0. The guard `! grep -nE "cargo|lagom-mode-skill" skills/*/SKILL.md` exits 0. The full item gate was run after the commit of the work item.

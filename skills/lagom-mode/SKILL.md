@@ -6,6 +6,8 @@ description: >
   mutator) decide when the work is done. The loop ends by fast-forwarding the
   source branch. Use when the user asks for a feature, a change, or a fix, or
   runs /lagom-mode. Based on ub-mode by Robert C. Martin.
+metadata:
+  version: 1.0.0
 ---
 
 # lagom-mode
@@ -23,6 +25,82 @@ The loop is for one small feature. If the request is large, ask the user to spli
 ## Tool skills
 
 Three tools give the same verdict for the same files. You cannot argue with them. All three run at the unit gates (step 7), so load the skill of each tool there. `crapper` scores each function for complexity and missing tests. `dryer` finds code that repeats in a similar shape. `mutator` changes the code and checks that a test fails.
+
+## Tool versions
+
+Before you create a worktree in step 2, run this shell block. It fails when a tool is missing, does not know `--version`, has another major number than the minimum, or is older than the minimum. It prints one line for each problem. If it fails, the loop stops (stop condition 7) and asks the user to upgrade the tools.
+
+```sh
+fail=0
+check_tool() {
+  tool="$1"
+  need="$2"
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "$tool is missing. Install $tool $need or a later version."
+    fail=1
+    return
+  fi
+  if ! line=$("$tool" --version 2>/dev/null); then
+    echo "$tool does not know --version. Upgrade $tool to $need or a later version."
+    fail=1
+    return
+  fi
+  case "$line" in
+    "$tool "*) ;;
+    *)
+      echo "$tool --version printed an unexpected line: $line"
+      fail=1
+      return
+      ;;
+  esac
+  ver=${line#"$tool "}
+  ver=${ver%% *}
+  case "$ver" in
+    *[!0-9.]*|.*|*..*|*.)
+      echo "$tool --version printed an unexpected version: $ver"
+      fail=1
+      return
+      ;;
+  esac
+  have_major=${ver%%.*}
+  rest=${ver#*.}
+  have_minor=${rest%%.*}
+  have_patch=${rest#*.}
+  case "$have_patch" in
+    *.*)
+      echo "$tool --version printed an unexpected version: $ver"
+      fail=1
+      return
+      ;;
+  esac
+  need_major=${need%%.*}
+  need_rest=${need#*.}
+  need_minor=${need_rest%%.*}
+  need_patch=${need_rest#*.}
+  if [ "$have_major" -ne "$need_major" ]; then
+    if [ "$have_major" -gt "$need_major" ]; then
+      echo "$tool $ver has another major number than the minimum $need."
+    else
+      echo "$tool $ver is older than the minimum $need."
+    fi
+    fail=1
+    return
+  fi
+  if [ "$have_minor" -lt "$need_minor" ] || { [ "$have_minor" -eq "$need_minor" ] && [ "$have_patch" -lt "$need_patch" ]; }; then
+    echo "$tool $ver is older than the minimum $need."
+    fail=1
+  fi
+}
+while read -r word tool need; do
+  [ "$word" = "need" ] || continue
+  check_tool "$tool" "$need"
+done <<'EOF'
+need crapper 1.0.0
+need dryer 1.0.0
+need mutator 1.0.0
+EOF
+exit "$fail"
+```
 
 ## Blood
 
@@ -112,13 +190,14 @@ When one of these happens, stop the loop. If a worktree exists, keep the worktre
 4. The rebase of step 11 has a conflict.
 5. The remote rejects the push. Do not force-push.
 6. The fast-forward still fails because the source branch moved, after 5 returns to step 11. Report the returns and the log.
+7. The tool version block of section "Tool versions" fails. Stop before you create the worktree. Ask the user to upgrade the tools.
 
 ## The loop
 
 Make every edit, test run, gate run, and commit inside the loop worktree. Do not change files in another worktree. The only exception is the fast-forward in step 12.
 
 1. Record the source branch and the base commit. Run `git branch --show-current` and `git rev-parse HEAD`. If the output of the first command is empty, HEAD is detached. Stop (stop condition 2).
-2. Create the worktree on a new branch from the base commit: `git worktree add -b lagom-mode/<short-feature-name> <path> <base-commit>`. Put `<path>` outside the repository, at a sibling path `<repo>-lagom-<short-feature-name>` or at a scratch path such as `/tmp/<repo>-lagom-<short-feature-name>`. If the branch or the path exists, add a number. Write the worktree path, the loop branch, the source branch, and the base commit at the top of the log. Go into the worktree. Do the next steps there. Before the first test, run `git check-ignore -q .metrics/`. If Git does not ignore it, add `.metrics/` to the file given by `git rev-parse --git-path info/exclude`. Never commit `.metrics/`.
+2. Run the shell block in section "Tool versions". If it fails, stop (stop condition 7). Then create the worktree on a new branch from the base commit: `git worktree add -b lagom-mode/<short-feature-name> <path> <base-commit>`. Put `<path>` outside the repository, at a sibling path `<repo>-lagom-<short-feature-name>` or at a scratch path such as `/tmp/<repo>-lagom-<short-feature-name>`. If the branch or the path exists, add a number. Write the worktree path, the loop branch, the source branch, and the base commit at the top of the log. Go into the worktree. Do the next steps there. Before the first test, run `git check-ignore -q .metrics/`. If Git does not ignore it, add `.metrics/` to the file given by `git rev-parse --git-path info/exclude`. Never commit `.metrics/`.
 3. Write one failing test for the next behavior of the feature.
 4. Run the test. Make sure that it fails for the reason that you expect. Write the failure reason in the log. Do not change production code before this step is done.
 5. Make the smallest change that makes the test pass.
