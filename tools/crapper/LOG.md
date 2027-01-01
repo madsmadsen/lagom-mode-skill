@@ -1001,3 +1001,9 @@ C# proof: collector install (docs/evidence/csharp/EVIDENCE.md §4, §6, §13, §
 - Change: `install.sh` counts a PATH entry as the bin folder only when the entry is an existing folder or has no `..` below the nearest existing folder. `ci/install-test.sh` adds `path-entry-parent-step-ignored` and makes `skill-list-write-failure-stops` use 240-byte names and check installed skill files. `docs/prd/release.md` lists the new case. No crapper source changed.
 - Proof: `bash ci/install-test.sh` prints 48 PASS lines and exits 0.
 
+## 2027-01-01: install fix for plan versions-and-install work item W3, round 5 (RL-6 to RL-12, R4, R46)
+
+- Reason: finding F53 of plan `versions-and-install` work item W3 changed `install.sh`, its test, the release PRD, and the logs. `path_entry_usable` never ended its folder walk for a PATH entry without a leading slash whose first folder does not exist in the current folder. F50 stays fixed from round 3; findings F36 and F37 stay fixed from eb62344.
+- Change: `install.sh` ends the folder walk of `path_entry_usable` when the remaining probe has no slash. `ci/install-test.sh` adds `relative-missing-path-entry-ignored`. `docs/prd/release.md` lists the new case. No crapper source changed.
+- Proof: `bash ci/install-test.sh` prints 49 PASS lines and exits 0.
+

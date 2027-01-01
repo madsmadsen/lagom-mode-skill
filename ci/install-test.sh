@@ -1610,6 +1610,49 @@ case_path_entry_parent_step_ignored() {
   fi
   return 0
 }
+case_relative_missing_path_entry_ignored() {
+  setup_case relative-missing-path-entry-ignored || return 1
+  missing_rel="no-such-install-path-$$"
+  bare_rel="no-such-install-bin-$$"
+  run_path="$missing_rel/node_modules/.bin:~/bin:$bare_rel:$case_fakebin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  expect_contains "$stdout_file" "export PATH='$case_bin':\"\$PATH\"" || return 1
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  check_skills "$case_skills" "$case_checkout" || return 1
+  for rel in "$missing_rel" "$bare_rel"; do
+    if [ -e "$rel" ]; then
+      fail "the PATH check created the relative folder $rel"
+      return 1
+    fi
+  done
+  if [ -e "~" ]; then
+    fail "the PATH check created the folder ~ in the current folder"
+    return 1
+  fi
+  run_path="$missing_rel/node_modules/.bin:~/bin:$bare_rel:$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  if grep -Fq 'export PATH=' "$stdout_file"; then
+    fail "the script printed a PATH line for a bin folder after missing relative entries"
+    return 1
+  fi
+  check_tool_versions "$case_bin" 1.0.0 || return 1
+  other="$case_dir/other-bin"
+  mkdir -p "$other" || return 1
+  write_fake_tool "$other" crapper
+  snapshot_install > "$case_dir/before"
+  run_path="$missing_rel/node_modules/.bin:~/bin:$bare_rel:$case_fakebin:$other:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$other/crapper" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a PATH conflict after missing relative entries changed the install"
+    return 1
+  fi
+  return 0
+}
 
 run_case() {
   local case_name="$1"
@@ -1670,6 +1713,7 @@ run_case cut-off-checksum-receipt-installs case_cut_off_checksum_receipt_install
 run_case skill-list-write-failure-stops case_skill_list_write_failure_stops
 run_case parent-step-path-collision-stops case_parent_step_path_collision_stops
 run_case path-entry-parent-step-ignored case_path_entry_parent_step_ignored
+run_case relative-missing-path-entry-ignored case_relative_missing_path_entry_ignored
 
 if [ "$failures" -ne 0 ]; then
   exit 1

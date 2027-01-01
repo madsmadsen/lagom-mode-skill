@@ -268,7 +268,10 @@ path_entry_usable() {
     if [ "$_base" = ".." ]; then
       return 1
     fi
-    _probe="${_probe%/*}"
+    case "$_probe" in
+      */*) _probe="${_probe%/*}" ;;
+      *) _probe="/" ;;
+    esac
     if [ -z "$_probe" ]; then
       _probe="/"
     fi
