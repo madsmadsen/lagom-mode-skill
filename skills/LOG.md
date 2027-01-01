@@ -238,3 +238,9 @@
 - Probe rule: the three tool skills now tell the agent to use `--version`, and not a search of the `--help` text, to find an older build. No skill contains the word `cargo` or the name of this repository.
 - Scripts and docs: added `VERSION`, `CHANGELOG.md`, `scripts/check-version.sh`, `ci/check-version-test.sh`, `ci/version-block-test.sh`, `docs/prd/release.md`, and the SK-37, SK-25, SK-30, AC-17, and AC-22 updates to `docs/prd/skills.md`. `docs/skill-checklist.md` adds the SK-37 item and updates SK-25.
 - Proof: `bash ci/check-version-test.sh` prints 21 PASS lines and exits 0. `bash ci/version-block-test.sh` prints 8 PASS lines and exits 0. `scripts/check-version.sh` exits 0. The guard `! grep -nE "cargo|lagom-mode-skill" skills/*/SKILL.md` exits 0. The full item gate was run after the commit of the work item.
+
+## 2027-01-01: version check and version block fixes (RL-1, RL-2, RL-4, SK-37)
+
+- Reason: QA found that the release check missed a file moved out of a part folder, that the tests used fixed 1.0.0 numbers which break at the next release, and that no case covered a changed install script or a minimum with another major number.
+- Change: `scripts/check-version.sh` reads `git diff --no-renames` for `--release` and rejects a minimum whose major number differs from the tool. `ci/check-version-test.sh` derives its numbers from `VERSION` and adds `minimum-major-differs`, `release-install-change-not-raised`, `release-skill-file-moved-not-raised`, and `release-tool-source-moved-to-tests-not-raised`. `ci/version-block-test.sh` derives its minimums from the skill block and covers a lower minor, a lower patch, a two-digit minor, and a tool that does not know `--version`. `docs/prd/release.md` updates RL-2 case 4 and AC-2.
+- Proof: `bash ci/check-version-test.sh` prints 25 PASS lines and exits 0, `bash ci/version-block-test.sh` prints 8 PASS lines and exits 0, and `scripts/check-version.sh` exits 0.
