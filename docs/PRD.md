@@ -2,7 +2,7 @@
 
 Status: Draft 5. Owner and approver: Mads Madsen. Date: 2026-11-21.
 
-This document states the overall goal of the `lagom-mode-skill` repository and the preferences for its development. Four PRDs state the requirements of the parts. This document and the four part PRDs have no open assumptions. A question that no source answers goes to the owner, Mads Madsen, or its statement is deleted (AGENTS.md, requirement 3).
+This document states the overall goal of the `lagom-mode-skill` repository and the preferences for its development. Four PRDs state the requirements of the parts. A fifth PRD, [release.md](prd/release.md), states the requirements for versions and the install script. This document, the four part PRDs, and the release PRD have no open assumptions. A question that no source answers goes to the owner, Mads Madsen, or its statement is deleted (AGENTS.md, requirement 3).
 
 ## 1. Goal
 
@@ -58,15 +58,15 @@ The parts are independent:
 3. Each port has its own parity runner. The runner compares the port with its original on small fixture projects.
 4. A port does not share code with another port. A duplicated piece of code is accepted as the cost of independence.
 5. The ports build with the Rust stable toolchain. They run on macOS 14 or later on arm64 and on Linux on arm64 and x86_64. macOS on x86_64 is not a target.
-6. A user installs each port with one `cargo install --locked --git <repo> <crate>` command. The crate name is `crapper`, `dryer`, or `mutator`. The command builds from the committed `Cargo.lock`. The README of each port states this command. The skills do not.
+6. A user installs the three ports and the four skills with one command, `./install.sh` (release PRD RL-6). The user can also install each port with one `cargo install --locked --git <repo> --tag v<version> <crate>` command. The crate name is `crapper`, `dryer`, or `mutator`. The command builds from the committed `Cargo.lock` and the tag of the release. The README of each port states this command. The skills do not.
 7. Each `LICENSE` file in this repository is the MIT License, with Mads Madsen as the copyright holder and an acknowledgment of Robert C. Martin. The `LICENSE` of `lagom-mode` and the `LICENSE` at the root also keep the MIT License notice of ub-mode, because the MIT License requires it in each copy.
 
 ### 5.3 Documents and traceability
 
-1. Each requirement has an ID. The ID prefix names its part: `SK` for skills, `CR` for crapper, `DR` for dryer, and `MU` for mutator.
+1. Each requirement has an ID. The ID prefix names its part: `SK` for skills, `CR` for crapper, `DR` for dryer, `MU` for mutator, and `RL` for the release and install requirements.
 2. Tests, specifications, and commits refer to these IDs.
 3. Documents use plain English: short sentences, active voice, and the modals "must", "can", and "will".
-4. This document and the four part PRDs have no open assumptions. A question that no source answers goes to the owner, Mads Madsen, or its statement is deleted.
+4. This document, the four part PRDs, and the release PRD have no open assumptions. A question that no source answers goes to the owner, Mads Madsen, or its statement is deleted.
 
 ## 6. Success
 
@@ -79,7 +79,7 @@ The repository reaches its goal when all of these are true:
 
 ## 7. Open questions
 
-None. This document and the four part PRDs have no open assumptions. A question that no source answers goes to the owner, Mads Madsen, or its statement is deleted.
+None. This document, the four part PRDs, and the release PRD have no open assumptions. A question that no source answers goes to the owner, Mads Madsen, or its statement is deleted.
 
 ## 8. Acceptance criteria
 
