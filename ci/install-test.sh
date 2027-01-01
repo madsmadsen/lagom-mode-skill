@@ -486,6 +486,22 @@ case_build_fails_keeps_old() {
   return 0
 }
 
+case_failed_build_leaves_no_folders() {
+  setup_case failed-build-leaves-no-folders || return 1
+  skills2="$case_dir/skills2"
+  fake_cargo_fail="dryer"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills" --skills-dir "$skills2"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "dryer" || return 1
+  for path in "$case_data/lagom-mode" "$skills2" "$case_skills/lagom-mode" "$case_skills/crapper" "$case_skills/dryer" "$case_skills/mutator" "$case_bin/crapper"; do
+    if [ -e "$path" ]; then
+      fail "a failed build left $path"
+      return 1
+    fi
+  done
+  return 0
+}
+
 case_wrong_built_version_keeps_old() {
   setup_case wrong-built-version-keeps-old || return 1
   checkout2="$case_dir/checkout-v1.1"
@@ -777,6 +793,29 @@ case_impl_recorded_only_when_given() {
   return 0
 }
 
+case_blood_receipt_names_impl_rust() {
+  setup_case blood-receipt-names-impl-rust || return 1
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$case_checkout" --bin-dir "$case_bin" --skills-dir "$case_skills"
+  expect_status 0 || return 1
+  receipt="$case_data/lagom-mode/receipt"
+  printf 'impl blood\n' >> "$receipt" || return 1
+  snapshot_install > "$case_dir/before"
+  run_install "$case_checkout"
+  expect_status 1 || return 1
+  expect_contains "$stderr_file" "$receipt" || return 1
+  expect_contains "$stderr_file" "--impl rust" || return 1
+  snapshot_install > "$case_dir/after"
+  if ! cmp -s "$case_dir/before" "$case_dir/after"; then
+    fail "a recorded Blood choice changed the install"
+    return 1
+  fi
+  run_install "$case_checkout" --impl rust
+  expect_status 0 || return 1
+  expect_line "$receipt" "impl rust" || return 1
+  return 0
+}
+
 case_blood_not_available() {
   setup_case blood-not-available || return 1
   run_install "$case_checkout" --impl blood --bin-dir "$case_bin" --skills-dir "$case_skills"
@@ -874,6 +913,45 @@ case_run_again_after_killed_run() {
   fi
   receipt="$case_data/lagom-mode/receipt"
   expect_line "$receipt" "version 1.1.0" || return 1
+  checkout3="$case_dir/checkout-v1.2"
+  make_checkout "$checkout3" "1.2.0" || return 1
+  wrap="$case_dir/kill-tool-wrap"
+  mkdir -p "$wrap" || return 1
+  {
+    printf '#!/bin/sh\n'
+    printf 'last=\n'
+    printf 'for arg in "$@"; do last="$arg"; done\n'
+    printf 'case "$last" in\n'
+    printf '  */install-bin/.lagom-install-tmp.*)\n'
+    printf '    printf "partial" > "$last"\n'
+    printf '    kill -KILL "$PPID" 2>/dev/null\n'
+    printf '    exit 1\n'
+    printf '    ;;\n'
+    printf 'esac\n'
+    printf 'exec "%s" "$@"\n' "$real_cp"
+  } > "$wrap/cp"
+  chmod +x "$wrap/cp"
+  run_path="$wrap:$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$checkout3"
+  if [ "$install_status" -eq 0 ]; then
+    fail "the killed tool copy install exited 0"
+    return 1
+  fi
+  if ! find "$case_bin" -name '.lagom-install-tmp.*' -print | grep -q .; then
+    fail "the killed tool copy left no temporary file to test"
+    return 1
+  fi
+  run_path="$case_fakebin:$case_bin:/usr/bin:/bin"
+  run_install "$checkout3"
+  expect_status 0 || return 1
+  check_tool_versions "$case_bin" 1.2.0 || return 1
+  check_skills "$case_skills" "$checkout3" || return 1
+  if find "$case_bin" "$case_skills" -name '.lagom-install-tmp.*' -print | grep -q .; then
+    fail "the rerun left a temporary file in the tool or skill folder"
+    return 1
+  fi
+  receipt="$case_data/lagom-mode/receipt"
+  expect_line "$receipt" "version 1.2.0" || return 1
   return 0
 }
 
@@ -1022,6 +1100,7 @@ run_case upgrade-uses-receipt case_upgrade_uses_receipt
 run_case downgrade case_downgrade
 run_case receipt-content case_receipt_content
 run_case build-fails-keeps-old case_build_fails_keeps_old
+run_case failed-build-leaves-no-folders case_failed_build_leaves_no_folders
 run_case wrong-built-version-keeps-old case_wrong_built_version_keeps_old
 run_case missing-cargo case_missing_cargo
 run_case old-cargo case_old_cargo
@@ -1036,6 +1115,7 @@ run_case symlinked-skill-stops case_symlinked_skill_stops
 run_case bin-dir-not-on-path case_bin_dir_not_on_path
 run_case impl-recorded-only-when-given case_impl_recorded_only_when_given
 run_case blood-not-available case_blood_not_available
+run_case blood-receipt-names-impl-rust case_blood_receipt_names_impl_rust
 run_case nothing-outside-named-folders case_nothing_outside_named_folders
 run_case run-again-after-killed-run case_run_again_after_killed_run
 run_case quoted-tilde-path case_quoted_tilde_path

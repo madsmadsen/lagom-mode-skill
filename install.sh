@@ -225,16 +225,24 @@ is_replace_target() {
 }
 
 check_write_dir() {
-  local _dir="$1" _probe
-  if ! mkdir -p "$_dir" 2>/dev/null; then
+  local _dir="$1" _existing _parent
+  _existing="$_dir"
+  while [ ! -d "$_existing" ]; do
+    if [ -e "$_existing" ] || [ -L "$_existing" ]; then
+      err "Could not create $_dir. $_existing is not a directory."
+      return 1
+    fi
+    _parent="$(dir_of "$_existing")"
+    if [ "$_parent" = "$_existing" ]; then
+      break
+    fi
+    _existing="$_parent"
+  done
+  if [ ! -d "$_existing" ]; then
     err "Could not create $_dir. Check permissions and run again."
     return 1
   fi
-  _probe="$(mktemp "$_dir/.lagom-install-tmp.XXXXXX")" || {
-    err "Cannot write to $_dir. Check permissions and run again."
-    return 1
-  }
-  if ! rm -f "$_probe"; then
+  if [ ! -w "$_existing" ] || [ ! -x "$_existing" ]; then
     err "Cannot write to $_dir. Check permissions and run again."
     return 1
   fi
@@ -440,8 +448,23 @@ EOF
   return 0
 }
 
+remove_leftover_temps() {
+  local _dir="$1" _prefix="$2" _file
+  [ -d "$_dir" ] || return 0
+  for _file in "$_dir/$_prefix"*; do
+    if [ -f "$_file" ] && [ ! -L "$_file" ]; then
+      if ! rm -f "$_file"; then
+        err "Could not remove the temporary file $_file."
+        return 1
+      fi
+    fi
+  done
+  return 0
+}
+
 install_tools() {
   local _tool
+  remove_leftover_temps "$bin_dir" ".lagom-install-tmp." || return 1
   for _tool in crapper dryer mutator; do
     if ! install_file "$build_root/bin/$_tool" "$bin_dir/$_tool" "0755"; then
       err "Could not install $bin_dir/$_tool. Check permissions and run again."
@@ -501,6 +524,7 @@ write_receipt() {
     err "Could not create $receipt_dir."
     return 1
   }
+  remove_leftover_temps "$receipt_dir" ".receipt." || return 1
   _tmp="$(mktemp "$receipt_dir/.receipt.XXXXXX")" || return 1
   active_temp="$_tmp"
   if ! write_receipt_body > "$_tmp"; then
@@ -672,7 +696,7 @@ if [ "$impl_given" -eq 0 ] && [ -n "$old_impl" ]; then
   impl="$old_impl"
 fi
 if [ "$impl" = "blood" ]; then
-  err "This release has no Blood version of the tools."
+  err "The receipt $receipt_path records impl blood. This release has no Blood version of the tools. Run ./install.sh --impl rust to install the Rust tools."
   exit 1
 fi
 
