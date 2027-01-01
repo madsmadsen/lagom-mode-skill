@@ -339,6 +339,7 @@ PORT_ONLY_HELP = (
     b"  C#           dotnet test with the coverlet collector, per .sln or .slnx\n",
     b"  --coverage-basis <rule>       Coverage rule for LCOV rows: line, branch,\n"
     b"                                or auto. Default: auto.\n",
+    b"  --version                     Print the version and exit.\n",
     b"  --explain <function>          Print how the coverage of a function was found\n"
     b"                                on stderr. May be repeated. Takes any non-empty\n"
     b"                                value, also one that starts with -; -h and\n"

@@ -716,6 +716,16 @@ fn fix_explain_option_prints_the_explain_block() {
     });
 }
 
+// fix: version-option (CR-52). The port prints its version when --version is the only argument.
+#[test]
+fn fix_version_option_prints_the_version_and_exits_zero() {
+    check("version-option", |out| {
+        out.code == 0
+            && out.stderr.is_empty()
+            && out.stdout == format!("crapper {} (rust)\n", env!("CARGO_PKG_VERSION"))
+    });
+}
+
 // CR-46: a changed source file is still named when the run ends on a conflict.
 #[test]
 fn cr_46_a_changed_source_is_named_when_the_run_also_has_a_conflict() {

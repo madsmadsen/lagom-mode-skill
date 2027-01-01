@@ -104,6 +104,84 @@ fn cr_1_ac_13_help_exits_zero_and_prints_usage() {
     assert!(stdout(&output).contains("Usage: crapper [options] [path-or-filter ...]"));
 }
 
+// CR-52, fix version-option: --version is the only argument. It prints the version from
+// Cargo.toml and a line end on stdout, prints nothing on stderr, and exits 0.
+#[test]
+fn cr_52_version_only_argument_prints_version_and_exits_zero() {
+    let output = crapper(&["--version"]);
+    assert_eq!(exit_code(&output), 0);
+    assert_eq!(
+        stdout(&output),
+        format!("crapper {} (rust)\n", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(stderr(&output), "");
+}
+
+// CR-52: --version as the only argument writes no file.
+#[test]
+fn cr_52_version_only_argument_writes_no_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let before = dir_entries(dir.path());
+    let output = Command::new(env!("CARGO_BIN_EXE_crapper"))
+        .arg("--version")
+        .current_dir(dir.path())
+        .output()
+        .expect("crapper binary runs");
+    assert_eq!(exit_code(&output), 0);
+    assert_eq!(dir_entries(dir.path()), before);
+}
+
+fn dir_entries(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(root)
+        .expect("read dir")
+        .map(|entry| {
+            entry
+                .expect("dir entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+// CR-52: the help text lists --version.
+#[test]
+fn cr_52_help_lists_version_option() {
+    let output = crapper(&["--help"]);
+    assert_eq!(exit_code(&output), 0);
+    assert!(
+        stdout(&output).contains("  --version                     Print the version and exit."),
+        "stdout: {}",
+        stdout(&output)
+    );
+}
+
+// CR-52, R50: --explain --version still treats --version as a function name.
+#[test]
+fn cr_52_version_next_to_another_argument_keeps_today_behavior() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write_file(root, "app.py", CHOOSE_SOURCE);
+    let output = Command::new(env!("CARGO_BIN_EXE_crapper"))
+        .current_dir(root)
+        .args(["--no-coverage", "--explain", "--version"])
+        .output()
+        .expect("crapper binary runs");
+    assert_eq!(exit_code(&output), 0, "stderr: {}", stderr(&output));
+    assert!(
+        !stdout(&output).contains("crapper "),
+        "stdout: {}",
+        stdout(&output)
+    );
+    assert!(
+        stderr(&output).contains("No function named --version in the table"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}
+
 // CR-2, AC-9
 #[test]
 fn cr_2_ac_9_unknown_flag_exits_1_with_help_on_stderr() {

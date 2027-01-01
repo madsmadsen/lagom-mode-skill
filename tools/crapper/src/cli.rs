@@ -52,6 +52,7 @@ and test files named tests.blood or ending _tests.blood or _spec.blood.
 
 Options:
   -h, --help                    Print this help and exit.
+  --version                     Print the version and exit.
   --root <path>                 Project root. Metrics are written here.
                                 Default: the current directory.
   -s, --source-root <path>      Walk this tree instead of the project root.
@@ -1082,6 +1083,10 @@ fn analyze(options: &Options) -> i32 {
 
 /// Runs the CLI with the arguments that follow the program name. Returns the exit code.
 pub fn run(args: &[String]) -> i32 {
+    if args.len() == 1 && args[0] == "--version" {
+        println!("crapper {} (rust)", env!("CARGO_PKG_VERSION"));
+        return 0;
+    }
     match parse_args(args) {
         Parsed::Help { message, exit_code } => show_help(&message, exit_code),
         Parsed::Analyze(options) => analyze(&options),

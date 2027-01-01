@@ -175,7 +175,8 @@ fn replace_bytes(haystack: &[u8], needle: &[u8], with: &[u8]) -> Vec<u8> {
 /// - the C# languages block and the C# uml-viewer row (CR-40); the original reads no C#.
 /// - the C# coverage row (CR-42); the original runs no C# coverage.
 /// - the Blood rules block, coverage row, and uml-viewer row (CR-51); the original reads no Blood.
-const PORT_ONLY_HELP: [&[u8]; 12] = [
+const PORT_ONLY_HELP: [&[u8]; 13] = [
+    b"  --version                     Print the version and exit.\n",
     b"  --lines <n,n,...>             Score only the functions that contain one of\n                                these source lines. The report, the snapshot,\n                                and --threshold see only those functions.\n",
     b"  --coverage-only               Run --coverage-command, print the paths of the\n                                reports it wrote, one per line, and stop.\n",
     b"  --coverage-report <path>      Read this coverage report instead of running\n                                coverage. May be repeated. The file name sets\n                                the type: lcov.info, coverage.out, jacoco.xml.\n",

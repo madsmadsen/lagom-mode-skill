@@ -1,6 +1,6 @@
 [package]
 name = "crapper"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "CRAP scores for Clojure, Java, Go, TypeScript, Rust, Python, C#, and Blood (Rust port of unclebob/crapper)."
 authors = ["Mads Madsen <mads@onmadsen.com>"]

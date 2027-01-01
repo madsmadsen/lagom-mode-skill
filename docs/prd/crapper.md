@@ -28,7 +28,7 @@ crapper gives a CRAP score to each function, so that a human or an agent can fin
 
 ## 4. Non-goals
 
-1. The port does not add metrics. It adds two languages: C#, with links to [PR 18](https://github.com/unclebob/crapper/pull/18) and [PR 6](https://github.com/unclebob/crapper/pull/6), and Blood (CR-51), which Mads Madsen asked for. The C# rules follow the TypeScript rules of the port (CR-40 to CR-43). The port also adds five options that the original does not have: `--lines` (CR-26), `--coverage-only` (CR-37), `--coverage-report` (CR-38), `--explain` (CR-47), and `--coverage-basis` (CR-48).
+1. The port does not add metrics. It adds two languages: C#, with links to [PR 18](https://github.com/unclebob/crapper/pull/18) and [PR 6](https://github.com/unclebob/crapper/pull/6), and Blood (CR-51), which Mads Madsen asked for. The C# rules follow the TypeScript rules of the port (CR-40 to CR-43). The port also adds six options that the original does not have: `--lines` (CR-26), `--coverage-only` (CR-37), `--coverage-report` (CR-38), `--explain` (CR-47), `--coverage-basis` (CR-48), and `--version` (CR-52).
 2. The port does not change the formula of the original. The one change to the threshold logic is exit code 6 of CR-46 item 3, for a table with no row. A bug fix is not a change of formula. A fixes.toml entry is not a change of formula.
 3. Mads Madsen says that the port is published in a public repository on GitHub. This document does not check that. The port is not published to crates.io.
 4. The port does not support Windows.
@@ -224,6 +224,7 @@ This section holds a difference that does not come from an upstream issue or pul
   7. The label of the Languages line is `blood`. The help text names Blood in the rules block, in the coverage table, and in the uml-viewer table.
 
 
+- CR-52: The option `--version`, when it is the only argument, prints `crapper <version> (rust)` and a line end on stdout, prints nothing on stderr, writes no file, and exits 0. The number comes from `Cargo.toml` at build time. The help text lists the option. With any other argument next to it, `--version` keeps the behavior of today. For example, `--explain --version` still treats `--version` as the name of a function. The original rejects `--version` with exit 1. The entry `version-option` in `tools/crapper/parity/fixes.toml` records this difference without approval. The parity run `fix-version-option` and its fixture `version-option` record the original side and the port side. The test `fix_version_option_prints_the_version_and_exits_zero` in `tools/crapper/tests/fixes.rs` names the entry.
 ## 6. Non-functional requirements
 
 - CR-NFR-1: Determinism. Two runs on the same files with the same coverage report write byte-identical snapshots.
@@ -234,7 +235,7 @@ This section holds a difference that does not come from an upstream issue or pul
 
 ## 7. Parity and bug fixes
 
-The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has twenty-six deliberate differences that are not bug fixes:
+The port copies the behavior of the original at one pinned commit. A parity runner runs the original and the port on each parity fixture and compares the results. The runner gets the original by a clone at the pinned commit and runs it with Python. The port fixes known bugs of the original and does not copy them. It also has twenty-seven deliberate differences that are not bug fixes:
 
 - CR-25 leaves out Rust test code.
 - CR-26 adds the option `--lines`.
@@ -262,6 +263,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
 - CR-49 uses line coverage for a function with few branch records under `--coverage-basis auto`.
 - CR-50 adds the column `Basis` to the table.
 - CR-51 reads Blood files with the vendored `tree-sitter-blood` grammar and runs `blood-cov` for each `package.blood` module.
+- CR-52 adds the option `--version`.
 
 - CR-PB-1: `tools/crapper/parity/upstream.toml` records the pinned commit of the original and the exact versions of `tree-sitter`, `tree-sitter-language-pack`, and each other Python dependency of the original. The parity runner installs these versions.
 - CR-PB-2: A change of the pinned commit needs a passing parity run, as AC-1 defines a pass. The parity runner writes `tools/crapper/parity/last-run.toml` with the commit and the result.
@@ -433,6 +435,7 @@ The port copies the behavior of the original at one pinned commit. A parity runn
     3. The columns before `Basis` keep their widths and places, and two runs on the same input write byte-identical snapshots with the keys of the original.
 64. AC-64 (CR-51): On the fixture `parity/fixtures/blood`, with its sources stored as `.blood.txt`, `crapper --no-coverage` reports the language `blood`, `choose` in namespace `demo.app` with CC 2, and `Greeter.Plain.greet` in namespace `demo.app` with CC 1. On the fixture `parity/fixtures/blood-coverage`, with a `package.blood` file and a stub `blood-cov`, the port writes LCOV to `target/coverage/blood/lcov.info` and reports `add` at 100.0%. Both recordings of the original are `No source files to analyze.`, because the original reads no Blood. The unit tests of `src/languages/blood.rs` check namespaces, dotted names and owners, test items and trait methods without a body, each decision kind, closures, and line numbers and language. The discovery tests of `src/discover.rs` check the `.blood` extension, the test file names, and the output folders. The unit tests of `src/runners/blood_cov.rs` check the warning with no `package.blood`, one command for each module with a fresh report path, the exit warning, and the report path argument with spaces. The test `tests/cr51_blood.rs` checks the LCOV coverage of a Blood function with the branch and line bases and the left-out output folders in explicit and changed selection. The help text is checked by `cr_51_help_text_names_blood_test_rule_and_coverage_command` in `src/cli.rs`, and the blocks are removed by `parity/run.py` and `tests/recorded.rs`. The tests `cr_51_blood_language` and `cr_51_blood_coverage` in `tests/fixes.rs` check the fixture outputs.
 
+65. AC-65 (CR-52): The test file is `tools/crapper/tests/cli.rs`. The tests `cr_52_version_only_argument_prints_version_and_exits_zero`, `cr_52_version_only_argument_writes_no_file`, `cr_52_version_next_to_another_argument_keeps_today_behavior`, and `cr_52_help_lists_version_option` pass. The first checks exit 0, stdout `crapper <version> (rust)` with a line end and the version from `Cargo.toml`, and nothing on stderr. The second checks that no file appears. The third runs `crapper --no-coverage --explain --version` and checks exit 0, no version line on stdout, and the note `No function named --version in the table` on stderr. The fourth checks that `crapper --help` lists `--version`. The parity fixture `version-option` and the run `fix-version-option` record the original with exit 1 and empty stdout. The test `fix_version_option_prints_the_version_and_exits_zero` in `tools/crapper/tests/fixes.rs` checks the port output against the recorded original. The entry `version-option` in `tools/crapper/parity/fixes.toml` has no approval field. `PORT_ONLY_HELP` in `tools/crapper/parity/run.py` and `tools/crapper/tests/recorded.rs` holds the help line.
 ## 9. Risks
 
 | Risk | Effect | Mitigation |

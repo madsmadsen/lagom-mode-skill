@@ -886,3 +886,14 @@ setup = ["mv app.py.txt app.py", "mkdir -p coverage", "mv lcov.txt coverage/lcov
 requires = []
 covers = []
 fix = "explain-option"
+
+# CR-52: --version is the only argument. The original rejects the unknown option and exits 1.
+[[run]]
+id = "fix-version-option"
+fixture = "version-option"
+args = ["--version"]
+# The fixture keeps its Python source as app.py.txt, so the quality gates do not score it as source of the port.
+setup = []
+requires = []
+covers = []
+fix = "version-option"

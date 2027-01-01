@@ -287,3 +287,10 @@ description = "The port accepts --explain <function> and prints a block for each
 behavior = "CR-47: --explain names a function by its table name, may repeat, takes any non-empty value including one that starts with -, and prints the reports, matched keys, chosen key or class, basis, counts, branch records, decision points, and left-out nested lines on stderr without changing stdout, the snapshot, or the exit code."
 fixture = "explain-option"
 approved_by = "Mads Madsen"
+
+# CR-52: --version prints the version when it is the only argument. The original rejects the unknown option.
+[[fix]]
+id = "version-option"
+description = "The port accepts --version as the only argument and prints `crapper <version> (rust)` on stdout, prints nothing on stderr, writes no file, and exits 0. The original rejects the option as unknown and exits with 1."
+behavior = "CR-52: with --version as the only argument the port prints its version from Cargo.toml and exits 0. With another argument next to it, the behavior stays as today. The help text lists the option."
+fixture = "version-option"
